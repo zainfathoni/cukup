@@ -89,6 +89,89 @@ export default function (amp: PluginAPI) {
 		},
 	})
 
+	amp.registerTool({
+		name: 'work_hours_update_days_off',
+		title: 'Update Cukup days off',
+		description: 'Set or clear Cukup work targets for dates the user specifies. Send exact Asia/Jakarta dates from the request or its source. The tool previews all dates for one human approval and reports which updates the service confirmed. Use work_hours_status to read status without changes.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				changes: {
+					type: 'array',
+					minItems: 1,
+					maxItems: 31,
+					items: {
+						type: 'object',
+						properties: {
+							date: { type: 'string', description: 'Asia/Jakarta calendar date, for example 2027-01-15.' },
+							action: {
+								type: 'string',
+								enum: ['full_day_off', 'half_day', 'clear'],
+								description: 'Full day off sets 0h, half day sets 4h, and clear restores the default target.',
+							},
+						},
+						required: ['date', 'action'],
+						additionalProperties: false,
+					},
+				},
+			},
+			required: ['changes'],
+			additionalProperties: false,
+		},
+		execute: async ({ changes }, { ui, signal }) => {
+			if (!Array.isArray(changes) || changes.length < 1 || changes.length > 31) {
+				throw new Error('Supply 1 to 31 day-off changes.')
+			}
+			const updates = new Map<string, 0 | 240 | null>()
+			for (const change of changes) {
+				if (typeof change?.date !== 'string' || !isTargetOverrideDate(change.date)) {
+					throw new Error('Each change needs a real Asia/Jakarta date in YYYY-MM-DD format.')
+				}
+				const { date, action } = change
+				if (updates.has(date)) throw new Error(`Supply only one change for ${date}.`)
+				if (action !== 'full_day_off' && action !== 'half_day' && action !== 'clear') {
+					throw new Error(`Choose full_day_off, half_day, or clear for ${date}.`)
+				}
+				updates.set(date, action === 'full_day_off' ? 0 : action === 'half_day' ? 240 : null)
+			}
+			if (!client) throw new Error('Set CUKUP_SERVICE_URL to your Cukup API origin.')
+			const userID = amp.system.user?.id
+			if (!userID) throw new Error('Sign in to Amp to approve Cukup day-off changes.')
+			const plan = [...updates].map(([date, minutes]) => (
+				`${date}: ${minutes === null ? 'Restore default target' : minutes === 0 ? 'Full day off (0h)' : 'Half day (4h)'}`
+			))
+			let approvedBy: string | undefined
+			const approved = await ui.confirm({
+				title: 'Update Cukup days off?',
+				message: `Asia/Jakarta dates:\n\n- ${plan.join('\n- ')}\n\nOnly work targets change. Recorded work time stays the same.`,
+				confirmButtonText: 'Apply changes',
+				requireHuman: true,
+				onAnswered: ({ responder }) => { approvedBy = responder?.userID },
+			})
+			if (!approved) return 'No Cukup days changed. Approval was not given.'
+			if (approvedBy !== userID) return 'No Cukup days changed. The signed-in Amp user must approve.'
+			signal.throwIfAborted()
+			const token = await tokenProvider.getToken()
+			let applied = 0
+			for (const [date, minutes] of updates) {
+				signal.throwIfAborted()
+				try {
+					if (minutes === null) await client.clearTargetOverride(token, date)
+					else await client.putTargetOverride(token, date, minutes)
+				} catch (error) {
+					const detail = error instanceof ServiceRequestError ? ` ${error.message}` : ''
+					return [
+						`Cukup did not confirm ${plan[applied]}.${detail}`,
+						`Confirmed: ${plan.slice(0, applied).join('; ') || 'none'}.`,
+						`Not attempted: ${plan.slice(applied + 1).join('; ') || 'none'}.`,
+					].join('\n')
+				}
+				applied++
+			}
+			return `Cukup confirmed these Asia/Jakarta changes:\n- ${plan.join('\n- ')}`
+		},
+	})
+
 	amp.registerCommand(
 		'work-hours-status',
 		{

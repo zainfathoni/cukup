@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import type { PluginToolDefinition } from '@ampcode/plugin'
+import type { PluginConfirmOptions, PluginToolContext, PluginToolDefinition } from '@ampcode/plugin'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -85,7 +85,7 @@ describe('work-hours plugin', () => {
 		try {
 			workHoursPlugin({
 				system: { executor: { kind } },
-				registerTool(value: PluginToolDefinition) { tool = value },
+				registerTool(value: PluginToolDefinition) { if (value.name === 'work_hours_status') tool = value },
 				registerCommand(id: string, _options: unknown, handler: typeof showStatus) {
 					if (id === 'work-hours-status') showStatus = handler
 				},
@@ -175,7 +175,7 @@ describe('work-hours plugin', () => {
 
 		try {
 			workHoursPlugin(amp as never)
-			expect(tools.map((tool) => tool.name)).toEqual(['work_hours_status'])
+			expect(tools.map((tool) => tool.name)).toEqual(['work_hours_status', 'work_hours_update_days_off'])
 			expect(tools[0]!.inputSchema).toEqual({ type: 'object', properties: { track: { type: 'string', enum: ['work', 'play', 'all'], default: 'work' } }, additionalProperties: false })
 			const toolResult = await tools[0]!.execute({}, {} as never)
 			expect(toolResult).toBeString()
@@ -809,6 +809,88 @@ describe('work-hours plugin', () => {
 			else process.env.CUKUP_TOKEN_FILE = previousTokenFile
 			if (previousServiceURL === undefined) delete process.env.CUKUP_SERVICE_URL
 			else process.env.CUKUP_SERVICE_URL = previousServiceURL
+		}
+	})
+
+	test('updates only the Jakarta dates approved by the signed-in Amp user and reports partial results', async () => {
+		const previousFetch = globalThis.fetch
+		const token = 'test-amp-workload-token'.repeat(2)
+		const writes: [string, string | undefined, string | null, unknown][] = []
+		let failureDate: string | undefined
+		globalThis.fetch = (async (input: string, init: RequestInit) => {
+			const date = input.replace('https://api.cukup.dev/v1/target-overrides/', '')
+			const body = init.body ? JSON.parse(String(init.body)) : undefined
+			writes.push([date, init.method, new Headers(init.headers).get('authorization'), body])
+			if (date === failureDate) return new Response(null, { status: 503 })
+			return body ? Response.json({ date, ...body }) : new Response(null, { status: 204 })
+		}) as typeof fetch
+		let tool!: PluginToolDefinition
+		let dispose = async () => {}
+		let mintCalls = 0
+		try {
+			workHoursPlugin({
+				system: { executor: { kind: 'remote' }, user: { id: 'owner' } },
+				registerTool(value: PluginToolDefinition) { if (value.name === 'work_hours_update_days_off') tool = value },
+				registerCommand() { return { unsubscribe() {} } },
+				on() { return { unsubscribe() {} } },
+				onDispose(callback: typeof dispose) { dispose = callback },
+				$: async () => {
+					mintCalls++
+					return { exitCode: 0, stdout: token, stderr: '' }
+				},
+			} as never)
+			const changes = [
+				{ date: '2028-02-29', action: 'full_day_off' },
+				{ date: '2028-03-02', action: 'half_day' },
+				{ date: '2028-03-07', action: 'clear' },
+			]
+			const previews: PluginConfirmOptions[] = []
+			const context = (approved: boolean, userID?: string, signal = new AbortController().signal) => ({
+				signal,
+				ui: {
+					confirm: async (options: PluginConfirmOptions) => {
+						previews.push(options)
+						await options.onAnswered?.({ responder: userID ? { userID } : undefined })
+						return approved
+					},
+				},
+			}) as PluginToolContext
+
+			await expect(tool.execute({ changes: [...changes, { date: '2027-02-29', action: 'clear' }] }, context(true, 'owner')))
+				.rejects.toThrow('real Asia/Jakarta date')
+			await expect(tool.execute({ changes: [...changes, { ...changes[0], action: 'clear' }] }, context(true, 'owner')))
+				.rejects.toThrow('only one change for 2028-02-29')
+			expect(previews).toHaveLength(0)
+			expect(await tool.execute({ changes }, context(false, 'owner'))).toContain('Approval was not given')
+			expect(await tool.execute({ changes }, context(true, 'contributor'))).toContain('No Cukup days changed')
+			expect(await tool.execute({ changes }, context(true))).toContain('No Cukup days changed')
+			await expect(tool.execute({ changes }, context(true, 'owner', AbortSignal.abort()))).rejects.toThrow()
+			expect(mintCalls).toBe(0)
+			expect(writes).toEqual([])
+			previews.length = 0
+
+			expect(await tool.execute({ changes }, context(true, 'owner'))).toContain('Cukup confirmed these Asia/Jakarta changes')
+			expect(previews).toHaveLength(1)
+			expect(previews[0]).toMatchObject({ requireHuman: true, message: expect.stringContaining(
+				'- 2028-02-29: Full day off (0h)\n- 2028-03-02: Half day (4h)\n- 2028-03-07: Restore default target',
+			) })
+			expect(mintCalls).toBe(1)
+			expect(writes).toEqual([
+				['2028-02-29', 'PUT', `Bearer ${token}`, { target_minutes: 0 }],
+				['2028-03-02', 'PUT', `Bearer ${token}`, { target_minutes: 240 }],
+				['2028-03-07', 'DELETE', `Bearer ${token}`, undefined],
+			])
+
+			writes.length = 0
+			failureDate = '2028-03-02'
+			const partial = await tool.execute({ changes }, context(true, 'owner'))
+			expect(partial).toContain('Cukup did not confirm 2028-03-02')
+			expect(partial).toContain('Confirmed: 2028-02-29')
+			expect(partial).toContain('Not attempted: 2028-03-07')
+			expect(writes.map(([date]) => date)).toEqual(['2028-02-29', '2028-03-02'])
+		} finally {
+			await dispose()
+			globalThis.fetch = previousFetch
 		}
 	})
 
