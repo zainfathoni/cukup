@@ -80,6 +80,8 @@ Remove the JSON transfer copies after you confirm sync. For a different file loc
 
 Restart local Amp or start a fresh orb after setup. Complete a turn in each executor, then run the Cukup **Status** command. Check for authoritative status and no pending or rejected events. Check the dashboard for the corresponding activity. A missing or bad bearer and an Amp token from a different account must not authorize API requests. To test the latter, send a token from a second account to the test API without enabling event sync for that account.
 
+To change days off from a thread, ask Amp to set or clear the work target for the applicable Asia/Jakarta dates. Review all dates in the **Update Cukup days off?** dialog and select **Apply changes** once. Use an Amp client that identifies the person who approved the dialog. The plugin stops at the first unconfirmed update, so some earlier dates can already have changed. Recorded work time does not change.
+
 ## 4. Verify restart and recovery
 
 Restart with `docker restart cukup`. Check that existing totals remain and that a new turn syncs. For an online backup, use the SQLite backup command, not a copy of the running database:
