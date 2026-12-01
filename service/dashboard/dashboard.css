@@ -425,13 +425,35 @@ section {
 	vertical-align: top;
 }
 
+.time-off-calendar td[aria-current='date'] {
+	outline: 3px solid currentColor;
+	outline-offset: -3px;
+}
+
+.time-off-calendar td[aria-current='date'] time {
+	display: inline-block;
+	min-inline-size: 1.65em;
+	border-radius: 0.35em;
+	background: var(--sun);
+	color: var(--on-sun);
+	font-size: 1.1rem;
+	font-weight: 700;
+	line-height: 1.2;
+}
+
 .time-off-calendar td:is(.time-off-full, .time-off-half) {
+	background: var(--time-off-fill);
 	color: var(--on-sun);
 	font-weight: 700;
 }
 
-.time-off-full { background: var(--mint); }
-.time-off-half { background: var(--sky); }
+.time-off-full { --time-off-fill: var(--mint); }
+.time-off-half { --time-off-fill: var(--sky); }
+
+.time-off-calendar td.time-off-past {
+	background: color-mix(in oklab, var(--paper), var(--time-off-fill, var(--paper)) 30%);
+	color: var(--ink-2);
+}
 
 .time-off-calendar small {
 	display: block;

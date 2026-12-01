@@ -32,6 +32,23 @@ describe('dashboard rendering', () => {
 		expect(html).not.toContain('<time datetime="2027-03-01">')
 	})
 
+	test('marks today and past weekdays in Jakarta without counting elapsed time off', () => {
+		const report = structuredClone(mockDashboardReport)
+		report.as_of = '2026-12-01T17:15:00Z' // Dec 2 in Jakarta.
+		report.upcoming_time_off = {
+			state: 'stale',
+			message: 'Last known schedule.',
+			last_successful_at: '2026-12-01T16:55:00Z',
+			data: [{ date: '2026-12-01', target_minutes: 0 }],
+		}
+		const html = renderDashboardContent(report, selection)
+		expect(html).toContain('<strong>Today:</strong> <time datetime="2026-12-02">Wed, Dec 2, 2026</time>')
+		expect(html).toContain('<caption>December 2026 <span>0 full · 0 half</span></caption>')
+		expect(html).toContain('<td class="time-off-past time-off-full"><time datetime="2026-12-01">1</time><span class="sr-only"> (past)</span><small>Full</small></td>')
+		expect(html).toContain('<td aria-current="date"><time datetime="2026-12-02">2</time></td>')
+		expect(html).toContain('<td><time datetime="2026-12-03">3</time></td>')
+	})
+
 	test('renders Work goals and Play allowances across summaries, timeline, and heatmap', () => {
 		for (const track of ['work', 'play'] as const) {
 			const report = structuredClone(mockDashboardReport)

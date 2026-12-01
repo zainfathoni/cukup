@@ -119,6 +119,7 @@ const store: DashboardReportStore = {
 	events: () => events.map(({ executorLabel: _, ...event }) => event),
 	attributedEvents: () => events,
 	targetOverrides: () => new Map([
+		['2026-08-06', 0], ['2026-08-12', 240],
 		['2026-09-03', 240], ['2026-09-04', 0],
 		['2026-09-07', 0], ['2026-09-08', 0], ['2026-09-09', 0], ['2026-09-10', 0], ['2026-09-11', 0],
 		['2026-09-16', 240], ['2026-09-18', 0],

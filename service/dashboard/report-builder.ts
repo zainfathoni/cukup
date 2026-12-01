@@ -144,7 +144,7 @@ export function buildDashboardReport(
 		overall: buildPanel('Working-time summary is unavailable.', () => buildTrackSummary(store, track, nowMs, workProjects)),
 		upcoming_time_off: buildPanel('Upcoming time off could not be loaded.', () =>
 			[...store.targetOverrides()]
-				.filter(([date]) => date >= today && mondayOffset(parseCivilDate(date)!) < 5)
+				.filter(([date]) => date >= `${today.slice(0, 7)}-01` && mondayOffset(parseCivilDate(date)!) < 5)
 				.sort(([left], [right]) => left.localeCompare(right, 'en'))
 				.map(([date, target_minutes]) => ({ date, target_minutes })),
 		),
