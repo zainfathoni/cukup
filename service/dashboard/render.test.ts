@@ -16,6 +16,22 @@ describe('dashboard rendering', () => {
 		expect(html).toContain('aria-describedby="track-description"')
 	})
 
+	test('shows three time-off months from the current Jakarta month, including empty months across New Year', () => {
+		const report = structuredClone(mockDashboardReport)
+		report.as_of = '2026-11-30T17:15:00Z' // Dec 1 in Jakarta.
+		report.upcoming_time_off = { state: 'ready', data: [
+			{ date: '2027-01-29', target_minutes: 240 },
+			{ date: '2027-03-01', target_minutes: 0 },
+		] }
+		const html = renderDashboardContent(report, { ...selection, timeline_date: '2026-08-05' })
+		expect([...html.matchAll(/<caption>(\w+ \d{4}) <span>([^<]+)<\/span><\/caption>/g)].map((match) => [match[1], match[2]])).toEqual([
+			['December 2026', '0 full · 0 half'],
+			['January 2027', '0 full · 1 half'],
+			['February 2027', '0 full · 0 half'],
+		])
+		expect(html).not.toContain('<time datetime="2027-03-01">')
+	})
+
 	test('renders Work goals and Play allowances across summaries, timeline, and heatmap', () => {
 		for (const track of ['work', 'play'] as const) {
 			const report = structuredClone(mockDashboardReport)

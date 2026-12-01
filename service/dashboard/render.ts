@@ -193,6 +193,55 @@ function renderOverall(panel: DashboardReport['overall'], track: Track): string 
 	</section>`
 }
 
+function renderTimeOffMonth(month: string, daysOff: ReadonlyMap<string, number>): string {
+	const first = `${month}-01`
+	const monthEnd = new Date(`${first}T00:00:00Z`)
+	const label = formatterFor('UTC', { month: 'long', year: 'numeric' }).format(monthEnd)
+	monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0)
+	const lastDay = monthEnd.getUTCDate()
+	const offset = weekdayIndex(first)!
+	const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
+	const headers = weekdays.map((weekday) => `<th scope="col">${weekday}</th>`).join('')
+	const rows = []
+	for (let week = 1 - offset; week <= lastDay; week += 7) {
+		if (week + weekdays.length <= 1) continue
+		const cells = []
+		for (let day = week; day < week + weekdays.length; day += 1) {
+			if (day < 1 || day > lastDay) {
+				cells.push('<td></td>')
+				continue
+			}
+			const date = `${month}-${String(day).padStart(2, '0')}`
+			const target = daysOff.get(date)
+			const kind = target === undefined ? '' : target === 0 ? 'Full' : 'Half'
+			cells.push(kind
+				? `<td class="time-off-${kind.toLowerCase()}"><time datetime="${escapeHtml(date)}">${day}</time><small>${kind}</small></td>`
+				: `<td><time datetime="${escapeHtml(date)}">${day}</time></td>`)
+		}
+		rows.push(`<tr>${cells.join('')}</tr>`)
+	}
+	const full = [...daysOff.values()].filter((target) => target === 0).length
+	return `<table class="time-off-calendar" aria-describedby="time-off-key"><caption>${escapeHtml(label)} <span>${full} full · ${daysOff.size - full} half</span></caption><thead><tr>${headers}</tr></thead><tbody>${rows.join('')}</tbody></table>`
+}
+
+function renderTimeOff({ upcoming_time_off: panel, as_of, timezone }: DashboardReport): string {
+	let calendars = ''
+	if (panel.state !== 'unavailable') {
+		const months = new Map<string, Map<string, number>>()
+		const currentMonth = zonedCivilDate(as_of, timezone).slice(0, 7)
+		const monthStart = new Date(`${currentMonth}-01T00:00:00Z`)
+		for (let index = 0; index < 3; index += 1) {
+			months.set(monthStart.toISOString().slice(0, 7), new Map())
+			monthStart.setUTCMonth(monthStart.getUTCMonth() + 1)
+		}
+		for (const { date, target_minutes } of panel.data) {
+			months.get(date.slice(0, 7))?.set(date, target_minutes)
+		}
+		calendars = `<p id="time-off-key" class="guidance">This month and the next two. <strong>Full:</strong> no Work goal. <strong>Half:</strong> 4-hour Work goal. Weekends do not count.</p><div class="time-off-months">${[...months].map(([month, dates]) => renderTimeOffMonth(month, dates)).join('')}</div>`
+	}
+	return `<details id="time-off" class="time-off-panel"><summary data-focus-key="time-off">Upcoming time off</summary>${panelNotice(panel)}${calendars}</details>`
+}
+
 /* ---------- Filters ---------- */
 
 function renderTrackSelector(track: Track): string {
@@ -631,16 +680,16 @@ export function renderDashboardContent(
 	refreshing = false,
 	filtersDisabled = false,
 ): string {
-	const partial = [report.overall, report.timeline, report.trend, report.executors].some(
+	const partial = [report.overall, report.upcoming_time_off, report.timeline, report.trend, report.executors].some(
 		(panel) => panel.state !== 'ready',
 	)
 	const selectedDate = effectiveTimelineDate(report, selection)
 	const track = selection.track ?? 'all'
 	const matchingTrack = track === (report.track ?? 'all')
 	const panels = matchingTrack
-		? `${renderOverall(report.overall, track)}${renderTrend(report.trend, selection, report.timezone, selectedDate)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report.timeline, report.timezone, report.as_of)}${renderExecutors(report.executors, report.timezone)}`
+		? `${renderTrend(report.trend, selection, report.timezone, selectedDate)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report.timeline, report.timezone, report.as_of)}${renderExecutors(report.executors, report.timezone)}`
 		: `<div class="panel-notice" role="status" aria-busy="${refreshing}">${refreshing ? 'Loading selected track…' : 'Selected track could not be loaded. <button type="button" class="button" data-action="refresh" data-focus-key="retry-track">Retry</button>'}</div>`
-	return `<header class="masthead"><div><p class="eyebrow">Personal dashboard</p><div class="wordmark"><h1>Cukup</h1><span class="wordmark-tag">${escapeHtml(report.timezone)}</span></div></div><div class="freshness ${partial ? 'freshness-partial' : ''}"><span class="freshness-mark" aria-hidden="true"></span><span>${partial ? '<strong>Partial report.</strong> ' : ''}Authoritative as of <time datetime="${escapeHtml(report.as_of)}">${formatTimestamp(report.as_of, report.timezone)}</time></span><span class="sr-only" role="status" aria-live="polite">${refreshing ? 'Refreshing dashboard' : partial ? 'Dashboard has stale or unavailable panels' : 'Dashboard up to date'}</span></div></header><main>${renderTrackSelector(track)}${panels}</main><footer class="page-footer"><p>Cukup reports Working Time, never prompts or content. Work and Play can overlap; their totals must not be added. Work has a weekday goal. Play is optional, including on weekends.</p></footer>`
+	return `<header class="masthead"><div><p class="eyebrow">Personal dashboard</p><div class="wordmark"><h1>Cukup</h1><span class="wordmark-tag">${escapeHtml(report.timezone)}</span></div></div><div class="freshness ${partial ? 'freshness-partial' : ''}"><span class="freshness-mark" aria-hidden="true"></span><span>${partial ? '<strong>Partial report.</strong> ' : ''}Authoritative as of <time datetime="${escapeHtml(report.as_of)}">${formatTimestamp(report.as_of, report.timezone)}</time></span><span class="sr-only" role="status" aria-live="polite">${refreshing ? 'Refreshing dashboard' : partial ? 'Dashboard has stale or unavailable panels' : 'Dashboard up to date'}</span></div></header><main>${renderTrackSelector(track)}${matchingTrack ? renderOverall(report.overall, track) : ''}${renderTimeOff(report)}${panels}</main><footer class="page-footer"><p>Cukup reports Working Time, never prompts or content. Work and Play can overlap; their totals must not be added. Work has a weekday goal. Play is optional, including on weekends.</p></footer>`
 }
 
 export function renderDashboardDocument(

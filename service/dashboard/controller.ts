@@ -45,6 +45,7 @@ export function preserveReportAsStale(report: DashboardReport): DashboardReport 
 	return {
 		...report,
 		overall: stalePanel(report.overall, report.as_of),
+		upcoming_time_off: stalePanel(report.upcoming_time_off, report.as_of),
 		timeline: stalePanel(report.timeline, report.as_of),
 		trend: stalePanel(report.trend, report.as_of),
 		executors: stalePanel(report.executors, report.as_of),

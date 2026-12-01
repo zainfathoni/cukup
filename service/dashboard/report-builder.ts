@@ -126,6 +126,7 @@ export function buildDashboardReport(
 ): DashboardReport {
 	const asOf = new Date(nowMs).toISOString()
 	const track = selection.track ?? 'all'
+	const today = civilDateString(localDateAt(nowMs, SERVICE_TIMEZONE))
 	let labels: DashboardLabels = { projects: [], executors: [] }
 	try {
 		labels = availableDashboardLabelsForWeek(store.attributedEvents(), selection, nowMs, workProjects)
@@ -137,11 +138,16 @@ export function buildDashboardReport(
 		track,
 		as_of: asOf,
 		timezone: SERVICE_TIMEZONE,
-		timeline_date:
-			selection.timeline_date ?? civilDateString(localDateAt(nowMs, SERVICE_TIMEZONE)),
+		timeline_date: selection.timeline_date ?? today,
 		available_projects: labels.projects,
 		available_executors: labels.executors,
 		overall: buildPanel('Working-time summary is unavailable.', () => buildTrackSummary(store, track, nowMs, workProjects)),
+		upcoming_time_off: buildPanel('Upcoming time off could not be loaded.', () =>
+			[...store.targetOverrides()]
+				.filter(([date]) => date >= today && mondayOffset(parseCivilDate(date)!) < 5)
+				.sort(([left], [right]) => left.localeCompare(right, 'en'))
+				.map(([date, target_minutes]) => ({ date, target_minutes })),
+		),
 		timeline: buildPanel('Activity timeline is unavailable.', () =>
 			buildTimeline(
 				attributedIntervals(store.attributedEvents(), nowMs, track, workProjects),

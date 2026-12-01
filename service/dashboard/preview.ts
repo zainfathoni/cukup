@@ -118,7 +118,14 @@ const events = [
 const store: DashboardReportStore = {
 	events: () => events.map(({ executorLabel: _, ...event }) => event),
 	attributedEvents: () => events,
-	targetOverrides: () => new Map(),
+	targetOverrides: () => new Map([
+		['2026-09-03', 240], ['2026-09-04', 0],
+		['2026-09-07', 0], ['2026-09-08', 0], ['2026-09-09', 0], ['2026-09-10', 0], ['2026-09-11', 0],
+		['2026-09-16', 240], ['2026-09-18', 0],
+		['2026-09-21', 0], ['2026-09-22', 0], ['2026-09-23', 0], ['2026-09-24', 0], ['2026-09-25', 0],
+		['2026-09-30', 240], ['2026-10-01', 0], ['2026-10-02', 0],
+		['2026-10-12', 240], ['2026-10-23', 0],
+	]),
 	listBearerMetadata: () => [
 		{ executorLabel: 'machine-a', revokedAt: null },
 		{ executorLabel: 'retired-machine', revokedAt: '2026-08-02T00:00:00.000Z' },

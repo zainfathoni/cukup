@@ -60,6 +60,7 @@ export const mockDashboardReport: DashboardReport = {
 			week: { status: 'WITHIN', worked_minutes: 380, target_minutes: 2820, upper_limit_minutes: 3240, difference_minutes: 2440 },
 		},
 	},
+	upcoming_time_off: { state: 'ready', data: [] },
 	timeline: {
 		state: 'ready',
 		data: {
