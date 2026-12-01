@@ -15,6 +15,7 @@ import {
 	parseTargetOverrideDate,
 	type BatchResult,
 } from './protocol.ts'
+import type { SideviewWebhook } from './sideview-webhook.ts'
 import { ServiceStore } from './store.ts'
 import type { Principal } from './types.ts'
 
@@ -33,6 +34,7 @@ type AppOptions = {
 	apiHostname: string
 	dashboardHostname: string
 	dashboard?: Pick<DashboardBackend, 'fetch'>
+	sideviewWebhook?: Pick<SideviewWebhook, 'notify'>
 }
 
 export function createApp(options: AppOptions): { fetch(request: Request): Promise<Response> } {
@@ -83,6 +85,7 @@ export function createApp(options: AppOptions): { fetch(request: Request): Promi
 									fleetHostnames,
 									preferredNewEventSchemaVersion,
 									options.workProjects,
+									options.sideviewWebhook,
 								)
 							: json(
 									{ error: 'unauthorized' },
@@ -121,6 +124,7 @@ async function authenticatedResponse(
 	fleetHostnames: ReadonlySet<string>,
 	preferredNewEventSchemaVersion: 1 | 2,
 	workProjects: ReadonlySet<string> | undefined,
+	sideviewWebhook: AppOptions['sideviewWebhook'],
 ): Promise<Response> {
 	if (url.pathname === '/v1/time') {
 		return request.method === 'GET'
@@ -153,7 +157,7 @@ async function authenticatedResponse(
 		if (date === undefined || url.search !== '') return json({ error: 'invalid_request' }, 400)
 		if (request.method === 'DELETE') {
 			if (request.body !== null) return json({ error: 'invalid_request' }, 400)
-			store.clearTargetOverride(date)
+			if (store.clearTargetOverride(date)) sideviewWebhook?.notify('day_off')
 			return empty(204)
 		}
 		if (request.method !== 'PUT') {
@@ -165,7 +169,9 @@ async function authenticatedResponse(
 		if (body.outcome === 'invalid') return json({ error: 'invalid_request' }, 400)
 		const targetOverride = parseTargetOverride(body.value)
 		if (!targetOverride) return json({ error: 'invalid_request' }, 400)
+		const changed = sideviewWebhook && store.targetOverrides().get(date) !== targetOverride.targetMinutes
 		const stored = store.putTargetOverride(date, targetOverride.targetMinutes, now())
+		if (changed) sideviewWebhook.notify('day_off')
 		return json({ date: stored.date, target_minutes: stored.targetMinutes })
 	}
 	if (url.pathname === '/v1/capabilities') {
@@ -220,6 +226,7 @@ async function authenticatedResponse(
 			}
 			return batchResult(entry, store.ingest(principal, entry.event, receivedAtMs))
 		})
+		if (results.some(({ status }) => status === 'accepted')) sideviewWebhook?.notify('activity')
 		return json({ results })
 	}
 	return json({ error: 'not_found' }, 404)
