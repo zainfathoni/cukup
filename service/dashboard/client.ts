@@ -40,8 +40,10 @@ class DomDashboardView implements DashboardView {
 		if (document.activeElement instanceof HTMLElement && this.root.contains(document.activeElement)) {
 			this.lastFocused = document.activeElement.dataset.focusKey
 		}
+		const timeOffOpen = this.root.querySelector<HTMLDetailsElement>('#time-off')?.open ?? false
 		this.root.innerHTML = renderDashboardContent(report, selection, refreshing, filtersDisabled)
-		if (this.lastFocused && (!refreshing || this.lastFocused.startsWith('track:'))) {
+		this.root.querySelector<HTMLDetailsElement>('#time-off')!.open = timeOffOpen
+		if (this.lastFocused && (!refreshing || this.lastFocused.startsWith('track:') || this.lastFocused === 'time-off')) {
 			for (const element of this.root.querySelectorAll<HTMLElement>('[data-focus-key]')) {
 				if (element.dataset.focusKey === this.lastFocused) {
 					element.focus()

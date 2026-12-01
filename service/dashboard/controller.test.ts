@@ -414,6 +414,7 @@ describe('dashboard interactions', () => {
 		await controller.refresh()
 		const latest = view.renders.at(-1)
 		expect(latest?.report.overall.state).toBe('stale')
+		expect(latest?.report.upcoming_time_off.state).toBe('stale')
 		expect(latest?.report.timeline.state).toBe('stale')
 		expect(latest?.report.executors.state).toBe('stale')
 		expect(latest?.report.overall.state === 'stale' && latest.report.overall.data.today.worked_minutes).toBe(380)

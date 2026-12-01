@@ -112,6 +112,7 @@ export type DashboardReport = {
 	available_projects: string[]
 	available_executors: string[]
 	overall: Panel<OverallSummary>
+	upcoming_time_off: Panel<Array<{ date: string; target_minutes: number }>>
 	timeline: Panel<Timeline>
 	trend: Panel<Trend>
 	executors: Panel<ExecutorSummary[]>

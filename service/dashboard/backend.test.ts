@@ -47,9 +47,10 @@ function githubFetch(): typeof fetch {
 	}) as typeof fetch
 }
 
-function fixture(options: { dashboard?: boolean; trustTlsProxy?: boolean; explainer?: ExplainerAssets } = {}) {
+function fixture(options: { dashboard?: boolean; trustTlsProxy?: boolean; explainer?: ExplainerAssets; nowMs?: number } = {}) {
 	const serviceStore = store()
-	const issued = serviceStore.issueBearer(now)
+	const nowMs = options.nowMs ?? now
+	const issued = serviceStore.issueBearer(nowMs)
 	const logs: string[] = []
 	const dashboard = options.dashboard === false
 		? undefined
@@ -59,12 +60,12 @@ function fixture(options: { dashboard?: boolean; trustTlsProxy?: boolean; explai
 				assets: { css: 'body { color: CanvasText; }', javascript: 'export {}' },
 				explainer: options.explainer,
 				githubFetch: githubFetch(),
-				now: () => now,
+				now: () => nowMs,
 			})
 	const app = createApp({
 		store: serviceStore,
 		oidcVerifier: { verify: async () => false },
-		now: () => now,
+		now: () => nowMs,
 		logger: new ServiceLogger((line) => logs.push(line)),
 		apiHostname: 'api.cukup.dev',
 		dashboardHostname: 'cukup.dev',
@@ -280,6 +281,56 @@ describe('dashboard HTTP contract', () => {
 		expect(value.logs.join('\n')).not.toContain('private-label')
 		expect(value.logs.join('\n')).not.toContain(SESSION_COOKIE_NAME)
 		value.store.close()
+	})
+
+	test('shows upcoming agent-managed days off only on the private dashboard', async () => {
+		// 00:30 on Aug 31 in Jakarta, still Aug 30 in UTC.
+		const { app, store, token } = fixture({ nowMs: Date.parse('2026-08-30T17:30:00Z') })
+		const changeDay = (date: string, targetMinutes?: number) => app.fetch(
+			request('api.cukup.dev', `/v1/target-overrides/${date}`, {
+				method: targetMinutes === undefined ? 'DELETE' : 'PUT',
+				headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+				body: targetMinutes === undefined ? undefined : JSON.stringify({ target_minutes: targetMinutes }),
+			}),
+		)
+		try {
+			for (const [date, minutes] of [
+				['2026-10-02', 240], ['2026-08-30', 0], ['2026-08-31', 0],
+				['2026-10-03', 0], ['2026-10-04', 240],
+			] as const) {
+				expect((await changeDay(date, minutes)).status).toBe(200)
+			}
+			const landing = await app.fetch(request('cukup.dev', '/'))
+			expect(await landing.text()).not.toContain('2026-10-02')
+
+			const session = await dashboardSession(app)
+			const dashboard = await app.fetch(request('cukup.dev', '/', { headers: { cookie: session } }))
+			const html = await dashboard.text()
+			expect(html).toContain('<details id="time-off" class="time-off-panel"><summary data-focus-key="time-off">Upcoming time off</summary>')
+			const header = '<thead><tr><th scope="col">Mon</th><th scope="col">Tue</th><th scope="col">Wed</th><th scope="col">Thu</th><th scope="col">Fri</th></tr></thead>'
+			expect(html).toContain(`<caption>August 2026 <span>1 full · 0 half</span></caption>${header}<tbody><tr><td><time datetime="2026-08-03">3</time>`)
+			expect(html).toContain(`<caption>October 2026 <span>0 full · 1 half</span></caption>${header}<tbody><tr><td></td><td></td><td></td><td><time datetime="2026-10-01">1</time></td><td class="time-off-half"><time datetime="2026-10-02">2</time><small>Half</small></td></tr>`)
+			expect(html).toContain('<tr><td class="time-off-full"><time datetime="2026-08-31">31</time><small>Full</small>')
+			expect(html).not.toMatch(/<time datetime="(?:2026-08-30|2026-10-03|2026-10-04)">/)
+			expect(html).not.toContain('<time datetime="2026-10-32">')
+
+			const report = () => app.fetch(request('cukup.dev', '/dashboard/report', {
+				method: 'POST',
+				headers: { cookie: session, 'content-type': 'application/json', origin: 'https://cukup.dev' },
+				body: JSON.stringify({ track: 'play', projects: [], executors: [], timeline_date: '2026-11-01', range: { preset: 7 } }),
+			}))
+			expect(await (await report()).json()).toMatchObject({
+				upcoming_time_off: { state: 'ready', data: [
+					{ date: '2026-08-31', target_minutes: 0 },
+					{ date: '2026-10-02', target_minutes: 240 },
+				] },
+			})
+			expect((await changeDay('2026-08-31')).status).toBe(204)
+			expect((await changeDay('2026-10-02')).status).toBe(204)
+			expect(await (await report()).json()).toMatchObject({ upcoming_time_off: { state: 'ready', data: [] } })
+		} finally {
+			store.close()
+		}
 	})
 
 	test('serves only bundled local assets with CSP/security/no-store headers and clears sessions on logout', async () => {

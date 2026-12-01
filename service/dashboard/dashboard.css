@@ -362,6 +362,83 @@ section {
 	margin-bottom: 1rem;
 }
 
+/* Upcoming time off */
+
+.time-off-panel {
+	margin: 0;
+	box-shadow: var(--shadow);
+}
+
+.time-off-panel summary {
+	min-height: 1.5rem;
+	font-family: var(--font-body);
+	font-size: 1rem;
+	letter-spacing: normal;
+	text-transform: none;
+}
+
+.time-off-panel[open] summary {
+	margin-bottom: 0.75rem;
+}
+
+.time-off-months {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+	align-items: start;
+	gap: 1.25rem;
+}
+
+.time-off-calendar {
+	width: 100%;
+	table-layout: fixed;
+	border: var(--border);
+}
+
+.time-off-calendar caption {
+	font-size: 1rem;
+}
+
+.time-off-calendar caption span {
+	margin-inline-start: 0.3rem;
+	color: var(--ink-2);
+	font-family: var(--font-mono);
+	font-size: 0.75em;
+}
+
+.time-off-calendar th,
+.time-off-calendar td {
+	padding: 0.3rem 0;
+	text-align: center;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.time-off-calendar th {
+	background: var(--paper);
+	font-size: 0.75rem;
+}
+
+.time-off-calendar td {
+	height: 2.75rem;
+	border: 1px solid var(--empty);
+	color: var(--ink-2);
+	vertical-align: top;
+}
+
+.time-off-calendar td:is(.time-off-full, .time-off-half) {
+	color: var(--on-sun);
+	font-weight: 700;
+}
+
+.time-off-full { background: var(--mint); }
+.time-off-half { background: var(--sky); }
+
+.time-off-calendar small {
+	display: block;
+	font-size: 0.7rem;
+	line-height: 1.1;
+}
+
 /* Hero status */
 
 .hero {
