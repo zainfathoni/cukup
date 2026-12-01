@@ -17,6 +17,7 @@
 # Tracked file families by project area, derived from `git ls-files`.
 !/.agents/*
 !/.amp/*.yaml
+!/.amp/plugins/cukup-sideview.ts
 !/.github/**/*.yml
 !/config/*.yml
 !/docs/**/*.md

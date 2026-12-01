@@ -212,10 +212,12 @@ verify_live_runtime() {
 }
 
 runtime_hash() {
-	local container="$1" ignore_setting="${2:-}"
+	local container="$1"
+	shift
 	[[ "$container" =~ ^[0-9a-f]{64}$ ]] || return 1
-	remote "set -o pipefail; docker inspect '$container' | jq -S -c --arg ignore '$ignore_setting' '.[0] | {
-Env:(.Config.Env | map(select((startswith(\"KAMAL_CONTAINER_NAME=\") or startswith(\"KAMAL_VERSION=\") or (\$ignore != \"\" and startswith(\$ignore + \"=\"))) | not)) | sort),
+	remote "set -o pipefail; docker inspect '$container' | jq -S -c --arg ignore '$*' '
+(\$ignore | split(\" \") + [\"KAMAL_CONTAINER_NAME\", \"KAMAL_VERSION\"]) as \$ignored | .[0] | {
+Env:(.Config.Env | map(select((split(\"=\")[0] as \$name | \$ignored | index(\$name)) == null)) | sort),
 ReadonlyRootfs:.HostConfig.ReadonlyRootfs,
 NanoCpus:.HostConfig.NanoCpus,
 Memory:.HostConfig.Memory,
@@ -241,6 +243,21 @@ verify_runtime_configuration() {
 		fi
 	done
 	(( matches ))
+}
+
+optional_runtime_entry() {
+	local container="$1" name="$2"
+	[[ "$container" =~ ^[0-9a-f]{64}$ ]] || return 1
+	remote "set -o pipefail; docker inspect '$container' | jq -r --arg name '$name' '.[0].Config.Env | map(select(startswith(\$name + \"=\"))) | if length <= 1 then .[] else error(\"duplicate runtime setting\") end'"
+}
+
+verify_webhook_configuration() {
+	local actual expected=""
+	if [[ -n "${CUKUP_SIDEVIEW_WEBHOOK:-}" ]]; then expected="CUKUP_SIDEVIEW_WEBHOOK=$CUKUP_SIDEVIEW_WEBHOOK"; fi
+	actual="$(optional_runtime_entry "$1" CUKUP_SIDEVIEW_WEBHOOK)" && [[ "$actual" == "$expected" ]] || {
+		printf 'runtime setting does not match protected environment: CUKUP_SIDEVIEW_WEBHOOK\n' >&2
+		return 1
+	}
 }
 
 verify_database() {
@@ -489,6 +506,7 @@ rollback_if_needed() {
 				else
 					unset CUKUP_WORK_PROJECTS
 				fi
+				export CUKUP_SIDEVIEW_WEBHOOK="${prior_webhook_entry#CUKUP_SIDEVIEW_WEBHOOK=}"
 				run_kamal "$prior_version" rollback "$prior_version"
 			) >/dev/null 2>&1 || rollback_ok=0
 		fi
@@ -587,6 +605,7 @@ verify_runtime_configuration "$prior_container" \
 	CUKUP_GITHUB_OAUTH_CLIENT_ID CUKUP_GITHUB_OAUTH_CLIENT_SECRET CUKUP_GITHUB_ALLOWED_USER_ID CUKUP_DASHBOARD_SESSION_KEYS
 if [[ "$prior_version" == "$candidate" ]]; then
 	verify_runtime_configuration "$prior_container" CUKUP_WORK_PROJECTS
+	verify_webhook_configuration "$prior_container"
 fi
 remote "set -o pipefail; docker inspect '$prior_container' | jq -e --arg source '$CUKUP_DATA_DIRECTORY' '.[0].Mounts | map(select(.Destination == \"/var/lib/cukup\")) | length == 1 and .[0].Type == \"bind\" and .[0].Source == \$source'" >/dev/null
 phase="current-service"
@@ -608,10 +627,11 @@ if [[ "$prior_version" == "$candidate" ]]; then
 fi
 
 phase="predeploy-backup"
-# The prior release may not have this setting. Keep the full hash for rollback.
-prior_preserved_runtime_hash="$(runtime_hash "$prior_container" CUKUP_WORK_PROJECTS)"
+# These settings can change between releases. Keep the full hash for rollback.
+prior_preserved_runtime_hash="$(runtime_hash "$prior_container" CUKUP_WORK_PROJECTS CUKUP_SIDEVIEW_WEBHOOK)"
 [[ "$prior_preserved_runtime_hash" =~ ^[0-9a-f]{64}$ ]]
-prior_work_projects_entry="$(remote "set -o pipefail; docker inspect '$prior_container' | jq -r --arg name 'CUKUP_WORK_PROJECTS' '.[0].Config.Env | map(select(startswith(\$name + \"=\"))) | if length <= 1 then .[] else error(\"duplicate Work project setting\") end'")"
+prior_work_projects_entry="$(optional_runtime_entry "$prior_container" CUKUP_WORK_PROJECTS)"
+prior_webhook_entry="$(optional_runtime_entry "$prior_container" CUKUP_SIDEVIEW_WEBHOOK)"
 backup_base="$(take_predeploy_backup)"
 verify_independent_backup
 verify_preservation
@@ -640,8 +660,9 @@ IFS=$'\t' read -r post_container post_name post_image <<< "$post_info"
 [[ "${post_name#/}" == "cukup-service-web-$candidate" ]]
 [[ "$post_image" == "$expected_image:$candidate" ]]
 [[ "$(remote "docker inspect '$post_container' --format '{{.Image}}'")" == "$staged_image_id" ]]
-[[ "$(runtime_hash "$post_container" CUKUP_WORK_PROJECTS)" == "$prior_preserved_runtime_hash" ]]
+[[ "$(runtime_hash "$post_container" CUKUP_WORK_PROJECTS CUKUP_SIDEVIEW_WEBHOOK)" == "$prior_preserved_runtime_hash" ]]
 verify_runtime_configuration "$post_container" CUKUP_WORK_PROJECTS
+verify_webhook_configuration "$post_container"
 remote "docker container inspect '$prior_container'" >/dev/null
 remote "docker image inspect '$prior_image'" >/dev/null
 verify_live_runtime "$post_container" "$candidate"

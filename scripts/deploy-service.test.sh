@@ -147,6 +147,11 @@ elif [[ "$1" == rollback ]]; then
 	else
 		: > "$TEST_RUNNING_STATE.rollback-env"
 	fi
+	if [[ -n "${CUKUP_SIDEVIEW_WEBHOOK:-}" ]]; then
+		printf 'CUKUP_SIDEVIEW_WEBHOOK=%s' "$CUKUP_SIDEVIEW_WEBHOOK" > "$TEST_RUNNING_STATE.rollback-webhook"
+	else
+		: > "$TEST_RUNNING_STATE.rollback-webhook"
+	fi
 	printf rolled-back > "$TEST_RUNNING_STATE"
 elif [[ "$1 $2" == 'app start' ]]; then
 	[[ "$VERSION" == '1111111111111111111111111111111111111111-trust-test' || "$VERSION" == "$TEST_PRIOR" ]]
@@ -203,16 +208,21 @@ case "$command" in
 		;;
 	*"--arg name 'CUKUP_API_HOSTNAME'"*) printf '%s' "${TEST_RUNNING_API_HOST:-api.example.test}" | sha256sum | cut -d' ' -f1 ;;
 	*"--arg name 'CUKUP_DASHBOARD_HOSTNAME'"*) printf '%s' dashboard.example.test | sha256sum | cut -d' ' -f1 ;;
-	*"--arg name 'CUKUP_WORK_PROJECTS'"*|*"--arg ignore "*)
+	*"--arg name 'CUKUP_WORK_PROJECTS'"*|*"--arg name 'CUKUP_SIDEVIEW_WEBHOOK'"*|*"--arg ignore "*)
 		environment='["KAMAL_VERSION=fixture","PORT=3000"]'
 		if [[ "$state" == candidate ]]; then
 			environment="$(jq -c --arg setting "CUKUP_WORK_PROJECTS=${TEST_RUNNING_WORK_PROJECTS-client-portal,docs}" '. + [$setting]' <<< "$environment")"
+			webhook="${TEST_RUNNING_WEBHOOK-${CUKUP_SIDEVIEW_WEBHOOK:-}}"
+			if [[ -n "$webhook" ]]; then webhook="CUKUP_SIDEVIEW_WEBHOOK=$webhook"; fi
 			if [[ "${TEST_POST_ENV_DRIFT:-0}" == 1 ]]; then environment="$(jq -c '. + ["OTHER_SETTING=changed"]' <<< "$environment")"; fi
 		else
 			setting="${TEST_PRIOR_WORK_PROJECTS_ENTRY:-}"
+			webhook="${TEST_PRIOR_WEBHOOK_ENTRY:-}"
 			if [[ "$state" == rolled-back ]]; then setting="$(cat "$TEST_RUNNING_STATE.rollback-env")"; fi
+			if [[ "$state" == rolled-back ]]; then webhook="$(cat "$TEST_RUNNING_STATE.rollback-webhook")"; fi
 			if [[ -n "$setting" ]]; then environment="$(jq -c --arg setting "$setting" '. + [$setting]' <<< "$environment")"; fi
 		fi
+		if [[ -n "$webhook" ]]; then environment="$(jq -c --arg setting "$webhook" '. + [$setting]' <<< "$environment")"; fi
 		jq -nc --argjson env "$environment" '[{Config:{Env:$env},HostConfig:{Binds:[]}}]' |
 			bash -o pipefail -c "${command#* | }"
 		;;
@@ -453,6 +463,18 @@ for prior_entry in '' 'CUKUP_WORK_PROJECTS=previous-client'; do
 	grep -Fq "rollback verified: restored $prior" "$root/normal-recovery-stderr"
 	test "$(cat "$root/running-state.rollback-env")" = "$prior_entry"
 done
+
+rm -f "$root/running-state"
+if CUKUP_SIDEVIEW_WEBHOOK=expected-fixture TEST_RUNNING_WEBHOOK=wrong-fixture \
+	TEST_PRIOR_WEBHOOK_ENTRY=CUKUP_SIDEVIEW_WEBHOOK=prior-fixture \
+	run_operator "$root/webhook-recovery-summary" deploy 2> "$root/webhook-recovery-stderr"; then
+	printf 'deployment with the wrong webhook credential unexpectedly passed\n' >&2
+	exit 1
+fi
+grep -Fq 'runtime setting does not match protected environment: CUKUP_SIDEVIEW_WEBHOOK' "$root/webhook-recovery-stderr"
+grep -Fq 'failed-and-rolled-back' "$root/webhook-recovery-summary"
+test "$(cat "$root/running-state.rollback-webhook")" = 'CUKUP_SIDEVIEW_WEBHOOK=prior-fixture'
+assert_absent 'expected-fixture|wrong-fixture|prior-fixture' "$root/webhook-recovery-stderr"
 
 for failure in TEST_STOP_FAILURE TEST_START_FAILURE TEST_RECREATED_RECOVERY; do
 	rm -f "$root/running-state" "$root/running-state.recreated"

@@ -45,7 +45,7 @@ function wireEvent(
 	}
 }
 
-function fixture(path = databasePath()): {
+function fixture(path = databasePath(), sideviewWebhook?: Parameters<typeof createApp>[0]['sideviewWebhook']): {
 	store: ServiceStore
 	token: string
 	logs: string[]
@@ -66,6 +66,7 @@ function fixture(path = databasePath()): {
 			now: () => now,
 			logger: new ServiceLogger((line) => logs.push(line)),
 			fleetHostnames: new Set(['workstation-a', 'backup-host']),
+			sideviewWebhook,
 		}),
 	}
 }
@@ -79,6 +80,32 @@ function request(
 	if (token) headers.set('authorization', `Bearer ${token}`)
 	return new Request(`${origin}${path}`, { ...init, headers })
 }
+
+test('signals once after each request that changes the summary source data', async () => {
+	const seen: unknown[] = []
+	const date = '2026-08-31'
+	const { app, store, token } = fixture(databasePath(), {
+		notify(change) { seen.push([change, store.events().length, store.targetOverrides().get(date)]) },
+	})
+	try {
+		const send = (path: string, method: string, data?: unknown) => app.fetch(request(path, {
+			token, method, ...(data === undefined ? {} : {
+				body: JSON.stringify(data), headers: { 'content-type': 'application/json' },
+			}),
+		}))
+		const batch = { events: [wireEvent(1), wireEvent(2, 'agent.end')] }
+		expect((await send('/v1/events:batch', 'POST', batch)).status).toBe(200)
+		await send('/v1/events:batch', 'POST', batch)
+		const override = `/v1/target-overrides/${date}`
+		await send(override, 'PUT', { target_minutes: 0 })
+		await send(override, 'PUT', { target_minutes: 0 })
+		await send(override, 'DELETE')
+		await send(override, 'DELETE')
+		expect(seen).toEqual([['activity', 2, undefined], ['day_off', 2, 0], ['day_off', 2, undefined]])
+	} finally {
+		store.close()
+	}
+})
 
 describe('HTTP boundary', () => {
 	test('keeps health minimal and protects v1 route knowledge', async () => {

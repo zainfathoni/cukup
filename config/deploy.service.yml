@@ -52,6 +52,9 @@ env:
     - CUKUP_GITHUB_OAUTH_CLIENT_SECRET
     - CUKUP_GITHUB_ALLOWED_USER_ID
     - CUKUP_DASHBOARD_SESSION_KEYS
+<% unless ENV.fetch('CUKUP_SIDEVIEW_WEBHOOK', '').empty? %>
+    - CUKUP_SIDEVIEW_WEBHOOK
+<% end %>
 
 volumes:
   - "<%= ENV.fetch('CUKUP_DATA_DIRECTORY') %>:/var/lib/cukup"

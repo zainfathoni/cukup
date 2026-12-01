@@ -52,6 +52,18 @@ Use manual `preflight` for one exact full SHA when you need a non-mutating check
 
 The workflow requires protected SSH, registry, OIDC, Fleet, OAuth, and session secrets. `CUKUP_API_TOKEN` is optional and enables authenticated read-only probes.
 
+### Proactive Cukup Sideview refresh
+
+The sender is off unless `CUKUP_SIDEVIEW_WEBHOOK` is set in the protected `production` environment. Set the secret before merging the release that enables the sender. A repeat deployment of the same SHA does not update runtime settings.
+
+In the Amp Cukup project, set `CUKUP_SIDEVIEW_WEBHOOK_THREAD_ID` to the receiving orb thread ID. Set the Amp project secret `CUKUP_SIDEVIEW_WEBHOOK_SECRET` to a random 32-byte value encoded as 64 lowercase hex characters. Keep the receiving thread unarchived. The plugin in `.amp/plugins/cukup-sideview.ts` registers only in that thread. It saves its webhook URL in `/run/user/<uid>/cukup-sideview-webhook-url` with mode `0600`.
+
+Set `CUKUP_SIDEVIEW_WEBHOOK` to the URL followed by `|` and the same hex secret. Do not print either part. The sender posts only a change signal; the receiving orb reads the totals and signs the snapshot update.
+
+The sender reserves a slot before each POST. It can make at most eight attempts per Jakarta calendar day, including failed or ambiguous attempts. Routine activity can use six of those slots and starts with a ten-minute grouping window. It waits at least two hours after a prior attempt that day. Day-off changes can use any remaining slot without that wait. The SQLite budget file is next to the service database on the same bind mount. Do not remove it while the sender is enabled.
+
+Keep scheduled reconciliation enabled during rollout. It recovers missed signals, changes made after the cap, and date rollover without new activity. A successful POST means Amp queued the signal; verify the receiving orb and the signed Sideview commit before reducing the reconciliation frequency. To stop delivery immediately, pause the webhook in Amp trigger settings. To stop production sends, remove the GitHub environment secret and release a new revision.
+
 An older publication does not run automatically after the workflow trigger reaches `main`. Use manual exact-SHA deployment or wait for a later qualifying push.
 
 Do not republish manually to bypass the push-event gate.
