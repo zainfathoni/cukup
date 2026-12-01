@@ -193,7 +193,7 @@ function renderOverall(panel: DashboardReport['overall'], track: Track): string 
 	</section>`
 }
 
-function renderTimeOffMonth(month: string, daysOff: ReadonlyMap<string, number>): string {
+function renderTimeOffMonth(month: string, daysOff: ReadonlyMap<string, number>, today: string): string {
 	const first = `${month}-01`
 	const monthEnd = new Date(`${first}T00:00:00Z`)
 	const label = formatterFor('UTC', { month: 'long', year: 'numeric' }).format(monthEnd)
@@ -214,22 +214,23 @@ function renderTimeOffMonth(month: string, daysOff: ReadonlyMap<string, number>)
 			const date = `${month}-${String(day).padStart(2, '0')}`
 			const target = daysOff.get(date)
 			const kind = target === undefined ? '' : target === 0 ? 'Full' : 'Half'
-			cells.push(kind
-				? `<td class="time-off-${kind.toLowerCase()}"><time datetime="${escapeHtml(date)}">${day}</time><small>${kind}</small></td>`
-				: `<td><time datetime="${escapeHtml(date)}">${day}</time></td>`)
+			const past = date < today
+			const cellClass = [past ? 'time-off-past' : '', kind ? `time-off-${kind.toLowerCase()}` : ''].filter(Boolean).join(' ')
+			cells.push(`<td${cellClass ? ` class="${cellClass}"` : ''}${date === today ? ' aria-current="date"' : ''}><time datetime="${escapeHtml(date)}">${day}</time>${past ? '<span class="sr-only"> (past)</span>' : ''}${kind ? `<small>${kind}</small>` : ''}</td>`)
 		}
 		rows.push(`<tr>${cells.join('')}</tr>`)
 	}
-	const full = [...daysOff.values()].filter((target) => target === 0).length
-	return `<table class="time-off-calendar" aria-describedby="time-off-key"><caption>${escapeHtml(label)} <span>${full} full · ${daysOff.size - full} half</span></caption><thead><tr>${headers}</tr></thead><tbody>${rows.join('')}</tbody></table>`
+	const upcoming = [...daysOff].filter(([date]) => date >= today)
+	const full = upcoming.filter(([, target]) => target === 0).length
+	return `<table class="time-off-calendar" aria-describedby="time-off-key"><caption>${escapeHtml(label)} <span>${full} full · ${upcoming.length - full} half</span></caption><thead><tr>${headers}</tr></thead><tbody>${rows.join('')}</tbody></table>`
 }
 
 function renderTimeOff({ upcoming_time_off: panel, as_of, timezone }: DashboardReport): string {
 	let calendars = ''
 	if (panel.state !== 'unavailable') {
 		const months = new Map<string, Map<string, number>>()
-		const currentMonth = zonedCivilDate(as_of, timezone).slice(0, 7)
-		const monthStart = new Date(`${currentMonth}-01T00:00:00Z`)
+		const today = zonedCivilDate(as_of, timezone)
+		const monthStart = new Date(`${today.slice(0, 7)}-01T00:00:00Z`)
 		for (let index = 0; index < 3; index += 1) {
 			months.set(monthStart.toISOString().slice(0, 7), new Map())
 			monthStart.setUTCMonth(monthStart.getUTCMonth() + 1)
@@ -237,7 +238,7 @@ function renderTimeOff({ upcoming_time_off: panel, as_of, timezone }: DashboardR
 		for (const { date, target_minutes } of panel.data) {
 			months.get(date.slice(0, 7))?.set(date, target_minutes)
 		}
-		calendars = `<p id="time-off-key" class="guidance">This month and the next two. <strong>Full:</strong> no Work goal. <strong>Half:</strong> 4-hour Work goal. Weekends do not count.</p><div class="time-off-months">${[...months].map(([month, dates]) => renderTimeOffMonth(month, dates)).join('')}</div>`
+		calendars = `<p id="time-off-key" class="guidance"><strong>Today:</strong> <time datetime="${escapeHtml(today)}">${escapeHtml(formatCivilDay(today))}</time>. Past dates are shaded. Counts start today and exclude weekends. <strong>Full:</strong> no Work goal. <strong>Half:</strong> 4-hour Work goal.</p><div class="time-off-months">${[...months].map(([month, dates]) => renderTimeOffMonth(month, dates, today)).join('')}</div>`
 	}
 	return `<details id="time-off" class="time-off-panel"><summary data-focus-key="time-off">Upcoming time off</summary>${panelNotice(panel)}${calendars}</details>`
 }

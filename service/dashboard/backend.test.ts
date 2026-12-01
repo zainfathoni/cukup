@@ -283,7 +283,7 @@ describe('dashboard HTTP contract', () => {
 		value.store.close()
 	})
 
-	test('shows upcoming agent-managed days off only on the private dashboard', async () => {
+	test('shows upcoming and current-month past days off only on the private dashboard', async () => {
 		// 00:30 on Aug 31 in Jakarta, still Aug 30 in UTC.
 		const { app, store, token } = fixture({ nowMs: Date.parse('2026-08-30T17:30:00Z') })
 		const changeDay = (date: string, targetMinutes?: number) => app.fetch(
@@ -296,6 +296,7 @@ describe('dashboard HTTP contract', () => {
 		try {
 			for (const [date, minutes] of [
 				['2026-10-02', 240], ['2026-08-30', 0], ['2026-08-31', 0],
+				['2026-07-31', 0], ['2026-08-06', 0], ['2026-08-12', 240],
 				['2026-10-03', 0], ['2026-10-04', 240],
 			] as const) {
 				expect((await changeDay(date, minutes)).status).toBe(200)
@@ -308,10 +309,11 @@ describe('dashboard HTTP contract', () => {
 			const html = await dashboard.text()
 			expect(html).toContain('<details id="time-off" class="time-off-panel"><summary data-focus-key="time-off">Upcoming time off</summary>')
 			const header = '<thead><tr><th scope="col">Mon</th><th scope="col">Tue</th><th scope="col">Wed</th><th scope="col">Thu</th><th scope="col">Fri</th></tr></thead>'
-			expect(html).toContain(`<caption>August 2026 <span>1 full · 0 half</span></caption>${header}<tbody><tr><td><time datetime="2026-08-03">3</time>`)
+			expect(html).toContain(`<caption>August 2026 <span>1 full · 0 half</span></caption>${header}<tbody><tr><td class="time-off-past"><time datetime="2026-08-03">3</time>`)
 			expect(html).toContain(`<caption>October 2026 <span>0 full · 1 half</span></caption>${header}<tbody><tr><td></td><td></td><td></td><td><time datetime="2026-10-01">1</time></td><td class="time-off-half"><time datetime="2026-10-02">2</time><small>Half</small></td></tr>`)
-			expect(html).toContain('<tr><td class="time-off-full"><time datetime="2026-08-31">31</time><small>Full</small>')
-			expect(html).not.toMatch(/<time datetime="(?:2026-08-30|2026-10-03|2026-10-04)">/)
+			expect(html).toContain('<tr><td class="time-off-full" aria-current="date"><time datetime="2026-08-31">31</time><small>Full</small>')
+			expect(html).toContain('<td class="time-off-past time-off-half"><time datetime="2026-08-12">12</time><span class="sr-only"> (past)</span><small>Half</small></td>')
+			expect(html).not.toMatch(/<time datetime="(?:2026-07-31|2026-08-30|2026-10-03|2026-10-04)">/)
 			expect(html).not.toContain('<time datetime="2026-10-32">')
 
 			const report = () => app.fetch(request('cukup.dev', '/dashboard/report', {
@@ -321,13 +323,18 @@ describe('dashboard HTTP contract', () => {
 			}))
 			expect(await (await report()).json()).toMatchObject({
 				upcoming_time_off: { state: 'ready', data: [
+					{ date: '2026-08-06', target_minutes: 0 },
+					{ date: '2026-08-12', target_minutes: 240 },
 					{ date: '2026-08-31', target_minutes: 0 },
 					{ date: '2026-10-02', target_minutes: 240 },
 				] },
 			})
 			expect((await changeDay('2026-08-31')).status).toBe(204)
 			expect((await changeDay('2026-10-02')).status).toBe(204)
-			expect(await (await report()).json()).toMatchObject({ upcoming_time_off: { state: 'ready', data: [] } })
+			expect(await (await report()).json()).toMatchObject({ upcoming_time_off: { state: 'ready', data: [
+				{ date: '2026-08-06', target_minutes: 0 },
+				{ date: '2026-08-12', target_minutes: 240 },
+			] } })
 		} finally {
 			store.close()
 		}
