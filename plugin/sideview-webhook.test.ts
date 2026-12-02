@@ -53,7 +53,12 @@ test('registration is opt-in in exactly one Orb thread and keeps the capability 
 		await writeFile(urlFile, 'old', { mode: 0o644 })
 		await registerSideviewWebhook(amp, armed, root, publish)
 		await registerSideviewWebhook(amp, armed, root, publish)
-		expect(registrations.map(({ key }) => key)).toEqual(['cukup-sideview-summary-changed-v1', 'cukup-sideview-summary-changed-v1'])
+		const nextOwner = 'T-test-next-owner'
+		await registerSideviewWebhook(amp, { ...armed, CUKUP_SIDEVIEW_WEBHOOK_THREAD_ID: nextOwner,
+			AMP_THREAD_ID: nextOwner, AMP_CURRENT_THREAD_ID: nextOwner }, root, publish)
+		expect(registrations[0]!.key).toBe(registrations[1]!.key)
+		expect(registrations[0]!.key).not.toBe('cukup-sideview-summary-changed-v1')
+		expect(registrations[2]!.key).not.toBe(registrations[0]!.key)
 		expect(registrations[0]!.headers).toEqual(['authorization'])
 		expect(await readFile(urlFile, 'utf8')).toBe(url)
 		expect((await stat(urlFile)).mode & 0o777).toBe(0o600)

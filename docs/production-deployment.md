@@ -60,6 +60,8 @@ In the Amp Cukup project, set `CUKUP_SIDEVIEW_WEBHOOK_THREAD_ID` to the receivin
 
 Set `CUKUP_SIDEVIEW_WEBHOOK` to the URL followed by `|` and the same hex secret. Do not print either part. The sender posts only a change signal; the receiving orb reads the totals and signs the snapshot update.
 
+Amp does not transfer an existing registration to a different thread. The plugin uses the receiving thread ID in its registration key so that a new thread gets a new URL. When moving the receiver, keep the old thread unarchived and keep scheduled reconciliation enabled. Register and test the new endpoint, then update `CUKUP_SIDEVIEW_WEBHOOK` and deploy a new service revision. Verify delivery to the new thread before retiring the old endpoint.
+
 The sender reserves a slot before each POST. It can make at most eight attempts per Jakarta calendar day, including failed or ambiguous attempts. Routine activity can use six of those slots and starts with a ten-minute grouping window. It waits at least two hours after a prior attempt that day. Day-off changes can use any remaining slot without that wait. The SQLite budget file is next to the service database on the same bind mount. Do not remove it while the sender is enabled.
 
 Keep scheduled reconciliation enabled during rollout. It recovers missed signals, changes made after the cap, and date rollover without new activity. A successful POST means Amp queued the signal; verify the receiving orb and the signed Sideview commit before reducing the reconciliation frequency. To stop delivery immediately, pause the webhook in Amp trigger settings. To stop production sends, remove the GitHub environment secret and release a new revision.
