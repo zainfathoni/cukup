@@ -87,7 +87,7 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 	const sshKey = join(root, 'fixture-key')
 	const signers = join(root, 'allowed-signers')
 	const path = 'sideviews/cukup-preview/sideview.html'
-	const template = '\ufeff<title>Cukup</title>\r\n<script>\r\nconst snapshot = [null,null]\r\n</script>\r\n'
+	const template = '\ufeff<title>Cukup</title>\r\n<script>\r\nconst snapshot = [null,null]\r\nconst timeline = null\r\n</script>\r\n'
 	const gitEnvironment = {
 		GIT_CONFIG_COUNT: '6',
 		GIT_CONFIG_KEY_0: 'gpg.format', GIT_CONFIG_VALUE_0: 'ssh',
@@ -102,7 +102,9 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 	let asOf = '2026-12-01T01:00:00Z'
 	let playAsOf: string | undefined
 	let worked = 37
+	const activity = { work: '001' + '0'.repeat(285), play: '100' + '0'.repeat(285), all: '101' + '0'.repeat(285) }
 	let failed = false
+	let legacyService = false
 	let onRequests: (() => void) | undefined
 	let requests: string[] = []
 	const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
@@ -113,11 +115,12 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 		requests.push(track)
 		onRequests?.()
 		if (failed && track === 'play') return new Response(null, { status: 503 })
+		if (legacyService && url.searchParams.has('timeline')) return new Response(null, { status: 400 })
 		const period = track === 'work'
 			? { worked_minutes: worked, target_minutes: 240, status: 'UNDER', difference_minutes: 240 - worked }
 			: { worked_minutes: 12, target_minutes: 90, upper_limit_minutes: 105, status: 'WITHIN', difference_minutes: 78 }
 		return Response.json({ schema_version: 1, track, timezone: 'Asia/Jakarta', as_of: track === 'play' ? playAsOf ?? asOf : asOf,
-			daily: period, weekly: period })
+			daily: period, weekly: period, ...(url.searchParams.get('timeline') === '1' ? { daily_activity: activity[track] } : {}) })
 	} })
 	try {
 		Object.assign(process.env, gitEnvironment)
@@ -145,11 +148,17 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 			[[37, 240, null, 'UNDER'], [37, 240, null, 'UNDER']],
 			[[12, 90, 105, 'WITHIN'], [12, 90, 105, 'WITHIN']],
 			[[12, 90, 105, 'WITHIN'], [12, 90, 105, 'WITHIN']],
-		]])))
+		]])).replace('const timeline = null', `const timeline = ${JSON.stringify(['2026-12-01T01:00:00.000Z', [activity.work, activity.play, activity.all]])}`))
 		expect([...requests].sort()).toEqual(['all', 'play', 'work'])
 		expect(await publish()).toBe('unchanged') // At-least-once redelivery has no second Git effect.
 		asOf = '2026-12-01T16:59:59Z'
 		expect(await publish()).toBe('unchanged')
+		activity.work = '010' + '0'.repeat(285)
+		const totals = blob().match(/^const snapshot = .+$/m)![0]
+		expect(await publish()).toBe('published') // Timing can change without changing the totals.
+		expect(blob()).toContain(totals)
+		expect(blob()).toContain(`const timeline = ${JSON.stringify(['2026-12-01T16:59:59.000Z', [activity.work, activity.play, activity.all]])}`)
+		const shifted = head()
 		asOf = '2026-12-01T00:00:00Z'
 		worked = 40
 		expect(await publish()).toBe('unchanged')
@@ -167,7 +176,7 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 		process.env.GIT_CONFIG_VALUE_2 = join(root, 'untrusted-signers')
 		await expect(publish()).rejects.toMatchObject({ stage: 'verify' })
 		process.env.GIT_CONFIG_VALUE_2 = signers
-		expect(head()).toBe(first)
+		expect(head()).toBe(shifted)
 		worked = 37
 		expect(await publish()).toBe('published') // Unchanged values on a new Jakarta day still publish.
 		const rollover = head()
@@ -192,6 +201,19 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 		expect(git(remote, 'rev-parse', 'main^').trim()).toBe(rollover)
 		git(remote, 'verify-commit', competitor)
 		expect(blob()).toContain('2026-12-01T18:00:00.000Z')
+
+		// Restore totals-only HTML before rolling back the service.
+		git(seed, 'pull', '--ff-only', remote, 'main')
+		await writeFile(join(seed, path), blob().replace(/^const timeline = .*\r\n/m, ''))
+		git(seed, 'add', '--', path)
+		git(seed, 'commit', '--quiet', '--no-gpg-sign', '-m', 'Restore totals-only HTML')
+		git(seed, 'push', '--quiet', '--', remote, 'main')
+		legacyService = true
+		asOf = '2026-12-01T19:00:00Z'
+		worked = 45
+		expect(await publish()).toBe('published')
+		expect(blob()).toContain('[[45,240,null,"UNDER"]')
+		expect(blob()).not.toContain('const timeline =')
 		expect((await readdir(root)).filter((name) => name.startsWith('cukup-sideview-'))).toEqual([])
 	} finally {
 		await server.stop(true)

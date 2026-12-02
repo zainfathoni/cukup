@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { CUKUP_OIDC_AUDIENCE } from './auth.ts'
-import { CukupServiceClient } from './protocol.ts'
+import { CukupServiceClient, isDailyActivity } from './protocol.ts'
 
 const exec = promisify(execFile)
 const tracks = ['work', 'play', 'all'] as const
 const jakartaDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jakarta', dateStyle: 'short' })
 const marker = /^const snapshot = ([^\r\n]+)$/gm
+const timelineMarker = /^const timeline = ([^\r\n]+)$/gm
 const sideview = 'sideviews/cukup-preview/sideview.html'
 
 type PublishStage = 'checkout' | 'identity' | 'summary' | 'snapshot' | 'commit' | 'verify' | 'push' | 'cancelled'
@@ -70,6 +71,17 @@ async function publishFromFreshCheckout(
 		await git('clone', '--quiet', '--branch', 'main', '--single-branch', '--', remote, '.')
 		const base = (await git('rev-parse', 'HEAD')).stdout.trim()
 
+		stage = 'snapshot'
+		const file = join(cwd, sideview)
+		if (await realpath(file) !== file) throw new Error('Expected a regular Sideview path')
+		const before = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await readFile(file, { signal }))
+		if ((await git('cat-file', 'blob', `${base}:${sideview}`)).stdout !== before) {
+			throw new Error('Unexpected checkout transformation')
+		}
+		const matches = [...before.matchAll(marker)]
+		const timelines = [...before.matchAll(timelineMarker)]
+		if (matches.length !== 1 || timelines.length > 1) throw new Error('Unexpected snapshot markers')
+
 		stage = 'identity'
 		const token = await getToken(signal)
 		if (!token || /\s/.test(token)) throw new Error('Invalid identity token')
@@ -79,7 +91,8 @@ async function publishFromFreshCheckout(
 			redirect: 'error',
 			signal: AbortSignal.any([signal, reads.signal, ...(init.signal ? [init.signal] : [])]),
 		}))
-		const summaries = await Promise.all(tracks.map((track) => client.fetchTrackSummary(token, track)))
+		const summaries = await Promise.all(tracks.map((track) =>
+			client.fetchTrackSummary(token, track, timelines.length === 1)))
 		const times = summaries.map(({ as_of }) => Date.parse(as_of))
 		const earliest = Math.min(...times)
 		const day = jakartaDay.format(earliest)
@@ -92,27 +105,35 @@ async function publishFromFreshCheckout(
 		]))
 
 		stage = 'snapshot'
-		const file = join(cwd, sideview)
-		if (await realpath(file) !== file) throw new Error('Expected a regular Sideview path')
-		const before = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await readFile(file, { signal }))
-		if ((await git('cat-file', 'blob', `${base}:${sideview}`)).stdout !== before) {
-			throw new Error('Unexpected checkout transformation')
-		}
-		const matches = [...before.matchAll(marker)]
-		if (matches.length !== 1) throw new Error('Expected one snapshot marker')
-		const [line, json] = matches[0]!
+		const [, json] = matches[0]!
 		const previous: unknown = JSON.parse(json!)
 		if (!Array.isArray(previous) || previous.length !== 2) throw new Error('Invalid snapshot')
 		const [previousTime, previousReadings] = previous
+		let after = before
+		let replaceReadings = true
 		if (previousTime !== null || previousReadings !== null) {
 			const timestamp = typeof previousTime === 'string' ? Date.parse(previousTime) : NaN
 			if (!Number.isFinite(timestamp) || !Array.isArray(previousReadings)) throw new Error('Invalid snapshot')
-			if (timestamp >= earliest || (jakartaDay.format(timestamp) === day &&
-				JSON.stringify(previousReadings) === JSON.stringify(readings))) return 'unchanged'
+			if (timestamp >= earliest) return 'unchanged'
+			replaceReadings = jakartaDay.format(timestamp) !== day || JSON.stringify(previousReadings) !== JSON.stringify(readings)
 		}
-		const offset = matches[0]!.index
-		const after = before.slice(0, offset) + `const snapshot = ${JSON.stringify([new Date(earliest).toISOString(), readings])}` +
-			before.slice(offset + line.length)
+		if (replaceReadings) {
+			after = after.replace(marker, `const snapshot = ${JSON.stringify([new Date(earliest).toISOString(), readings])}`)
+		}
+		if (timelines[0]) {
+			const activity = summaries.map(({ daily_activity }) => daily_activity)
+			// A separate marker lets the legacy totals-only reconciliation leave this data intact.
+			const previous: unknown = JSON.parse(timelines[0][1]!)
+			if (previous !== null && (!Array.isArray(previous) || previous.length !== 2 ||
+				typeof previous[0] !== 'string' || !Number.isFinite(Date.parse(previous[0])) ||
+				!Array.isArray(previous[1]) || previous[1].length !== tracks.length ||
+				!previous[1].every(isDailyActivity))) throw new Error('Invalid timeline snapshot')
+			if (previous === null || (Date.parse(previous[0]) < earliest &&
+				(jakartaDay.format(Date.parse(previous[0])) !== day || JSON.stringify(previous[1]) !== JSON.stringify(activity)))) {
+				after = after.replace(timelineMarker, `const timeline = ${JSON.stringify([new Date(earliest).toISOString(), activity])}`)
+			}
+		}
+		if (after === before) return 'unchanged'
 		await writeFile(file, after, { signal })
 
 		stage = 'commit'

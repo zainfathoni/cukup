@@ -175,7 +175,8 @@ export function buildTrackSummary(
 	track: Track,
 	nowMs: number,
 	workProjects?: ReadonlySet<string>,
-): OverallSummary {
+	includeTimeline = false,
+): OverallSummary & { daily_activity?: string } {
 	const today = localDateAt(nowMs, SERVICE_TIMEZONE)
 	const weekStart = addDays(today, -mondayOffset(today))
 	const intervals = track === 'all'
@@ -191,7 +192,19 @@ export function buildTrackSummary(
 	return {
 		today: trackPeriod(track, minutesSince(today), today, store.targetOverrides()),
 		week: trackPeriod(track, minutesSince(weekStart), weekStart, store.targetOverrides(), 7),
+		...(includeTimeline ? { daily_activity: dailyActivity(intervals, startOfZonedDay(today, SERVICE_TIMEZONE)) } : {}),
 	}
+}
+
+// A fixed-size, five-minute map of the Jakarta day. It contains no project or executor data.
+function dailyActivity(intervals: readonly Interval[], startMs: number): string {
+	const buckets = Array<string>(288).fill('0')
+	for (const interval of intervals) {
+		const first = Math.max(0, Math.floor((interval.startMs - startMs) / 300_000))
+		const end = Math.min(buckets.length, Math.ceil((interval.endMs - startMs) / 300_000))
+		if (first < end) buckets.fill('1', first, end)
+	}
+	return buckets.join('')
 }
 
 /** Work is a goal. Play and All are limits, not durations to reach. */
