@@ -63,10 +63,15 @@ export type TrackSummary = {
 	daily: SummaryPeriod | LimitPeriod
 	weekly: SummaryPeriod | LimitPeriod
 	daily_activity?: string
+	workweek?: string
 }
 
 export function isDailyActivity(value: unknown): value is string {
 	return typeof value === 'string' && /^[01]{288}$/.test(value)
+}
+
+export function isWorkweek(value: unknown): value is string {
+	return typeof value === 'string' && /^[012]{5}$/.test(value)
 }
 
 export type ServiceCapabilities = {
@@ -199,6 +204,8 @@ export class CukupServiceClient {
 		parseTimestamp(body.as_of)
 		const activity = includeTimeline && isDailyActivity(body.daily_activity) ? body.daily_activity : undefined
 		if (includeTimeline && activity === undefined) throw new ServiceRequestError('protocol', false)
+		const workweek = includeTimeline && track === 'work' ? body.workweek : undefined
+		if (workweek !== undefined && !isWorkweek(workweek)) throw new ServiceRequestError('protocol', false)
 		return {
 			schema_version: SUMMARY_SCHEMA_VERSION,
 			track,
@@ -207,6 +214,7 @@ export class CukupServiceClient {
 			daily: track === 'work' ? parseSummaryPeriod(body.daily) : parseLimitPeriod(body.daily),
 			weekly: track === 'work' ? parseSummaryPeriod(body.weekly) : parseLimitPeriod(body.weekly),
 			...(activity === undefined ? {} : { daily_activity: activity }),
+			...(workweek === undefined ? {} : { workweek }),
 		}
 	}
 

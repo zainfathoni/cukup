@@ -87,7 +87,7 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 	const sshKey = join(root, 'fixture-key')
 	const signers = join(root, 'allowed-signers')
 	const path = 'sideviews/cukup-preview/sideview.html'
-	const template = '\ufeff<title>Cukup</title>\r\n<script>\r\nconst snapshot = [null,null]\r\nconst timeline = null\r\n</script>\r\n'
+	const template = '\ufeff<title>Cukup</title>\r\n<script>\r\nconst snapshot = [null,null]\r\nconst timeline = null\r\nconst workweek = null\r\n</script>\r\n'
 	const gitEnvironment = {
 		GIT_CONFIG_COUNT: '6',
 		GIT_CONFIG_KEY_0: 'gpg.format', GIT_CONFIG_VALUE_0: 'ssh',
@@ -103,6 +103,7 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 	let playAsOf: string | undefined
 	let worked = 37
 	const activity = { work: '001' + '0'.repeat(285), play: '100' + '0'.repeat(285), all: '101' + '0'.repeat(285) }
+	let workweek: string | undefined = '01002'
 	let failed = false
 	let legacyService = false
 	let onRequests: (() => void) | undefined
@@ -120,7 +121,9 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 			? { worked_minutes: worked, target_minutes: 240, status: 'UNDER', difference_minutes: 240 - worked }
 			: { worked_minutes: 12, target_minutes: 90, upper_limit_minutes: 105, status: 'WITHIN', difference_minutes: 78 }
 		return Response.json({ schema_version: 1, track, timezone: 'Asia/Jakarta', as_of: track === 'play' ? playAsOf ?? asOf : asOf,
-			daily: period, weekly: period, ...(url.searchParams.get('timeline') === '1' ? { daily_activity: activity[track] } : {}) })
+			daily: period, weekly: period, ...(url.searchParams.get('timeline') === '1' ? {
+				daily_activity: activity[track], ...(track === 'work' ? { workweek } : {}),
+			} : {}) })
 	} })
 	try {
 		Object.assign(process.env, gitEnvironment)
@@ -148,7 +151,8 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 			[[37, 240, null, 'UNDER'], [37, 240, null, 'UNDER']],
 			[[12, 90, 105, 'WITHIN'], [12, 90, 105, 'WITHIN']],
 			[[12, 90, 105, 'WITHIN'], [12, 90, 105, 'WITHIN']],
-		]])).replace('const timeline = null', `const timeline = ${JSON.stringify(['2026-12-01T01:00:00.000Z', [activity.work, activity.play, activity.all]])}`))
+		]])).replace('const timeline = null', `const timeline = ${JSON.stringify(['2026-12-01T01:00:00.000Z', [activity.work, activity.play, activity.all]])}`)
+			.replace('const workweek = null', 'const workweek = ["2026-12-01T01:00:00.000Z","01002"]'))
 		expect([...requests].sort()).toEqual(['all', 'play', 'work'])
 		expect(await publish()).toBe('unchanged') // At-least-once redelivery has no second Git effect.
 		asOf = '2026-12-01T16:59:59Z'
@@ -158,6 +162,12 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 		expect(await publish()).toBe('published') // Timing can change without changing the totals.
 		expect(blob()).toContain(totals)
 		expect(blob()).toContain(`const timeline = ${JSON.stringify(['2026-12-01T16:59:59.000Z', [activity.work, activity.play, activity.all]])}`)
+		const timing = head()
+		asOf = '2026-12-01T16:59:59.500Z'
+		workweek = '02001' // A swap of half and full days preserves the weekly work target.
+		expect(await publish()).toBe('published')
+		expect(blob()).toBe(git(remote, 'cat-file', 'blob', `${timing}:${path}`)
+			.replace('["2026-12-01T01:00:00.000Z","01002"]', '["2026-12-01T16:59:59.500Z","02001"]'))
 		const shifted = head()
 		asOf = '2026-12-01T00:00:00Z'
 		worked = 40
@@ -202,9 +212,17 @@ test('loopback summaries publish verified snapshot-only commits without racing o
 		git(remote, 'verify-commit', competitor)
 		expect(blob()).toContain('2026-12-01T18:00:00.000Z')
 
+		const weekBeforeRollback = blob().match(/^const workweek = .+$/m)![0]
+		workweek = undefined // The first timeline service did not send a working week.
+		asOf = '2026-12-01T18:30:00Z'
+		worked = 43
+		expect(await publish()).toBe('published')
+		expect(blob()).toContain('[[43,240,null,"UNDER"]')
+		expect(blob()).toContain(weekBeforeRollback)
+
 		// Restore totals-only HTML before rolling back the service.
 		git(seed, 'pull', '--ff-only', remote, 'main')
-		await writeFile(join(seed, path), blob().replace(/^const timeline = .*\r\n/m, ''))
+		await writeFile(join(seed, path), blob().replace(/^const (timeline|workweek) = .*\r\n/gm, ''))
 		git(seed, 'add', '--', path)
 		git(seed, 'commit', '--quiet', '--no-gpg-sign', '-m', 'Restore totals-only HTML')
 		git(seed, 'push', '--quiet', '--', remote, 'main')

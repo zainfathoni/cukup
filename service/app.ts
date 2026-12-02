@@ -152,6 +152,7 @@ async function authenticatedResponse(
 			daily: summary.today,
 			weekly: summary.week,
 			daily_activity: summary.daily_activity,
+			workweek: summary.workweek,
 		})
 	}
 	if (url.pathname.startsWith('/v1/target-overrides/')) {

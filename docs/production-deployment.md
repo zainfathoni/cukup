@@ -68,7 +68,11 @@ Deploy the service with `timeline=1` support on `GET /v1/summary?track=...` befo
 
 The publisher writes five-minute activity blocks for Work, Play, and All to a separate timeline line. These blocks stay in the personal plugins repository's Git history. They do not contain project or executor details.
 
-Before rolling back to a service without `timeline=1` support, restore the totals-only Sideview HTML. The new publisher requests timelines only when the timeline marker is present. If the service rolls back first, leave totals-only reconciliation enabled while you restore the totals-only HTML.
+Before rolling back to a service without `timeline=1` support, restore the totals-only Sideview HTML. This removes both opt-in markers. If the service rolls back first, leave totals-only reconciliation enabled while you restore the totals-only HTML.
+
+For the working-week row, deploy the service that includes `workweek` in `GET /v1/summary?track=work&timeline=1`. Verify the field before publishing the Sideview with the workweek marker. Then run the updated publisher and use it for scheduled reconciliation. The marker records full and half days off for this Monday through Friday in Jakarta. These values stay in the personal plugins repository's Git history.
+
+To roll back the working-week row, restore the Sideview without the workweek marker. If the service rolls back to a release that supports `timeline=1` but omits `workweek`, the publisher can still refresh totals and timelines. It does not replace the last known schedule with zeros.
 
 An older publication does not run automatically after the workflow trigger reaches `main`. Use manual exact-SHA deployment or wait for a later qualifying push.
 
