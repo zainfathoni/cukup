@@ -89,6 +89,32 @@ test('track status preserves weekend goals and exact-date overrides', async () =
 	}
 })
 
+test('optional timelines map each track to five-minute Jakarta blocks', async () => {
+	const midnight = Date.parse('2026-08-30T17:00:00Z')
+	const stack = createLocalStack({ nowMs: midnight + 12 * 60 * 60_000, workProjects: new Set(['client']) })
+	try {
+		const principal = stack.serviceStore.authenticateBearer(stack.token)!
+		if (principal.kind !== 'bearer') throw new Error('Expected a fixture bearer')
+		stack.serviceStore.bindExecutorLabel(principal.tokenId, 'synthetic-machine')
+		for (const [i, [start, end]] of ([[-40, -25], [-4, 3], [2, 10], [37, 43], [105, 110]] as const).entries()) {
+			const messageId = String(i)
+			stack.pluginStore.record({ threadId: 'T-timeline', messageId, kind: 'start', atMs: midnight + start * 60_000 },
+				undefined, { schemaVersion: 2, projectSlug: i === 1 || i === 3 ? 'client' : 'personal' })
+			stack.pluginStore.recordEndIfStarted({ threadId: 'T-timeline', messageId, kind: 'end', status: 'done', atMs: midnight + end * 60_000 })
+		}
+		await stack.sync.runNow()
+		const summary = await stack.client.fetchTrackSummary(stack.token, 'all', true)
+		// With the 15-minute grace, the union is 00:00–00:25, 00:37–00:58, and 01:45–02:05.
+		expect(summary.daily.worked_minutes).toBe(66)
+		expect(summary.daily_activity).toBe('111110011111' + '0'.repeat(9) + '1111' + '0'.repeat(263))
+		expect((await stack.client.fetchTrackSummary(stack.token, 'work', true)).daily_activity).toBe('111100011111' + '0'.repeat(276))
+		expect((await stack.client.fetchTrackSummary(stack.token, 'play', true)).daily_activity).toBe('11111' + '0'.repeat(16) + '1111' + '0'.repeat(263))
+		expect(await stack.client.fetchTrackSummary(stack.token, 'all')).not.toHaveProperty('daily_activity')
+	} finally {
+		await stack.close()
+	}
+})
+
 test('plugin migrates and converges delayed legacy evidence through the service contract', async () => {
 	const nowMs = Date.parse('2026-08-31T05:00:00.000Z')
 	const startedAtMs = nowMs - 24 * 60 * 60 * 1_000

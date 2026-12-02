@@ -137,12 +137,13 @@ async function authenticatedResponse(
 			return json(summarizeWork(store.events(), now(), undefined, store.targetOverrides()))
 		}
 		const track = url.searchParams.get('track')
+		const includeTimeline = url.searchParams.get('timeline') === '1'
 		if (
 			(track !== 'work' && track !== 'play' && track !== 'all') ||
-			url.searchParams.size !== 1
+			url.searchParams.size !== (includeTimeline ? 2 : 1)
 		) return json({ error: 'invalid_request' }, 400)
 		const nowMs = now()
-		const summary = buildTrackSummary(store, track, nowMs, workProjects)
+		const summary = buildTrackSummary(store, track, nowMs, workProjects, includeTimeline)
 		return json({
 			schema_version: 1,
 			track,
@@ -150,6 +151,7 @@ async function authenticatedResponse(
 			as_of: new Date(nowMs).toISOString(),
 			daily: summary.today,
 			weekly: summary.week,
+			daily_activity: summary.daily_activity,
 		})
 	}
 	if (url.pathname.startsWith('/v1/target-overrides/')) {

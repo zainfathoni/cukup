@@ -62,6 +62,11 @@ export type TrackSummary = {
 	as_of: string
 	daily: SummaryPeriod | LimitPeriod
 	weekly: SummaryPeriod | LimitPeriod
+	daily_activity?: string
+}
+
+export function isDailyActivity(value: unknown): value is string {
+	return typeof value === 'string' && /^[01]{288}$/.test(value)
 }
 
 export type ServiceCapabilities = {
@@ -184,14 +189,16 @@ export class CukupServiceClient {
 		return parseSummary(await responseJSON(response))
 	}
 
-	async fetchTrackSummary(token: string, track: Track): Promise<TrackSummary> {
-		const response = await this.#request(`/v1/summary?track=${track}`, token, { method: 'GET' })
+	async fetchTrackSummary(token: string, track: Track, includeTimeline = false): Promise<TrackSummary> {
+		const response = await this.#request(`/v1/summary?track=${track}${includeTimeline ? '&timeline=1' : ''}`, token, { method: 'GET' })
 		const body = await responseJSON(response)
 		if (
 			!isRecord(body) || body.schema_version !== SUMMARY_SCHEMA_VERSION ||
 			body.track !== track || body.timezone !== 'Asia/Jakarta' || typeof body.as_of !== 'string'
 		) throw new ServiceRequestError('protocol', false)
 		parseTimestamp(body.as_of)
+		const activity = includeTimeline && isDailyActivity(body.daily_activity) ? body.daily_activity : undefined
+		if (includeTimeline && activity === undefined) throw new ServiceRequestError('protocol', false)
 		return {
 			schema_version: SUMMARY_SCHEMA_VERSION,
 			track,
@@ -199,6 +206,7 @@ export class CukupServiceClient {
 			as_of: body.as_of,
 			daily: track === 'work' ? parseSummaryPeriod(body.daily) : parseLimitPeriod(body.daily),
 			weekly: track === 'work' ? parseSummaryPeriod(body.weekly) : parseLimitPeriod(body.weekly),
+			...(activity === undefined ? {} : { daily_activity: activity }),
 		}
 	}
 

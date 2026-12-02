@@ -64,6 +64,12 @@ The sender reserves a slot before each POST. It can make at most eight attempts 
 
 Keep scheduled reconciliation enabled during rollout. It recovers missed signals, changes made after the cap, and date rollover without new activity. A successful POST means Amp queued the signal; verify the receiving orb and the signed Sideview commit before reducing the reconciliation frequency. To stop delivery immediately, pause the webhook in Amp trigger settings. To stop production sends, remove the GitHub environment secret and release a new revision.
 
+Deploy the service with `timeline=1` support on `GET /v1/summary?track=...` before loading the new publisher with the timeline-enabled Sideview. Run the new publisher after you publish the Sideview, and move scheduled reconciliation to the new publisher before the next Jakarta day. The old fallback refreshes only totals.
+
+The publisher writes five-minute activity blocks for Work, Play, and All to a separate timeline line. These blocks stay in the personal plugins repository's Git history. They do not contain project or executor details.
+
+Before rolling back to a service without `timeline=1` support, restore the totals-only Sideview HTML. The new publisher requests timelines only when the timeline marker is present. If the service rolls back first, leave totals-only reconciliation enabled while you restore the totals-only HTML.
+
 An older publication does not run automatically after the workflow trigger reaches `main`. Use manual exact-SHA deployment or wait for a later qualifying push.
 
 Do not republish manually to bypass the push-event gate.
