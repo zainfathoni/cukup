@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { CUKUP_OIDC_AUDIENCE } from './auth.ts'
-import { CukupServiceClient, isDailyActivity } from './protocol.ts'
+import { CukupServiceClient, isDailyActivity, isWorkweek } from './protocol.ts'
 
 const exec = promisify(execFile)
 const tracks = ['work', 'play', 'all'] as const
 const jakartaDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jakarta', dateStyle: 'short' })
 const marker = /^const snapshot = ([^\r\n]+)$/gm
 const timelineMarker = /^const timeline = ([^\r\n]+)$/gm
+const workweekMarker = /^const workweek = ([^\r\n]+)$/gm
 const sideview = 'sideviews/cukup-preview/sideview.html'
 
 type PublishStage = 'checkout' | 'identity' | 'summary' | 'snapshot' | 'commit' | 'verify' | 'push' | 'cancelled'
@@ -80,7 +81,8 @@ async function publishFromFreshCheckout(
 		}
 		const matches = [...before.matchAll(marker)]
 		const timelines = [...before.matchAll(timelineMarker)]
-		if (matches.length !== 1 || timelines.length > 1) throw new Error('Unexpected snapshot markers')
+		const workweeks = [...before.matchAll(workweekMarker)]
+		if (matches.length !== 1 || timelines.length > 1 || workweeks.length > 1) throw new Error('Unexpected snapshot markers')
 
 		stage = 'identity'
 		const token = await getToken(signal)
@@ -92,7 +94,7 @@ async function publishFromFreshCheckout(
 			signal: AbortSignal.any([signal, reads.signal, ...(init.signal ? [init.signal] : [])]),
 		}))
 		const summaries = await Promise.all(tracks.map((track) =>
-			client.fetchTrackSummary(token, track, timelines.length === 1)))
+			client.fetchTrackSummary(token, track, timelines.length === 1 || (track === 'work' && workweeks.length === 1))))
 		const times = summaries.map(({ as_of }) => Date.parse(as_of))
 		const earliest = Math.min(...times)
 		const day = jakartaDay.format(earliest)
@@ -131,6 +133,18 @@ async function publishFromFreshCheckout(
 			if (previous === null || (Date.parse(previous[0]) < earliest &&
 				(jakartaDay.format(Date.parse(previous[0])) !== day || JSON.stringify(previous[1]) !== JSON.stringify(activity)))) {
 				after = after.replace(timelineMarker, `const timeline = ${JSON.stringify([new Date(earliest).toISOString(), activity])}`)
+			}
+		}
+		const workweek = summaries[0]!.workweek
+		if (workweeks[0] && workweek !== undefined) {
+			const previous: unknown = JSON.parse(workweeks[0][1]!)
+			if (previous !== null && (!Array.isArray(previous) || previous.length !== 2 ||
+				typeof previous[0] !== 'string' || !Number.isFinite(Date.parse(previous[0])) || !isWorkweek(previous[1]))) {
+				throw new Error('Invalid working week snapshot')
+			}
+			if (previous === null || (Date.parse(previous[0]) < earliest &&
+				(jakartaDay.format(Date.parse(previous[0])) !== day || previous[1] !== workweek))) {
+				after = after.replace(workweekMarker, `const workweek = ${JSON.stringify([new Date(earliest).toISOString(), workweek])}`)
 			}
 		}
 		if (after === before) return 'unchanged'

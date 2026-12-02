@@ -176,9 +176,10 @@ export function buildTrackSummary(
 	nowMs: number,
 	workProjects?: ReadonlySet<string>,
 	includeTimeline = false,
-): OverallSummary & { daily_activity?: string } {
+): OverallSummary & { daily_activity?: string; workweek?: string } {
 	const today = localDateAt(nowMs, SERVICE_TIMEZONE)
 	const weekStart = addDays(today, -mondayOffset(today))
+	const overrides = store.targetOverrides()
 	const intervals = track === 'all'
 		? buildGlobalIntervals(store.events(), nowMs)
 		: unionIntervals(attributedIntervals(store.attributedEvents(), nowMs, track, workProjects))
@@ -190,9 +191,16 @@ export function buildTrackSummary(
 		})))
 	}
 	return {
-		today: trackPeriod(track, minutesSince(today), today, store.targetOverrides()),
-		week: trackPeriod(track, minutesSince(weekStart), weekStart, store.targetOverrides(), 7),
+		today: trackPeriod(track, minutesSince(today), today, overrides),
+		week: trackPeriod(track, minutesSince(weekStart), weekStart, overrides, 7),
 		...(includeTimeline ? { daily_activity: dailyActivity(intervals, startOfZonedDay(today, SERVICE_TIMEZONE)) } : {}),
+		// Each digit represents the number of half days off on that weekday, Monday through Friday.
+		...(includeTimeline && track === 'work' ? {
+			workweek: Array.from({ length: 5 }, (_, i) => {
+				const target = overrides.get(civilDateString(addDays(weekStart, i)))
+				return target === 0 ? '2' : target === 240 ? '1' : '0'
+			}).join(''),
+		} : {}),
 	}
 }
 
