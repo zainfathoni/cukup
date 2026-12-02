@@ -53,6 +53,7 @@ grep -Fxq '      - main' <<< "$triggers"
 grep -Fxq '    paths:' <<< "$triggers"
 grep -Fxq '      - .github/workflows/publish-service.yml' <<< "$triggers"
 grep -Fxq '      - service/**' <<< "$triggers"
+grep -Fxq '      - plugin/sideview-webhook.ts' <<< "$triggers"
 if grep -Eq '^      - (docs/|README\.md$)' <<< "$triggers"; then
 	printf 'documentation outside the image inputs must not trigger publication\n' >&2
 	exit 1

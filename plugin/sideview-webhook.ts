@@ -6,7 +6,6 @@ import { publishProductionSideview, SideviewPublishError } from './sideview-publ
 
 // Immutable ID of ampcode.com/@zainfathoni/cukup, not just a matching checkout name.
 const projectID = 'e068fe2a-7bee-4d2d-af39-af4e24415250'
-const webhookKey = 'cukup-sideview-summary-changed-v1'
 const summaryChanged = Buffer.from('{"type":"summary.changed"}')
 
 export default async function (amp: PluginAPI) {
@@ -39,7 +38,8 @@ export async function registerSideviewWebhook(
 		const authorization = Buffer.from(`Bearer ${secret}`)
 		stage = 'registration'
 		const { url } = await amp.createWebhook({
-			key: webhookKey,
+			// Amp pins each registration to the first thread that claims its key.
+			key: `cukup-sideview-summary-changed-v1-${owner}`,
 			headers: ['authorization'],
 			handler: async (event, ctx) => {
 				if (ctx.thread.id !== owner || ctx.signal.aborted || !isSummaryChanged(event, authorization)) return
