@@ -175,7 +175,7 @@ describe('work-hours plugin', () => {
 
 		try {
 			workHoursPlugin(amp as never)
-			expect(tools.map((tool) => tool.name)).toEqual(['work_hours_status', 'work_hours_update_days_off'])
+			expect(tools.map((tool) => tool.name)).toEqual(['work_hours_status', 'work_hours_plan', 'work_hours_update_days_off'])
 			expect(tools[0]!.inputSchema).toEqual({ type: 'object', properties: { track: { type: 'string', enum: ['work', 'play', 'all'], default: 'work' } }, additionalProperties: false })
 			const toolResult = await tools[0]!.execute({}, {} as never)
 			expect(toolResult).toBeString()
@@ -888,6 +888,35 @@ describe('work-hours plugin', () => {
 			expect(partial).toContain('Confirmed: 2028-02-29')
 			expect(partial).toContain('Not attempted: 2028-03-07')
 			expect(writes.map(([date]) => date)).toEqual(['2028-02-29', '2028-03-02'])
+		} finally {
+			await dispose()
+			globalThis.fetch = previousFetch
+		}
+	})
+
+	test('reads a Work plan without approval and reports an older service that lacks the route', async () => {
+		const previousFetch = globalThis.fetch
+		const requests: [string, string | undefined][] = []
+		globalThis.fetch = (async (input: string, init: RequestInit) => {
+			requests.push([input, init.method])
+			return Response.json({ error: 'not_found' }, { status: 404 })
+		}) as typeof fetch
+		let tool!: PluginToolDefinition
+		let dispose = async () => {}
+		try {
+			workHoursPlugin({
+				system: { executor: { kind: 'remote' }, user: { id: 'owner' } },
+				registerTool(value: PluginToolDefinition) { if (value.name === 'work_hours_plan') tool = value },
+				registerCommand() { return { unsubscribe() {} } },
+				on() { return { unsubscribe() {} } },
+				onDispose(callback: typeof dispose) { dispose = callback },
+				$: async () => ({ exitCode: 0, stdout: 'test-amp-workload-token'.repeat(2), stderr: '' }),
+			} as never)
+			await expect(tool.execute({ date: '2026-12-32' }, {} as never)).rejects.toThrow('real Asia/Jakarta date')
+			expect(requests).toEqual([])
+			expect(await tool.execute({ date: '2026-12-09' }, {} as never))
+				.toBe('UNKNOWN · This Cukup service cannot read Work plans yet. Update the service to add GET /v1/work-plan. No targets were changed.')
+			expect(requests).toEqual([['https://api.cukup.dev/v1/work-plan?week=2026-12-09', 'GET']])
 		} finally {
 			await dispose()
 			globalThis.fetch = previousFetch

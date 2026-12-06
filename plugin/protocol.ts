@@ -84,6 +84,18 @@ export type TargetOverride = {
 	target_minutes: 0 | 240
 }
 
+export type WorkPlanDay = {
+	date: string
+	target_minutes: number
+	override_minutes: 0 | 240 | null
+}
+
+export type WorkPlan = {
+	as_of: string
+	week: string
+	days: WorkPlanDay[]
+}
+
 export type ClockSample = {
 	offsetMs: number
 	roundTripMs: number
@@ -216,6 +228,34 @@ export class CukupServiceClient {
 			...(activity === undefined ? {} : { daily_activity: activity }),
 			...(workweek === undefined ? {} : { workweek }),
 		}
+	}
+
+	/** Reads Work targets for the Monday–Sunday week containing `date`. Undefined means the service lacks this route. */
+	async fetchWorkPlan(token: string, date: string): Promise<WorkPlan | undefined> {
+		if (!isTargetOverrideDate(date)) throw new ServiceRequestError('protocol', false)
+		const response = await this.#request(`/v1/work-plan?week=${date}`, token, { method: 'GET' }, true)
+		if (response.status === 404) return undefined
+		const body = await responseJSON(response)
+		if (
+			!isRecord(body) || body.schema_version !== 1 || body.track !== 'work' ||
+			body.timezone !== 'Asia/Jakarta' || typeof body.as_of !== 'string' ||
+			typeof body.week !== 'string' || !/^\d{4}-W\d{2}$/.test(body.week) ||
+			!Array.isArray(body.days) || body.days.length !== 7
+		) throw new ServiceRequestError('protocol', false)
+		parseTimestamp(body.as_of)
+		const dateMs = Date.parse(`${date}T00:00:00Z`)
+		const start = dateMs - ((new Date(dateMs).getUTCDay() + 6) % 7) * 86_400_000
+		const days = body.days.map((day: unknown, index: number): WorkPlanDay => {
+			if (
+				!isRecord(day) || day.date !== new Date(start + index * 86_400_000).toISOString().slice(0, 10) ||
+				!Number.isInteger(day.target_minutes) || (day.target_minutes as number) < 0 || (day.target_minutes as number) > 1_440 ||
+				(day.override_minutes !== null && day.override_minutes !== 0 && day.override_minutes !== 240) ||
+				(day.override_minutes !== null && day.override_minutes !== day.target_minutes)
+			) throw new ServiceRequestError('protocol', false)
+			return { date: day.date, target_minutes: day.target_minutes as number, override_minutes: day.override_minutes }
+		})
+		if (body.start_date !== days[0]!.date || body.end_date !== days[6]!.date) throw new ServiceRequestError('protocol', false)
+		return { as_of: body.as_of, week: body.week, days }
 	}
 
 	async putTargetOverride(

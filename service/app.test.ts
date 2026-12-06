@@ -468,6 +468,26 @@ describe('HTTP boundary', () => {
 		value.store.close()
 	})
 
+	test('rejects malformed Work plan reads and logs no requested date', async () => {
+		const value = fixture()
+		for (const [path, method, status] of [
+			['/v1/work-plan', 'GET', 400],
+			['/v1/work-plan?week=2027-02-29', 'GET', 400],
+			['/v1/work-plan?week=2026-12-07&track=play', 'GET', 400],
+			['/v1/work-plan?week=2026-12-07', 'PUT', 405],
+		] as const) {
+			const response = await value.app.fetch(request(path, { method, token: value.token }))
+			expect(response.status).toBe(status)
+		}
+		const ok = await value.app.fetch(request('/v1/work-plan?week=2026-12-07', { token: workloadToken() }))
+		expect(ok.status).toBe(200)
+		expect(value.store.targetOverrides()).toEqual(new Map())
+		const logs = value.logs.join('\n')
+		expect(logs).toContain('"path":"/v1/work-plan"')
+		expect(logs).not.toContain('2026-12-07')
+		value.store.close()
+	})
+
 	test('uses generic request and internal error responses without credential leakage', async () => {
 		const value = fixture()
 		const wrongMethod = await value.app.fetch(

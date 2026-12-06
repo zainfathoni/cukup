@@ -1,7 +1,7 @@
 import type { TokenProvider } from './auth.ts'
 import { TokenProviderError } from './auth.ts'
 import { ServiceRequestError, type CukupServiceClient } from './protocol.ts'
-import { MAX_CLIENT_CLOCK_SKEW_MS, type SummaryPeriod, type LimitPeriod, type Track, type TrackSummary } from './protocol.ts'
+import { MAX_CLIENT_CLOCK_SKEW_MS, type SummaryPeriod, type LimitPeriod, type Track, type TrackSummary, type WorkPlan, type WorkPlanDay } from './protocol.ts'
 import type { CachedSummary, OutboxCounts, PersistedSyncState, TrackingGap, WorkHoursStore } from './store.ts'
 import { formatMinutes, jakartaDateString, jakartaDayBounds } from './tracker.ts'
 
@@ -77,6 +77,41 @@ export async function readWorkHoursStatus(input: {
 		'Pending events are not uploaded by this read. Conflicts, rejections, and tracking gaps can limit coverage. No local estimate is added. A cached global summary is STALE and does not provide track status.',
 		'Diagnostics cover this executor only. They do not prove complete coverage on other executors. Existing tracking and background synchronization remain independent of this read.',
 	].join('\n')
+}
+
+/** Read the authoritative Work target for each day of one Monday–Sunday week. It changes nothing. */
+export async function readWorkPlan(input: {
+	client?: Pick<CukupServiceClient, 'fetchWorkPlan'>
+	tokenProvider: TokenProvider
+	date: string
+}): Promise<string> {
+	const unchanged = 'No targets were changed.'
+	if (!input.client) return `UNKNOWN · Work plan unavailable. Set CUKUP_SERVICE_URL to your Cukup API origin. ${unchanged}`
+	let plan: WorkPlan | undefined
+	try {
+		plan = await input.client.fetchWorkPlan(await input.tokenProvider.getToken(), input.date)
+	} catch (error) {
+		const detail = error instanceof TokenProviderError || error instanceof ServiceRequestError ? ` ${error.message}` : ''
+		return `UNKNOWN · Work plan for the week of ${input.date} unavailable.${detail} Do not infer daily targets from a weekly total. ${unchanged}`
+	}
+	if (!plan) return `UNKNOWN · This Cukup service cannot read Work plans yet. Update the service to add GET /v1/work-plan. ${unchanged}`
+	const total = plan.days.reduce((sum, day) => sum + day.target_minutes, 0)
+	return [
+		`AUTHORITATIVE · Work plan ${plan.week} · ${plan.days[0]!.date} (Monday) through ${plan.days[6]!.date} (Sunday), Asia/Jakarta · as_of ${plan.as_of}`,
+		...plan.days.map((day) => `- ${weekdayName(day.date)} ${day.date}: ${formatMinutes(day.target_minutes)} · ${planDayLabel(day)}`),
+		`Week total: ${formatMinutes(total)}. It is the sum of the daily targets above.`,
+		`Targets only: recorded Working Time is not included. Use work_hours_update_days_off to change a day. ${unchanged}`,
+	].join('\n')
+}
+
+function planDayLabel(day: WorkPlanDay): string {
+	if (day.override_minutes === 0) return 'full day off'
+	if (day.override_minutes === 240) return 'half day'
+	return day.target_minutes === 0 ? 'no scheduled goal (default)' : 'default target'
+}
+
+function weekdayName(date: string): string {
+	return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(`${date}T00:00:00Z`).getUTCDay()]!
 }
 
 function formatTrackPeriod(label: string, period: SummaryPeriod | LimitPeriod): string {

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
-import { readWorkHoursStatus } from '../plugin/status.ts'
+import { readWorkHoursStatus, readWorkPlan } from '../plugin/status.ts'
 import { createLocalStack } from './fixture.ts'
 
 test('status reads service totals for configured Work projects without delivering pending local evidence', async () => {
@@ -214,4 +214,38 @@ test('the local stack removes temporary state when setup fails', () => {
 
 	expect(directory).toBeDefined()
 	expect(existsSync(directory!)).toBe(false)
+})
+
+test('the Work plan reads the target of each day in a future week without changing state', async () => {
+	const stack = createLocalStack()
+	try {
+		for (const [date, minutes] of [
+			['2026-12-27', 240], ['2026-12-31', 240], ['2027-01-01', 0], ['2027-01-02', 240], ['2027-01-04', 0],
+		] as const) stack.serviceStore.putTargetOverride(date, minutes, stack.nowMs)
+		const serviceDatabase = new Database(stack.servicePath, { readonly: true })
+		try {
+			const before = serviceDatabase.serialize()
+			const read = (date: string) => readWorkPlan({ client: stack.client, tokenProvider: { getToken: async () => stack.token }, date })
+			expect(await read('2027-01-02')).toBe([
+				'AUTHORITATIVE · Work plan 2026-W53 · 2026-12-28 (Monday) through 2027-01-03 (Sunday), Asia/Jakarta · as_of 2026-08-31T05:00:00.000Z',
+				'- Mon 2026-12-28: 8h 00m · default target',
+				'- Tue 2026-12-29: 8h 00m · default target',
+				'- Wed 2026-12-30: 8h 00m · default target',
+				'- Thu 2026-12-31: 4h 00m · half day',
+				'- Fri 2027-01-01: 0m · full day off',
+				'- Sat 2027-01-02: 4h 00m · half day',
+				'- Sun 2027-01-03: 0m · no scheduled goal (default)',
+				'Week total: 32h 00m. It is the sum of the daily targets above.',
+				'Targets only: recorded Working Time is not included. Use work_hours_update_days_off to change a day. No targets were changed.',
+			].join('\n'))
+			const w50 = await read('2026-12-09')
+			expect(w50).toStartWith('AUTHORITATIVE · Work plan 2026-W50 · 2026-12-07 (Monday) through 2026-12-13 (Sunday)')
+			expect(w50).toContain('Week total: 40h 00m.')
+			expect(serviceDatabase.serialize()).toEqual(before)
+		} finally {
+			serviceDatabase.close()
+		}
+	} finally {
+		await stack.close()
+	}
 })
