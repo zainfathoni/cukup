@@ -3,7 +3,7 @@ import { isBearerToken, type OidcVerifier } from './auth.ts'
 import { SERVICE_TIMEZONE } from './config.ts'
 import type { DashboardBackend } from './dashboard/backend.ts'
 import { EXPLAINER_ROUTES } from './dashboard/explainer.ts'
-import { buildTrackSummary } from './dashboard/report-builder.ts'
+import { buildTrackSummary, buildWorkPlan } from './dashboard/report-builder.ts'
 import { SOCIAL_IMAGE_ROUTE } from './dashboard/social-image.ts'
 import { ServiceLogger } from './logger.ts'
 import {
@@ -155,6 +155,21 @@ async function authenticatedResponse(
 			workweek: summary.workweek,
 		})
 	}
+	if (url.pathname === '/v1/work-plan') {
+		if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { allow: 'GET' })
+		const week = url.searchParams.get('week')
+		const plan = week !== null && url.searchParams.size === 1
+			? buildWorkPlan(week, store.targetOverrides())
+			: undefined
+		if (!plan) return json({ error: 'invalid_request' }, 400)
+		return json({
+			schema_version: 1,
+			track: 'work',
+			timezone: SERVICE_TIMEZONE,
+			as_of: new Date(now()).toISOString(),
+			...plan,
+		})
+	}
 	if (url.pathname.startsWith('/v1/target-overrides/')) {
 		const date = parseTargetOverrideDate(url.pathname.slice('/v1/target-overrides/'.length))
 		if (date === undefined || url.search !== '') return json({ error: 'invalid_request' }, 400)
@@ -271,6 +286,7 @@ function logPath(pathname: string): string {
 		pathname === '/v1/executor-profile' ||
 		pathname === '/v1/events:batch' ||
 		pathname === '/v1/summary' ||
+		pathname === '/v1/work-plan' ||
 		pathname === '/' ||
 		pathname === '/auth/github' ||
 		pathname === '/auth/github/callback' ||

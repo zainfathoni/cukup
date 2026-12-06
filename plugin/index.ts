@@ -20,7 +20,7 @@ import {
 } from './experimental-amp-shadow-collector.ts'
 import { createLegacyAmpAdapter } from './legacy-amp-adapter.ts'
 import { CukupServiceClient, isTargetOverrideDate, ServiceRequestError } from './protocol.ts'
-import { formatStatusDisplay, readWorkHoursStatus } from './status.ts'
+import { formatStatusDisplay, readWorkHoursStatus, readWorkPlan } from './status.ts'
 import { WorkHoursStore } from './store.ts'
 import { REMOTE_EXECUTOR_LABEL, SyncEngine, type ExecutorProfile } from './sync.ts'
 import {
@@ -76,7 +76,7 @@ export default function (amp: PluginAPI) {
 
 	amp.registerTool({
 		name: 'work_hours_status',
-		description: 'Read Cukup daily and Monday–Sunday weekly status in Asia/Jakarta. Defaults to Work (projects on the service Work list); Play includes all other projects and Unassigned; All is the global union. Work has goals; Play/All have limits. Uses only GET /v1/summary?track=... and local diagnostics, without sync, uploads, state changes, or UI. Reports as_of and coverage limits. Legacy turn-based estimates are not measured attention. Do not add overlapping totals. A legacy global cache cannot establish track status.',
+		description: 'Read Cukup daily and Monday–Sunday weekly status in Asia/Jakarta. Defaults to Work (projects on the service Work list); Play includes all other projects and Unassigned; All is the global union. Work has goals; Play/All have limits. Uses only GET /v1/summary?track=... and local diagnostics, without sync, uploads, state changes, or UI. Reports as_of and coverage limits. Legacy turn-based estimates are not measured attention. Do not add overlapping totals. A legacy global cache cannot establish track status. It covers the current week only; use work_hours_plan for the target of each day in any week.',
 		inputSchema: {
 			type: 'object',
 			properties: { track: { type: 'string', enum: ['work', 'play', 'all'], default: 'work' } },
@@ -90,9 +90,29 @@ export default function (amp: PluginAPI) {
 	})
 
 	amp.registerTool({
+		name: 'work_hours_plan',
+		title: 'Read Cukup Work plan',
+		description: 'Read the authoritative Work target for each day of one Monday–Sunday week in Asia/Jakarta, including full days off (0h), half days (4h), and default targets. Use it for past, current, or future weeks before you describe a day-by-day plan; a weekly total does not show which days are off. Read-only: it changes no targets and shows no recorded Working Time.',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				date: { type: 'string', description: 'Any Asia/Jakarta date in the week, for example the Monday 2027-01-11.' },
+			},
+			required: ['date'],
+			additionalProperties: false,
+		},
+		execute: async ({ date }) => {
+			if (typeof date !== 'string' || !isTargetOverrideDate(date)) {
+				throw new Error('Supply a real Asia/Jakarta date in YYYY-MM-DD format.')
+			}
+			return readWorkPlan({ client, tokenProvider, date })
+		},
+	})
+
+	amp.registerTool({
 		name: 'work_hours_update_days_off',
 		title: 'Update Cukup days off',
-		description: 'Set or clear Cukup work targets for dates the user specifies. Send exact Asia/Jakarta dates from the request or its source. The tool previews all dates for one human approval and reports which updates the service confirmed. Use work_hours_status to read status without changes.',
+		description: 'Set or clear Cukup work targets for dates the user specifies. Send exact Asia/Jakarta dates from the request or its source. The tool previews all dates for one human approval and reports which updates the service confirmed. Use work_hours_plan to read the current target of each day without changes.',
 		inputSchema: {
 			type: 'object',
 			properties: {

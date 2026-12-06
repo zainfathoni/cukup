@@ -28,7 +28,7 @@ Missing dashboard secrets disable dashboard routes. They do not disable ingestio
 
 ## Read metrics through the plugin
 
-The development plugin provides the agent tool `work_hours_status`. Its optional `track` selects `work`, `play`, or `all`; the default is `work`. See the [tool registration](../plugin/index.ts) and [status reader](../plugin/status.ts). Local source changes do not activate or publish the tool. Service deployment, plugin publication, and activation require separate owner approval.
+The development plugin provides the agent tool `work_hours_status`. Its optional `track` selects `work`, `play`, or `all`; the default is `work`. The read-only tool `work_hours_plan` takes any Asia/Jakarta date and shows the Work target of each day in that Monday–Sunday week, from `GET /v1/work-plan?week=YYYY-MM-DD`. See the [tool registration](../plugin/index.ts) and [status reader](../plugin/status.ts). Local source changes do not activate or publish the tool. Service deployment, plugin publication, and activation require separate owner approval.
 
 Use this tool for a status read instead of UI automation, SQL, or direct credential access. It uses the existing protected token provider and `GET /v1/summary?track=work` (or `play` or `all`). It does not run synchronization, upload queued events, save a summary, acknowledge gaps, or change targets or attribution. Existing tracking hooks and background synchronization remain independent of the read.
 

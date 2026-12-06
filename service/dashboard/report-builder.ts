@@ -204,6 +204,32 @@ export function buildTrackSummary(
 	}
 }
 
+export type WorkPlanDay = {
+	date: string
+	target_minutes: number
+	override_minutes: number | null
+}
+
+/** Work targets for the Monday–Sunday week that contains `date`. It reads no evidence. */
+export function buildWorkPlan(
+	date: string,
+	overrides: ReadonlyMap<string, number>,
+): { week: string; start_date: string; end_date: string; days: WorkPlanDay[] } | undefined {
+	const civilDate = parseCivilDate(date)
+	if (!civilDate) return undefined
+	const weekStart = addDays(civilDate, -mondayOffset(civilDate))
+	const days = Array.from({ length: 7 }, (_, offset) => {
+		const day = addDays(weekStart, offset)
+		const key = civilDateString(day)
+		return {
+			date: key,
+			target_minutes: targetMinutesFor(day, overrides),
+			override_minutes: overrides.get(key) ?? null,
+		}
+	})
+	return { week: isoWeek(civilDate), start_date: days[0]!.date, end_date: days[6]!.date, days }
+}
+
 // A fixed-size, five-minute map of the Jakarta day. It contains no project or executor data.
 function dailyActivity(intervals: readonly Interval[], startMs: number): string {
 	const buckets = Array<string>(288).fill('0')
