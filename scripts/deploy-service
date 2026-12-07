@@ -4,6 +4,7 @@ set -Eeuo pipefail
 umask 077
 
 readonly EXPECTED_SERVICE="cukup-service"
+readonly RETAINED_RELEASES=3
 
 mode="${1:-}"
 if [[ "$mode" != "preflight" && "$mode" != "deploy" ]]; then
@@ -437,8 +438,9 @@ render_config() {
 	cp "$release_root/config/deploy.service.yml" "$rendered_config"
 	cat >> "$rendered_config" <<'YAML'
 
-# GitHub Actions operator controls. Retain existing Cukup containers while the
-# canary proves rollback safety, and use only the dedicated deployment key.
+# GitHub Actions operator controls. Kamal's own prune would remove retained
+# trust-repair containers, so prune_old_releases does release cleanup instead.
+# Use only the dedicated deployment key.
 retain_containers: 1000
 ssh:
   user: <%= ENV.fetch("CUKUP_SSH_USER") %>
@@ -527,6 +529,18 @@ rollback_if_needed() {
 	verify_database >/dev/null 2>&1 || rollback_ok=0
 	verify_preservation >/dev/null 2>&1 || rollback_ok=0
 	(( rollback_ok ))
+}
+
+prune_old_releases() {
+	# Kamal's own prune also matches retained rollback containers with this service label.
+	# Remove only stopped release containers of this image, keep the newest, then remove unused release tags.
+	remote "set -eu
+docker ps -a --filter label=service=$EXPECTED_SERVICE --filter status=created --filter status=exited --filter status=dead --format '{{.ID}} {{.Image}}' |
+	grep -E ' $expected_image:[0-9a-f]{40}\$' | tail -n +$((RETAINED_RELEASES + 1)) |
+	while read -r id _; do docker rm \"\$id\" >/dev/null; done
+used=\"\$(docker ps -a --format '{{.Image}}')\"
+docker image ls '$expected_image' --format '{{.Repository}}:{{.Tag}}' | grep -E ':[0-9a-f]{40}\$' |
+	while read -r tag; do printf '%s\n' \"\$used\" | grep -qxF \"\$tag\" || docker rmi \"\$tag\" >/dev/null; done"
 }
 
 on_error() {
@@ -671,5 +685,8 @@ verify_database
 verify_preservation
 
 mutation_started=0
+phase="prune"
+# The new release is verified. A cleanup failure must not roll it back.
+prune_old_releases || printf 'old release cleanup failed; the deployed release is unaffected\n' >&2
 phase="complete"
 summary "success"

@@ -174,6 +174,7 @@ command="${*: -1}"
 printf '%s\n' "$command" >> "$TEST_SSH_LOG"
 state="$(cat "$TEST_RUNNING_STATE" 2>/dev/null || printf prior)"
 case "$command" in
+	*"docker rmi "*) PATH="$TEST_REMOTE_BIN:$PATH" sh -c "$command" ;;
 	*"docker ps -q"*)
 		[[ "$state" != both && "$state" != stopped ]]
 		version="$TEST_PRIOR"
@@ -244,6 +245,50 @@ case "$command" in
 esac
 EOF
 
+# The remote Docker host for old release cleanup. Containers are listed newest first.
+remote_bin="$root/remote-bin"
+mkdir -p "$remote_bin"
+cat > "$remote_bin/docker" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+containers="$TEST_REMOTE_STATE/containers"
+case "$1" in
+	ps)
+		if [[ "$*" == *status=exited* ]]; then awk '$3 == "stopped" { print $1, $2 }' "$containers"
+		else awk '{ print $2 }' "$containers"; fi
+		;;
+	rm)
+		[[ "${TEST_PRUNE_FAILURE:-0}" != 1 ]]
+		grep -q "^$2 .* stopped$" "$containers"
+		grep -v "^$2 " "$containers" > "$containers.new"
+		mv "$containers.new" "$containers"
+		printf 'rm %s\n' "$2" >> "$TEST_REMOTE_STATE/log"
+		;;
+	image) cat "$TEST_REMOTE_STATE/images" ;;
+	rmi)
+		! awk '{ print $2 }' "$containers" | grep -qxF "$2"
+		printf 'rmi %s\n' "$2" >> "$TEST_REMOTE_STATE/log"
+		;;
+	*) exit 1 ;;
+esac
+EOF
+
+reset_remote_host() {
+	local repository=ghcr.io/example-owner/cukup state="$root/remote"
+	mkdir -p "$state"
+	: > "$state/log"
+	{
+		printf 'c-candidate %s:%s running\n' "$repository" "$candidate"
+		printf 'c-prior %s:%s stopped\n' "$repository" "$prior"
+		for digit in 2 3 4; do printf 'c-%s %s:%s stopped\n' "$digit" "$repository" "$(printf "$digit%.0s" {1..40})"; done
+		printf 'c-trust example-owner/cukup:trust-test stopped\n'
+	} > "$state/containers"
+	{
+		printf '%s:%s\n' "$repository" "$candidate" "$repository" "$prior" "$repository" latest
+		for digit in 2 3 4 5; do printf '%s:%s\n' "$repository" "$(printf "$digit%.0s" {1..40})"; done
+	} > "$state/images"
+}
+
 cat > "$fake_bin/git" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -302,7 +347,8 @@ case "$url" in
 esac
 EOF
 
-chmod +x "$fake_bin"/*
+chmod +x "$fake_bin"/* "$remote_bin/docker"
+reset_remote_host
 key="$root/key"
 printf key > "$key"
 chmod 0600 "$key"
@@ -317,6 +363,8 @@ run_operator() {
 		TEST_PRIOR="$prior" \
 		TEST_KAMAL_LOG="$root/kamal.log" \
 		TEST_SSH_LOG="$root/ssh.log" \
+		TEST_REMOTE_BIN="$remote_bin" \
+		TEST_REMOTE_STATE="$root/remote" \
 		CUKUP_REVISION="$candidate" \
 		CUKUP_RELEASE_ROOT="$release" \
 		GITHUB_REPOSITORY=Example-Owner/Cukup \
@@ -503,12 +551,29 @@ for control in TEST_PULL_FAILURES=3 TEST_REMOTE_DIGEST_HEX=c; do
 done
 
 : > "$root/kamal.log"
+reset_remote_host
 TEST_TRUST_BASELINE=1 TEST_PULL_FAILURES=1 run_operator "$root/deployed-summary" deploy
 grep -Fq '`deploy` `success`' "$root/deployed-summary"
 test "$(cat "$root/running-state")" = candidate
 test "$(grep -Fc "$candidate build pull" "$root/kamal.log")" = 2
 grep -Fq "$candidate app boot --version $candidate" "$root/kamal.log"
 assert_absent '(^| )(deploy|redeploy|rollback|prune|proxy)( |$)' "$root/kamal.log"
+# Keep the three newest stopped releases and the older trust container; remove release tags nothing uses.
+diff -u - "$root/remote/log" <<EOF
+rm c-4
+rmi ghcr.io/example-owner/cukup:$(printf '4%.0s' {1..40})
+rmi ghcr.io/example-owner/cukup:$(printf '5%.0s' {1..40})
+EOF
+
+# A cleanup failure after a verified deploy keeps the new release.
+rm -f "$root/running-state"
+: > "$root/kamal.log"
+reset_remote_host
+TEST_PRUNE_FAILURE=1 TEST_TRUST_BASELINE=1 run_operator "$root/prune-failure-summary" deploy 2> "$root/prune-failure-stderr"
+grep -Fq '`deploy` `success`' "$root/prune-failure-summary"
+grep -Fxq 'old release cleanup failed; the deployed release is unaffected' "$root/prune-failure-stderr"
+test "$(cat "$root/running-state")" = candidate
+assert_absent 'rollback|app start' "$root/kamal.log"
 
 # The rewritten candidate has no parent. Ordinary authorization cannot use a manual publication.
 candidate="$(git -C "$release" commit-tree 'HEAD^{tree}' -m rewritten)"
