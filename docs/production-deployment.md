@@ -14,6 +14,7 @@ Do not deploy from an ordinary checkout. Keep the retired off-site operator Laun
 6. Let the job create and independently verify a fresh backup.
 7. Let Kamal redeploy the exact Cukup image without rebuilding it, booting the shared proxy, or pruning recovery assets.
 8. Confirm API, dashboard, database, preservation, restart, and rollback gates.
+9. Remove old release containers and their unused image tags. The job keeps the three newest stopped releases. It removes only `ghcr.io/<owner>/cukup:<full SHA>` releases, so retained trust-repair containers stay. A cleanup failure gives a warning and does not roll back the verified release.
 
 Automatic deployment accepts only a successful push publication from `main`. Manual, failed, cancelled, and non-main publications do not enter this path.
 
