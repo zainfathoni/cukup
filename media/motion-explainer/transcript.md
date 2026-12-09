@@ -1,7 +1,5 @@
 # Cukup: enough — transcript and text equivalent
 
-**Historical time rule:** This video adds 15 minutes after each turn. Cukup no longer adds this time, including for past turns. The example totals below use the old rule.
-
 This is a text equivalent of the motion explainer. A synthetic voice narrates every line below, and every line also appears on screen. Descriptions in italics explain the visuals.
 
 All data is synthetic. Illustrations marked *conceptual* show ideas, not Cukup features.
@@ -58,13 +56,13 @@ Be kind: choose a limit, as you would for a friend.
 
 Tools that help us do more need a partner that helps us pause.
 
-## One prompt to pause (1:02.4–1:25.0)
+## One prompt to pause (1:02.4–1:26.5)
 
-*Product behavior · synthetic data. Three synthetic Amp turns draw on a 09:00–12:00 axis. Each grows a 15-minute extension. The bars drop into one Working Time row and merge. A note says the overlap counts once: 1h 22m. The axis zooms out to the full synthetic day, and the rest of the turns join the row. A connector carries the day total to the real Today card: 8h 7m, OVER, 7m over target. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.*
+*Product behavior · synthetic data. Three synthetic Amp turns draw on a 09:00–12:00 axis, each from its start to its end. No time is added after a turn. The bars drop into one Working Time row and merge. A note says the overlap counts once: 52m. The axis zooms out to the full synthetic day, and the rest of the turns join the row. A connector carries the day total to the real Today card: 6h 37m, WITHIN LIMIT, 2h 23m before the soft limit of 9h 0m. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.*
 
-Cukup counts each Amp turn, plus 15 minutes after it.
+Cukup counts each Amp turn from start to end. Overlap counts once.
 
-Across this synthetic day, that gives 8h 7m. The target is 8h 0m.
+Across this synthetic day, that gives 6h 37m. The soft limit is 9h 0m.
 
 It is an estimate, not measured attention.
 
@@ -72,7 +70,7 @@ It is one prompt to ask: is this enough for today?
 
 Cukup does not decide. You do.
 
-## Invitation (1:25.0–1:38.9)
+## Invitation (1:26.5–1:40.3)
 
 *Title. The closing line appears in large type. Then the end card shows cukup.dev and the current status: open source, Amp only, and one owner per installation.*
 

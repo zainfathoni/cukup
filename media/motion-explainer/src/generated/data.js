@@ -7,37 +7,37 @@ export const data = {
 		"turns": [
 			{
 				"start": "09:10",
-				"end": "09:25",
+				"end": "09:40",
 				"countedUntil": "09:40"
 			},
 			{
 				"start": "09:32",
 				"end": "09:50",
-				"countedUntil": "10:05"
+				"countedUntil": "09:50"
 			},
 			{
 				"start": "10:40",
 				"end": "10:52",
-				"countedUntil": "11:07"
+				"countedUntil": "10:52"
 			}
 		],
 		"union": [
 			{
 				"start": "09:10",
-				"end": "10:05"
+				"end": "09:50"
 			},
 			{
 				"start": "10:40",
-				"end": "11:07"
+				"end": "10:52"
 			}
 		],
-		"minutes": 82
+		"minutes": 52
 	},
 	"day": {
 		"turns": [
 			{
 				"start": "09:10",
-				"end": "09:25",
+				"end": "09:40",
 				"machine": "laptop",
 				"project": "garden",
 				"index": 0
@@ -102,39 +102,40 @@ export const data = {
 		"union": [
 			{
 				"start": "09:10",
-				"end": "10:05"
+				"end": "09:50"
 			},
 			{
 				"start": "10:40",
-				"end": "11:07"
+				"end": "10:52"
 			},
 			{
 				"start": "11:30",
-				"end": "12:35"
+				"end": "12:20"
 			},
 			{
 				"start": "13:30",
-				"end": "15:25"
+				"end": "15:10"
 			},
 			{
 				"start": "15:40",
-				"end": "17:45"
+				"end": "17:30"
 			},
 			{
 				"start": "18:30",
-				"end": "19:55"
+				"end": "19:40"
 			},
 			{
 				"start": "20:10",
 				"end": "20:25"
 			}
 		],
-		"minutes": 487
+		"minutes": 397
 	},
 	"today": {
-		"status": "OVER",
-		"worked_minutes": 487,
-		"target_minutes": 480,
-		"difference_minutes": 7
+		"status": "WITHIN",
+		"worked_minutes": 397,
+		"target_minutes": 540,
+		"upper_limit_minutes": 600,
+		"difference_minutes": 143
 	}
 }

@@ -17,7 +17,7 @@ const minute = 60_000
 export const civilDate = '2026-09-15'
 const at = (clock: string) => Date.parse(`${civilDate}T${clock}:00+07:00`)
 
-/** The report is taken in the evening, after the last turn and its grace period. */
+/** The report is taken in the evening, after the last turn and its 15-minute cap. */
 export const nowMs = at('20:45')
 
 /** One Amp turn: `end` is null when the turn never reported an end. */
@@ -25,7 +25,7 @@ export type SyntheticTurn = { start: string; end: string | null; machine: string
 
 export const turns: SyntheticTurn[] = [
 	// The landing-page example.
-	{ start: '09:10', end: '09:25', machine: 'laptop', project: 'garden' },
+	{ start: '09:10', end: '09:40', machine: 'laptop', project: 'garden' },
 	{ start: '09:32', end: '09:50', machine: 'laptop', project: 'garden' },
 	{ start: '10:40', end: '10:52', machine: 'laptop', project: 'garden' },
 	// The rest of the day.

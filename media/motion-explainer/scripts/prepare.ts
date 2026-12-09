@@ -20,7 +20,8 @@ const css = await Bun.file(new URL('../../../service/dashboard/dashboard.css', i
 const html = dashboardDocument()
 	.replace('<link rel="stylesheet" href="/assets/dashboard.css">', `<style>${css}</style>`)
 	.replace(/<script[\s\S]*?<\/script>/g, '')
-	.replace('</head>', '<style>html,body,section,.hero{background:transparent!important}</style></head>')
+	// Hide the guidance under the cards, so the crop holds only the Today card.
+	.replace('</head>', '<style>html,body,section,.hero{background:transparent!important}.hero .guidance{visibility:hidden}</style></head>')
 
 const browser = await launchChromium()
 const page = await browser.newPage({ viewport: { width: 1100, height: 900 }, deviceScaleFactor: 3, colorScheme: 'light' })

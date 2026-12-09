@@ -26,7 +26,7 @@ describe('narration fingerprint', () => {
 
 	test('rejects stale audio after a spoken-form or timing edit', () => {
 		const spoken = edited((source) => {
-			source[6]!.lines[2]!.say = 'Across this synthetic day, that gives eight hours and seven minutes.'
+			source[6]!.lines[2]!.say = 'Across this synthetic day, that gives six hours and thirty-seven minutes.'
 		})
 		const timing = edited((source) => {
 			source[0]!.lead += 0.5
