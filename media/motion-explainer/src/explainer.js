@@ -270,9 +270,11 @@ const ticks = [
 	...['09:00', '10:00', '11:00', '12:00'].map((clock) => ({ element: local('tick', clock), minutes: minutesOf(clock), day: false })),
 	...['09:00', '12:00', '15:00', '18:00', '21:00'].map((clock) => ({ element: local('tick', clock), minutes: minutesOf(clock), day: true })),
 ]
+/** Minutes of grace after a completed turn, as the service counted the first morning turn. */
+const graceMinutes = minutesOf(data.morning.turns[0].countedUntil) - minutesOf(data.morning.turns[0].end)
 const legend = local(
 	'legend',
-	'<span><i style="background:var(--sky)"></i>Amp turn</span><span><i style="background:var(--peach)"></i>10 minutes after it</span><span><i style="background:var(--complete-fill)"></i>Working Time</span>',
+	`<span><i style="background:var(--sky)"></i>Amp turn</span><span><i style="background:var(--peach)"></i>${graceMinutes} minutes after it</span><span><i style="background:var(--complete-fill)"></i>Working Time</span>`,
 )
 const trackLegend = local(
 	'legend',
@@ -324,7 +326,7 @@ const boxes = [
 	box('Work', '--sun', [
 		['Projects set as Work'],
 		[`Goal ${hm(work.today.target_minutes)} Mon–Fri, none on weekends`],
-		['Date overrides change the Work goal,<br>not Play'],
+		['Date overrides change the Work goal<br>and All limits, not Play limits'],
 		[`Today ${formatMinutes(work.minutes)} · ${formatMinutes(work.today.difference_minutes)} short`, true],
 	]),
 	box('Play', '--rose', [
@@ -343,6 +345,103 @@ const boxes = [
 if (allLimits.soft !== work.today.target_minutes + play.today.target_minutes || allLimits.upper !== work.today.target_minutes + play.today.upper_limit_minutes) {
 	throw new Error('All limits are not the Work goal plus the Play limits')
 }
+
+/* Routine panel: the same morning, plus one synthetic routine thread under each setting. */
+
+const routinePanel = node('panel')
+routinePanel.style.overflow = 'hidden'
+const routineLocal = (className, html = '') => {
+	const element = document.createElement('div')
+	element.className = className
+	element.innerHTML = html
+	routinePanel.append(element)
+	return element
+}
+const routines = data.routines
+const modes = ['normal', 'no-grace', 'excluded']
+const routineX = (minutes) => trackLeft + ((minutes - 540) / 180) * trackWidth
+const routineRows = { normal: 95, routine: 195, result: 300 }
+routineLocal('row-label lane-label', 'Normal threads').style.top = `${routineRows.normal - 14}px`
+routineLocal('lane-projects', 'Same morning').style.top = `${routineRows.normal + 22}px`
+const routineLabel = routineLocal('row-label lane-label', 'Routine thread')
+const routineSub = routineLocal('lane-projects', 'Automatic · synthetic')
+const resultLabel = routineLocal('row-label total-label', 'Working Time')
+const normalBars = routines.normalUnion.map((interval) => ({ bar: routineLocal('bar union'), start: minutesOf(interval.start), end: minutesOf(interval.end) }))
+const normalTotal = routineLocal('total', formatMinutes(routines.normalMinutes))
+const routineBars = routines.turns.map((turn, index) => ({
+	turn: routineLocal('bar turn'),
+	grace: routineLocal('bar grace'),
+	off: routineLocal('bar off'),
+	start: minutesOf(turn.start),
+	end: minutesOf(turn.end),
+	counted: Object.fromEntries(modes.map((mode) => {
+		const until = routines.modes[mode].countedUntil[index]
+		return [mode, until === null ? null : minutesOf(until)]
+	})),
+}))
+// Result blocks follow the Normal union; each setting ends a block earlier or removes it.
+const resultBlocks = routines.modes.normal.union.map((interval) => ({
+	bar: routineLocal('bar union'),
+	start: minutesOf(interval.start),
+	end: Object.fromEntries(modes.map((mode) => {
+		const match = routines.modes[mode].union.find((other) => other.start === interval.start)
+		return [mode, minutesOf(match ? match.end : interval.start)]
+	})),
+}))
+for (const mode of modes) {
+	for (const interval of routines.modes[mode].union) {
+		if (!routines.modes.normal.union.some((other) => other.start === interval.start)) throw new Error(`${mode} has a block that Normal does not`)
+	}
+}
+const resultTotals = modes.map((mode) => routineLocal('total', formatMinutes(routines.modes[mode].minutes)))
+for (const clock of ['09:00', '10:00', '11:00', '12:00']) {
+	const element = routineLocal('tick', clock)
+	element.style.left = `${routineX(minutesOf(clock))}px`
+	element.style.top = `${axisY}px`
+}
+routineLocal(
+	'legend',
+	`<span><i style="background:var(--sky)"></i>Amp turn</span><span><i style="background:var(--peach)"></i>${graceMinutes} minutes after it</span><span><i style="background:var(--complete-fill)"></i>Working Time</span><span><i class="swatch-off"></i>Not counted</span>`,
+)
+// The routine turn that overlaps normal work: excluding it leaves the normal work counted.
+const shared = routineBars.find((item) => routines.normalUnion.some((interval) => minutesOf(interval.start) <= item.start && item.end <= minutesOf(interval.end)))
+const sharedBand = routineLocal('overlap-band')
+const sharedLabel = routineLocal('bracket-label', 'Normal work still counts')
+
+const settingCards = [
+	box('Normal', '--peach', [
+		[`Turns + ${graceMinutes} minutes after each`],
+		['Like any other thread'],
+		[`Working Time ${formatMinutes(routines.modes.normal.minutes)}`, true],
+	]),
+	box('No grace', '--sky', [
+		['Turns only'],
+		[`No ${graceMinutes} minutes after a turn`],
+		[`Working Time ${formatMinutes(routines.modes['no-grace'].minutes)}`, true],
+	]),
+	box('Excluded', '--card', [
+		['No counted time'],
+		['Normal work still counts'],
+		[`Working Time ${formatMinutes(routines.modes.excluded.minutes)}`, true],
+	]),
+]
+const controlBoxes = [
+	box('Change a thread', '--sun', [
+		['Ask the agent: “Exclude this thread from Cukup”'],
+		['Or Amp command palette: <b>cukup: Thread counting</b>'],
+		['Normal · No grace · Excluded'],
+		['The signed-in user approves each change', true],
+		['Cukup does not detect routines', true],
+	]),
+	box('What a setting covers', '--mint', [
+		['The whole thread, manual turns too'],
+		['Linked history and future turns'],
+		['Every installation, after links sync'],
+		['Unlinked old sessions stay Normal'],
+		['Turn records and Work/Play stay the same', true],
+	]),
+]
+for (const element of controlBoxes) element.classList.add('wide')
 
 const todayCard = node('card-wrap', '<img class="today-card" src="generated/today-card.png" alt="">')
 const estimateNote = node('note', 'Estimate from Amp turns · not measured attention')
@@ -368,7 +467,8 @@ const P1 = L('pause', 1)
 const cardAt = P1 + 0.7
 const kinds = [
 	[0.3, S.compassion.end, 'Conceptual illustration'],
-	[S['working-time'].start + 0.2, S.tracks.start + 0.2, 'Working Time rule · synthetic data'],
+	[S['working-time'].start + 0.2, S.routines.start + 0.2, 'Working Time rule · synthetic data'],
+	[S.routines.start + 0.2, S.tracks.start + 0.2, 'Cukup thread settings · synthetic thread'],
 	[S.tracks.start + 0.2, cardAt, 'Cukup track rules · synthetic projects'],
 	[cardAt, L('pause', 3) + 0.2, 'Real Cukup view · synthetic data'],
 	// The decision that follows is the person's, not a Cukup feature.
@@ -414,8 +514,8 @@ function seek(t) {
 		[S.cukup.end - 1.0, { x: 520, y: 450, s: 1 }],
 		[S.cukup.end, { x: 290, y: 820, s: 0.75 }],
 		// The rule boxes need the lower half, so the person steps out until the Today card.
-		[S.tracks.start, { x: 290, y: 820, s: 0.75 }],
-		[S.tracks.start + 0.5, { x: 290, y: 820, s: 0 }],
+		[S.routines.start, { x: 290, y: 820, s: 0.75 }],
+		[S.routines.start + 0.5, { x: 290, y: 820, s: 0 }],
 		[P1 + 0.4, { x: 290, y: 820, s: 0 }],
 		[P1 + 1.0, { x: 290, y: 820, s: 0.75 }, back],
 		[Lw3, { x: 290, y: 820, s: 0.75 }],
@@ -562,7 +662,9 @@ function seek(t) {
 	/* Working Time panel */
 	const L0 = L('working-time', 0)
 	const panelPop = ramp(t, L0, 0.5, out)
-	const panelUp = ramp(t, S.tracks.start, 0.9)
+	const panelUp = ramp(t, S.routines.start, 0.9)
+	// The day panel leaves before the routine panel arrives, and returns after it leaves.
+	const dayAway = ramp(t, S.routines.start, 0.4) * (1 - ramp(t, S.tracks.start, 0.4))
 	const panelMove = ramp(t, P1 - 0.1, 1.0)
 	const panelFade = 1 - ramp(t, wt.end - 0.3, 0.6)
 	const group = {
@@ -570,7 +672,7 @@ function seek(t) {
 		y: mix(mix(390, 345, panelUp), 330, panelMove),
 		s: mix(0.94, 1, panelPop) * mix(1, 0.9, panelUp) * mix(1, 0.56 / 0.9, panelMove),
 	}
-	place(panel, group.x, group.y, { s: group.s, o: panelPop * panelFade })
+	place(panel, group.x, group.y, { s: group.s, o: panelPop * panelFade * (1 - dayAway) })
 	const zoom = ramp(t, L1 + 0.2, 1.2)
 	const domainEnd = mix(720, 1260, zoom)
 	const X = (minutes) => trackLeft + ((minutes - 540) / (domainEnd - 540)) * trackWidth
@@ -657,6 +759,74 @@ function seek(t) {
 		tick.element.style.top = `${axisY}px`
 		tick.element.style.opacity = String(o)
 	}
+
+	/* Routine panel and its cards */
+	const Lr = (index) => L('routines', index)
+	const routineShow = ramp(t, S.routines.start + 0.3, 0.5) * (1 - ramp(t, S.tracks.start - 0.3, 0.4))
+	place(routinePanel, 960, 345, { s: 0.9, o: routineShow })
+	if (routineShow > 0.002) {
+		const RX = routineX
+		const toNormal = ramp(t, Lr(1) + 0.2, 0.8)
+		const toNoGrace = ramp(t, Lr(2) + 0.2, 0.8)
+		const toExcluded = ramp(t, Lr(3) + 0.2, 0.8)
+		const pick = (values) => mix(mix(values.normal, values['no-grace'], toNoGrace), values.excluded, toExcluded)
+		normalBars.forEach((item) => setBar(item.bar, RX(item.start), RX(item.end), routineRows.normal))
+		normalTotal.style.left = '1318px'
+		normalTotal.style.top = `${routineRows.normal}px`
+		const routineIn = ramp(t, Lr(0) + 0.3, 0.4)
+		routineLabel.style.top = `${routineRows.routine - 14}px`
+		routineSub.style.top = `${routineRows.routine + 22}px`
+		routineLabel.style.opacity = routineSub.style.opacity = String(routineIn)
+		routineBars.forEach((item, index) => {
+			const grow = ramp(t, Lr(0) + 0.6 + index * 0.5, 0.6)
+			const graceEnd = pick({ ...item.counted, excluded: item.end })
+			setBar(item.turn, RX(item.start), mix(RX(item.start), RX(item.end), grow), routineRows.routine, 1 - toExcluded)
+			// Grace grows only under Normal; No grace shrinks it back to the turn's end.
+			const graceRight = mix(RX(item.end), RX(graceEnd), toNormal)
+			// Hidden once no grace is left, so no stub remains at the turn's end.
+			setBar(item.grace, RX(item.end) - 3, graceRight, routineRows.routine, graceRight - RX(item.end) > 1 ? 1 : 0)
+			setBar(item.off, RX(item.start), RX(item.end), routineRows.routine, toExcluded)
+		})
+		resultLabel.style.top = `${routineRows.result}px`
+		resultLabel.style.opacity = String(toNormal)
+		resultBlocks.forEach((block) => {
+			const end = mix(block.start, pick(block.end), toNormal)
+			setBar(block.bar, RX(block.start), RX(end), routineRows.result, toNormal > 0 ? 1 : 0)
+		})
+		const totalAt = [Lr(1) + 0.6, Lr(2) + 0.6, Lr(3) + 0.6, Infinity]
+		resultTotals.forEach((element, index) => {
+			element.style.left = '1318px'
+			element.style.top = `${routineRows.result}px`
+			// The old total leaves before the new one arrives.
+			element.style.opacity = String(ramp(t, totalAt[index], 0.25) * (1 - ramp(t, totalAt[index + 1] - 0.25, 0.2)))
+		})
+		const bandOn = ramp(t, Lr(3) + 0.9, 0.4)
+		sharedBand.style.left = `${RX(shared.start) - 10}px`
+		sharedBand.style.width = `${RX(shared.end) - RX(shared.start) + 20}px`
+		sharedBand.style.top = '62px'
+		sharedBand.style.height = `${routineRows.result + 36 - 62}px`
+		sharedBand.style.opacity = String(bandOn)
+		sharedLabel.style.left = `${(RX(shared.start) + RX(shared.end)) / 2 + 60}px`
+		sharedLabel.style.top = '38px'
+		sharedLabel.style.opacity = String(bandOn)
+	}
+	const cardsOut = 1 - ramp(t, Lr(4) - 0.1, 0.4)
+	settingCards.forEach((element, index) => {
+		const k = ramp(t, Lr(index + 1) + 0.1, 0.5, out)
+		// Earlier cards dim, so the panel visibly follows the newest one.
+		const dim = index < 2 ? 1 - 0.5 * ramp(t, Lr(index + 2) + 0.1, 0.4) : 1
+		place(element, 390 + index * 570, mix(770, 745, k), { s: mix(0.92, 1, k), o: k * cardsOut * dim })
+	})
+	const controlsOut = 1 - ramp(t, S.tracks.start - 0.3, 0.4)
+	const controlAt = [Lr(4) + 0.2, Lr(6) + 0.1]
+	const controlExtraAt = [[Lr(5) + 0.2, Lr(5) + 0.9], [Lr(7) + 0.1]]
+	controlBoxes.forEach((element, index) => {
+		const k = ramp(t, controlAt[index], 0.5, out)
+		place(element, 520 + index * 880, mix(770, 745, k), { s: mix(0.92, 1, k), o: k * controlsOut })
+		element.querySelectorAll('.track-extra').forEach((line, j) => {
+			line.style.opacity = String(ramp(t, controlExtraAt[index][j], 0.4))
+		})
+	})
 
 	/* Rule boxes: one per track, then the All limits. */
 	const boxesOut = 1 - ramp(t, P1 - 0.1, 0.5)

@@ -13,7 +13,7 @@ A narrated motion explainer about human attention, delegation, self-compassion, 
 | [`contact-sheet.png`](contact-sheet.png) | One still per caption line, for review of the whole sequence. |
 | [`evidence.md`](evidence.md) | Inspection of the rendered video, and its limits. |
 | [`src/`](src) | Editable source: story, animation, and styles. |
-| [`product/synthetic-day.ts`](product/synthetic-day.ts) | Synthetic events and the synthetic Work classification behind every number. |
+| [`product/synthetic-day.ts`](product/synthetic-day.ts) | Synthetic events, the synthetic Work classification, and the synthetic routine thread behind every number. |
 | [`scripts/`](scripts) | Data preparation, document generation, and rendering. |
 
 ## How is the video made?
@@ -22,9 +22,9 @@ A narrated motion explainer about human attention, delegation, self-compassion, 
 
 [`src/explainer.js`](src/explainer.js) draws each frame as a pure function of time. It uses no CSS transitions, timers, or clock. Connectors are recomputed each frame from their two nodes, so they stay attached.
 
-The narration speaks each caption line. `scripts/voice.ts` synthesizes one clip per line locally with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), through `kokoro-onnx`. Nothing is sent to a speech service. It caches clips in `out/voice-cache/` by their spoken text and `voice.py`, so a copy edit synthesizes only the changed lines. A line holds for at least its speech, plus 0.8 s. So the voice sets the pace when it needs more time than the reading rule. A line's optional `say` field sets its spoken form, for example “seven hours and thirty-seven minutes” for “7h 37m”. English rules read “Cukup” as “kyoo-kup”, so `voice.py` replaces its phonemes with the Indonesian /tʃˈuːkʊp/. `mix.ts` places each clip 0.2 s after its line appears, normalizes the mix to −16 LUFS, and trims it to the timeline.
+The narration speaks each caption line. `scripts/voice.ts` synthesizes one clip per line locally with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), through `kokoro-onnx`. Nothing is sent to a speech service. It caches clips in `out/voice-cache/` by their spoken text and `voice.py`, so a copy edit synthesizes only the changed lines. A line holds for at least its speech, plus 0.8 s. So the voice sets the pace when it needs more time than the reading rule. A line's optional `say` field sets its spoken form, for example “eight hours and seven minutes” for “8h 7m”. English rules read “Cukup” as “kyoo-kup”, so `voice.py` replaces its phonemes with the Indonesian /tʃˈuːkʊp/. `mix.ts` places each clip 0.2 s after its line appears, normalizes the mix to −16 LUFS, and trims it to the timeline.
 
-The service code computes every number. [`scripts/prepare.ts`](scripts/prepare.ts) runs the synthetic events through `buildDashboardReport` and writes `src/generated/data.js`. The synthetic day sets `garden` as its only Work project, as `CUKUP_WORK_PROJECTS` would. So `lantern` counts as Play. The Work and Play lanes come from the service's per-track unions, and `synthetic-day.ts` fails if a lane disagrees with `buildTrackSummary`. `prepare.ts` also screenshots the All Today card from the real dashboard renderer and CSS, and fails if the card disagrees with the data.
+The service code computes every number. [`scripts/prepare.ts`](scripts/prepare.ts) runs the synthetic events through `buildDashboardReport` and writes `src/generated/data.js`. The synthetic day sets `garden` as its only Work project, as `CUKUP_WORK_PROJECTS` would. So `lantern` counts as Play. The Work and Play lanes come from the service's per-track unions, and `synthetic-day.ts` fails if a lane disagrees with `buildTrackSummary`. A separate routine example adds one synthetic routine thread to the morning and counts it under each thread setting (`countingMode`: Normal, No grace, Excluded) with `buildGlobalIntervals`. `prepare.ts` also screenshots the All Today card from the real dashboard renderer and CSS, and fails if the card disagrees with the data.
 
 ## How do I render it?
 

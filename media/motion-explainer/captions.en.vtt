@@ -59,61 +59,93 @@ Be kind: choose a limit, as you would for a friend.
 Tools that help us do more need a partner that helps us pause.
 
 15
-00:01:02.553 --> 00:01:08.238
-Cukup counts each Amp turn, plus 10 minutes after it. Overlap counts once.
+00:01:02.553 --> 00:01:08.388
+Cukup counts each Amp turn, plus 15 minutes after it. Overlap counts once.
 
 16
-00:01:08.238 --> 00:01:13.518
-Across this synthetic day, that gives 7h 37m.
+00:01:08.388 --> 00:01:13.092
+Across this synthetic day, that gives 8h 7m.
 
 17
-00:01:14.018 --> 00:01:18.466
-Cukup also sorts each turn into a track, by its project.
+00:01:13.592 --> 00:01:17.592
+Some threads run on their own, like a routine check.
 
 18
-00:01:18.466 --> 00:01:23.766
-Work is the projects you set as Work, with an 8h goal on weekdays.
+00:01:17.592 --> 00:01:22.211
+Normal counts its turns plus 15 minutes, like any other thread.
 
 19
-00:01:23.766 --> 00:01:30.198
-Everything else, including Unassigned, is Play: optional, with 3h and 4h limits.
+00:01:22.211 --> 00:01:25.611
+No grace counts the turns only.
 
 20
-00:01:30.198 --> 00:01:36.587
-Play cannot fill a Work shortfall. Here, Work is still 2h 23m short.
+00:01:25.611 --> 00:01:30.811
+Excluded adds no time, but normal work at the same time still counts.
 
 21
-00:01:36.587 --> 00:01:41.888
-All joins both tracks. Overlap counts once, so All is not their sum.
+00:01:30.811 --> 00:01:35.611
+To change a thread, ask the agent, or use the command palette.
 
 22
-00:01:42.188 --> 00:01:48.193
-All has limits, not a goal: on a weekday, 11h soft and 12h upper.
+00:01:35.611 --> 00:01:40.411
+You approve each change. Cukup does not detect routines for you.
 
 23
-00:01:48.193 --> 00:01:53.836
-This day is 3h 23m before the 11h soft limit.
+00:01:40.411 --> 00:01:45.311
+A setting covers the whole thread, its history, and its future turns.
 
 24
-00:01:53.836 --> 00:01:57.236
-It is an estimate, not measured attention.
+00:01:45.311 --> 00:01:48.911
+Work and Play classification stays the same.
 
 25
-00:01:57.236 --> 00:02:01.636
-It is one prompt to ask: is this enough for today?
+00:01:49.411 --> 00:01:53.859
+Cukup also sorts each turn into a track, by its project.
 
 26
-00:02:01.636 --> 00:02:05.036
-Cukup does not decide. You do.
+00:01:53.859 --> 00:01:59.159
+Work is the projects you set as Work, with an 8h goal on weekdays.
 
 27
-00:02:05.636 --> 00:02:08.736
-Let AI help you do the work.
+00:01:59.159 --> 00:02:05.591
+Everything else, including Unassigned, is Play: optional, with 3h and 4h limits.
 
 28
-00:02:08.736 --> 00:02:12.136
-Keep the decision to say: cukup.
+00:02:05.591 --> 00:02:11.788
+Play cannot fill a Work shortfall. Here, Work is still 1h 58m short.
 
 29
-00:02:12.736 --> 00:02:19.200
+00:02:11.788 --> 00:02:17.089
+All joins both tracks. Overlap counts once, so All is not their sum.
+
+30
+00:02:17.389 --> 00:02:23.394
+All has limits, not a goal: on a weekday, 11h soft and 12h upper.
+
+31
+00:02:23.394 --> 00:02:28.930
+This day is 2h 53m before the 11h soft limit.
+
+32
+00:02:28.930 --> 00:02:32.330
+It is an estimate, not measured attention.
+
+33
+00:02:32.330 --> 00:02:36.730
+It is one prompt to ask: is this enough for today?
+
+34
+00:02:36.730 --> 00:02:40.130
+Cukup does not decide. You do.
+
+35
+00:02:40.730 --> 00:02:43.830
+Let AI help you do the work.
+
+36
+00:02:43.830 --> 00:02:47.230
+Keep the decision to say: cukup.
+
+37
+00:02:47.830 --> 00:02:54.294
 Read why Cukup exists, and what it can and cannot tell you, at cukup.dev.

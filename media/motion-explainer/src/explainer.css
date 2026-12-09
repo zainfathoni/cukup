@@ -294,6 +294,9 @@ html, body {
 .track-name i { display: inline-block; width: 34px; height: 24px; border: 3px solid var(--ink); border-radius: 6px; }
 .track-line { font-size: 26px; line-height: 1.35; white-space: nowrap; }
 .track-extra { font-weight: 700; }
+.track-box.wide { width: 820px; height: 300px; }
+.bar.off { background: transparent; border-style: dashed; }
+.legend i.swatch-off { border-style: dashed; background: transparent; }
 
 .today-card { width: 720px; height: auto; display: block; }
 .card-wrap { display: block; }

@@ -16,7 +16,7 @@
  *
  * `kind` separates what is invented for the story from what the product does:
  * - conceptual: an illustration of an idea. Cukup does not do or show this.
- * - product: the current Cukup Working Time rule, tracks, or view, with synthetic data.
+ * - product: the current Cukup Working Time rule, thread settings, tracks, or view, with synthetic data.
  * - title: words only.
  */
 
@@ -131,20 +131,45 @@ export const scenes = [
 		kind: 'product',
 		purpose: 'Show the verified Working Time rule on one synthetic day.',
 		action:
-			'Three synthetic Amp turns draw on a 09:00–12:00 axis. Each grows a 10-minute extension after it ends. The bars drop into one Working Time row and merge. A note says the overlap counts once: 1h 12m. The axis zooms out to the full synthetic day, and the rest of the turns join the row: 7h 37m.',
-		transition: 'The panel moves up, and the Working Time row becomes the All row.',
+			'Three synthetic Amp turns draw on a 09:00–12:00 axis. Each grows a 15-minute extension after it ends. The bars drop into one Working Time row and merge. A note says the overlap counts once: 1h 22m. The axis zooms out to the full synthetic day, and the rest of the turns join the row: 8h 7m.',
+		transition: 'The panel moves up and fades. A second panel shows the same morning with a routine thread.',
 		lead: 0.2,
 		lines: [
 			{
-				text: 'Cukup counts each Amp turn, plus 10 minutes after it. Overlap counts once.',
-				say: 'Cukup counts each Amp turn, plus ten minutes after it. Overlap counts once.',
+				text: 'Cukup counts each Amp turn, plus 15 minutes after it. Overlap counts once.',
+				say: 'Cukup counts each Amp turn, plus fifteen minutes after it. Overlap counts once.',
 				hold: 4.9,
 			},
 			{
-				text: 'Across this synthetic day, that gives 7h 37m.',
-				say: 'Across this synthetic day, that gives seven hours and thirty-seven minutes.',
+				text: 'Across this synthetic day, that gives 8h 7m.',
+				say: 'Across this synthetic day, that gives eight hours and seven minutes.',
 				hold: 4.2,
 			},
+		],
+		tail: 0.3,
+	},
+	{
+		id: 'routines',
+		title: 'Thread settings for routines',
+		kind: 'product',
+		purpose: 'Show how each thread setting changes Working Time, and how a person changes a setting.',
+		action:
+			'A second panel shows the same synthetic morning: the normal threads count 1h 22m. A synthetic routine thread adds two automatic turns, at 09:18–09:26 and 11:25–11:37. Three setting cards appear one by one, and the panel follows each. Normal: turns plus 15 minutes after each, 1h 49m. No grace: turns only, 1h 34m. Excluded: no counted time, 1h 22m; a dashed band shows that the normal work at 09:18 still counts. Then two boxes replace the cards. Change a thread: ask the agent, for example “Exclude this thread from Cukup”, or choose cukup: Thread counting in the Amp command palette; the signed-in user approves each change; Cukup does not detect routines. What a setting covers: the whole thread, manual turns too; linked history and future turns on every installation, after old installations sync their thread links; unlinked old sessions stay Normal; turn records and Work/Play classification stay the same.',
+		transition: 'The routine panel fades, and the day panel returns with the Work and Play lanes.',
+		lead: 0.2,
+		lines: [
+			{ text: 'Some threads run on their own, like a routine check.', hold: 4.0 },
+			{
+				text: 'Normal counts its turns plus 15 minutes, like any other thread.',
+				say: 'Normal counts its turns plus fifteen minutes, like any other thread.',
+				hold: 4.6,
+			},
+			{ text: 'No grace counts the turns only.', hold: 3.4 },
+			{ text: 'Excluded adds no time, but normal work at the same time still counts.', hold: 5.2 },
+			{ text: 'To change a thread, ask the agent, or use the command palette.', hold: 4.8 },
+			{ text: 'You approve each change. Cukup does not detect routines for you.', hold: 4.8 },
+			{ text: 'A setting covers the whole thread, its history, and its future turns.', hold: 4.9 },
+			{ text: 'Work and Play classification stays the same.', hold: 3.6 },
 		],
 		tail: 0.3,
 	},
@@ -154,7 +179,7 @@ export const scenes = [
 		kind: 'product',
 		purpose: 'Explain the Work, Play, and All tracks before their limits appear.',
 		action:
-			'The same turns rise out of the day row into two lanes: Work (the synthetic project “garden”) and Play (the synthetic project “lantern”). The day row is now All. A rule box grows under each lane. Work: projects set as Work, a goal of 8h Monday–Friday, none on weekends; date overrides change the Work goal, not Play; today 5h 37m, 2h 23m short. Play: every other project and Unassigned, optional, a soft limit of 3h and an upper limit of 4h every day; it cannot fill a Work shortfall. All: both tracks, with overlap counted once. A dashed band marks the 50 minutes when both tracks were active: All is 7h 37m, not 5h 37m + 2h 50m. The project examples are synthetic, not anyone’s configuration.',
+			'The same turns rise out of the day row into two lanes: Work (the synthetic project “garden”) and Play (the synthetic project “lantern”). The day row is now All. A rule box grows under each lane. Work: projects set as Work, a goal of 8h Monday–Friday, none on weekends; date overrides change the Work goal and the All limits, not the Play limits; today 6h 2m, 1h 58m short. Play: every other project and Unassigned, optional, a soft limit of 3h and an upper limit of 4h every day; it cannot fill a Work shortfall. All: both tracks, with overlap counted once. A dashed band marks the 55 minutes when both tracks were active: All is 8h 7m, not 6h 2m + 3h 0m. The project examples are synthetic, not anyone’s configuration.',
 		transition: 'The All box shows its limits.',
 		lead: 0.2,
 		lines: [
@@ -170,8 +195,8 @@ export const scenes = [
 				hold: 5.2,
 			},
 			{
-				text: 'Play cannot fill a Work shortfall. Here, Work is still 2h 23m short.',
-				say: 'Play cannot fill a Work shortfall. Here, Work is still two hours and twenty-three minutes short.',
+				text: 'Play cannot fill a Work shortfall. Here, Work is still 1h 58m short.',
+				say: 'Play cannot fill a Work shortfall. Here, Work is still one hour and fifty-eight minutes short.',
 				hold: 5.2,
 			},
 			{ text: 'All joins both tracks. Overlap counts once, so All is not their sum.', hold: 5.0 },
@@ -184,7 +209,7 @@ export const scenes = [
 		kind: 'product',
 		purpose: 'Show the All limits and the real Today card, briefly and accurately.',
 		action:
-			'The All box adds its weekday limits: the 8h Work goal plus 3h of Play gives the 11h soft limit, and plus 4h gives the 12h upper limit. The panel moves aside, and a connector carries the All total to the real Today card: 7h 37m, WITHIN LIMIT, 3h 23m before the soft limit, soft limit 11h 0m, upper limit 12h 0m. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.',
+			'The All box adds its weekday limits: the 8h Work goal plus 3h of Play gives the 11h soft limit, and plus 4h gives the 12h upper limit. The panel moves aside, and a connector carries the All total to the real Today card: 8h 7m, WITHIN LIMIT, 2h 53m before the soft limit, soft limit 11h 0m, upper limit 12h 0m. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.',
 		transition: 'Everything but the person clears.',
 		lead: 0.1,
 		lines: [
@@ -194,8 +219,8 @@ export const scenes = [
 				hold: 5.4,
 			},
 			{
-				text: 'This day is 3h 23m before the 11h soft limit.',
-				say: 'This day is three hours and twenty-three minutes before the eleven-hour soft limit.',
+				text: 'This day is 2h 53m before the 11h soft limit.',
+				say: 'This day is two hours and fifty-three minutes before the eleven-hour soft limit.',
 				hold: 4.8,
 			},
 			{ text: 'It is an estimate, not measured attention.', hold: 3.4 },
