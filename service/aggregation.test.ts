@@ -52,11 +52,11 @@ describe('global interval construction', () => {
 			event(2, sourceB, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'agent.end', base + hour),
 		]
 		expect(buildGlobalIntervals(events, base + 2 * hour)).toEqual([
-			{ startMs: base, endMs: base + hour },
+			{ startMs: base, endMs: base + hour + 5 * minute },
 		])
 	})
 
-	test('preserves gaps between completed turns and crash-caps an unmatched start', () => {
+	test('adds five-minute grace to historical turns, preserves longer gaps, and keeps the missing-end cap', () => {
 		const base = Date.parse('2026-08-31T02:00:00.000Z')
 		const sessions = [
 			event(1, sourceA, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'agent.start', base),
@@ -65,8 +65,16 @@ describe('global interval construction', () => {
 			event(4, sourceA, 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'agent.end', base + 25 * minute),
 		]
 		expect(buildGlobalIntervals(sessions, base + 30 * minute)).toEqual([
-			{ startMs: base, endMs: base + 5 * minute },
-			{ startMs: base + 15 * minute, endMs: base + 25 * minute },
+			{ startMs: base, endMs: base + 10 * minute },
+			{ startMs: base + 15 * minute, endMs: base + 30 * minute },
+		])
+		expect(buildGlobalIntervals(sessions, base + 24 * hour)).toEqual([
+			{ startMs: base, endMs: base + 10 * minute },
+			{ startMs: base + 15 * minute, endMs: base + 30 * minute },
+		])
+		expect(buildGlobalIntervals(sessions, base + 27 * minute)).toEqual([
+			{ startMs: base, endMs: base + 10 * minute },
+			{ startMs: base + 15 * minute, endMs: base + 27 * minute },
 		])
 
 		const unmatched = event(
@@ -95,7 +103,7 @@ describe('global interval construction', () => {
 			monotonicDurationMs: 20 * minute,
 		}
 		expect(buildGlobalIntervals([start, end], base + hour)).toEqual([
-			{ startMs: base, endMs: base + 20 * minute },
+			{ startMs: base, endMs: base + 25 * minute },
 		])
 	})
 })
@@ -109,8 +117,8 @@ describe('timezone-aware summaries', () => {
 			event(2, sourceA, session, 'agent.end', Date.parse('2026-08-31T17:10:00.000Z')),
 		]
 		const summary = summarizeWork(events, now)
-		expect(summary.daily.worked_minutes).toBe(10)
-		expect(summary.weekly.worked_minutes).toBe(20)
+		expect(summary.daily.worked_minutes).toBe(15)
+		expect(summary.weekly.worked_minutes).toBe(25)
 	})
 
 	test('returns UNDER, COMPLETE, and OVER with the appropriate difference field', () => {
@@ -215,7 +223,7 @@ describe('timezone-aware summaries', () => {
 			Date.parse('2026-03-08T16:00:00.000Z'),
 			fixedConfig('America/New_York'),
 		)
-		expect(summary.daily.worked_minutes).toBe(60)
+		expect(summary.daily.worked_minutes).toBe(65)
 	})
 
 	test('splits a Sunday-to-Monday interval at the configured week boundary in a DST timezone', () => {
@@ -228,6 +236,6 @@ describe('timezone-aware summaries', () => {
 			Date.parse('2026-11-02T12:00:00.000Z'),
 			fixedConfig('America/New_York'),
 		)
-		expect(summary.weekly.worked_minutes).toBe(30)
+		expect(summary.weekly.worked_minutes).toBe(35)
 	})
 })

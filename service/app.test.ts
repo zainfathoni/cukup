@@ -335,15 +335,15 @@ describe('HTTP boundary', () => {
 			as_of: '2026-08-31T05:00:00.000Z',
 			daily: {
 				status: 'UNDER',
-				worked_minutes: 5,
+				worked_minutes: 10,
 				target_minutes: 480,
-				difference_minutes: 475,
+				difference_minutes: 470,
 			},
 			weekly: {
 				status: 'UNDER',
-				worked_minutes: 5,
+				worked_minutes: 10,
 				target_minutes: 2400,
-				difference_minutes: 2395,
+				difference_minutes: 2390,
 			},
 		})
 		for (const query of ['track=', 'track=Work', 'track=work&track=play', 'track=all&project=private-label']) {

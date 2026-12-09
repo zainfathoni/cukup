@@ -1,6 +1,7 @@
 import {
 	CRASH_CAP_MS,
 	DAILY_TARGET_MINUTES,
+	IDLE_GRACE_MS,
 	SERVICE_TIMEZONE,
 } from './config.ts'
 import type { StoredWorkEvent, SummaryPeriod, WorkSummary } from './types.ts'
@@ -64,7 +65,7 @@ export function buildSessionIntervals<T extends StoredWorkEvent>(
 		const inferredEndMs =
 			completedAtMs === undefined
 				? start.occurredAtMs + config.crashCapMs
-				: completedAtMs
+				: completedAtMs + IDLE_GRACE_MS
 		const clippedEndMs = Math.min(inferredEndMs, nowMs)
 		if (clippedEndMs > start.occurredAtMs) {
 			intervals.push({

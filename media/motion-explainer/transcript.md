@@ -56,13 +56,13 @@ Be kind: choose a limit, as you would for a friend.
 
 Tools that help us do more need a partner that helps us pause.
 
-## One prompt to pause (1:02.4–1:26.5)
+## One prompt to pause (1:02.4–1:27.0)
 
-*Product behavior · synthetic data. Three synthetic Amp turns draw on a 09:00–12:00 axis, each from its start to its end. No time is added after a turn. The bars drop into one Working Time row and merge. A note says the overlap counts once: 52m. The axis zooms out to the full synthetic day, and the rest of the turns join the row. A connector carries the day total to the real Today card: 6h 37m, WITHIN LIMIT, 2h 23m before the soft limit of 9h 0m. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.*
+*Product behavior · synthetic data. Three synthetic Amp turns draw on a 09:00–12:00 axis. Each grows a 5-minute extension after it ends. The bars drop into one Working Time row and merge. A note says the overlap counts once: 1h 2m. The axis zooms out to the full synthetic day, and the rest of the turns join the row. A connector carries the day total to the real Today card: 7h 7m, WITHIN LIMIT, 1h 53m before the soft limit of 9h 0m. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.*
 
-Cukup counts each Amp turn from start to end. Overlap counts once.
+Cukup counts each Amp turn, plus 5 minutes after it. Overlap counts once.
 
-Across this synthetic day, that gives 6h 37m. The soft limit is 9h 0m.
+Across this synthetic day, that gives 7h 7m. The soft limit is 9h 0m.
 
 It is an estimate, not measured attention.
 
@@ -70,7 +70,7 @@ It is one prompt to ask: is this enough for today?
 
 Cukup does not decide. You do.
 
-## Invitation (1:26.5–1:40.3)
+## Invitation (1:27.0–1:40.8)
 
 *Title. The closing line appears in large type. Then the end card shows cukup.dev and the current status: open source, Amp only, and one owner per installation.*
 

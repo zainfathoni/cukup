@@ -9,7 +9,7 @@ An estimate of human collaboration from the union of Engagement Windows. It is t
 _Avoid_: Agent Runtime, measured attention, screen time
 
 **Legacy Working Time**:
-Turn-based time from the union of completed Amp turns, with no added time after a turn ends. It includes automatic turns and does not measure human attention. A turn with no reported end contributes at most its first 15 minutes.
+Turn-based time from the union of Amp turns and five minutes of grace after each completed turn, including automatic turns and all history. It does not measure human attention; a turn with no reported end contributes at most its first 15 minutes.
 _Avoid_: Human collaboration, Agent Runtime, measured attention
 
 **Agent Runtime**:

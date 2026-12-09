@@ -3,6 +3,7 @@ import { join } from 'node:path'
 export const SERVICE_TIMEZONE = 'Asia/Jakarta'
 export const WEEK_START = 'monday'
 export const DAILY_TARGET_MINUTES = [0, 480, 480, 480, 480, 480, 0] as const
+export const IDLE_GRACE_MS = 5 * 60 * 1_000
 export const CRASH_CAP_MS = 15 * 60 * 1_000
 export const MAX_CLOCK_SKEW_MS = 10 * 60 * 1_000
 export const OIDC_ISSUER = 'https://ampcode.com/api/workload-identity'

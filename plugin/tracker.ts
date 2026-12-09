@@ -1,3 +1,4 @@
+export const IDLE_GRACE_MS = 5 * 60 * 1_000
 export const CRASH_CAP_MS = 15 * 60 * 1_000
 export const DEFAULT_WEEKDAY_TARGET_MINUTES = 8 * 60
 export const PRODUCT_TIME_ZONE = 'Asia/Jakarta'
@@ -66,7 +67,7 @@ export function workedMilliseconds(
 		const end = ends.get(key)
 		let inferredEndMs: number
 		if (end) {
-			inferredEndMs = Math.max(start.atMs, end.atMs)
+			inferredEndMs = Math.max(start.atMs, end.atMs) + IDLE_GRACE_MS
 		} else if (activeTurnKeys.has(key)) {
 			inferredEndMs = nowMs
 		} else {
