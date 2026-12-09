@@ -64,9 +64,10 @@ describe('dashboard rendering', () => {
 			const html = renderDashboardContent(report, { ...selection, track })
 			expect(html).toContain(`data-focus-key="track:${track}" checked`)
 			expect(html).toContain(track === 'work' ? 'Work day-by-day' : 'Play day-by-day')
-			expect(html).toContain(track === 'work' ? 'Goal 8h 0m' : 'Soft limit 1h 0m · upper limit 2h 0m')
-			expect(html).toContain(track === 'work' ? '6h 48m remaining' : '12m past the soft limit')
-			expect(html).toContain(track === 'work' ? 'NO GOAL' : 'TOLERANCE')
+			expect(html).toContain(track === 'work' ? 'Goal 8h 0m' : 'Soft limit 3h 0m · upper limit 4h 0m')
+			expect(html).toContain(track === 'work' ? '6h 48m remaining' : '1h 48m before the soft limit')
+			expect(html).toContain(track === 'work' ? 'NO GOAL' : 'WITHIN LIMIT')
+			if (track === 'play') expect(html).toContain('Play is optional: a soft limit of 3 hours each day, with tolerance up to 4 hours, including weekends.')
 			expect(html).toContain('verdict-meter')
 			expect(html).not.toContain('undefined')
 		}
@@ -116,7 +117,7 @@ describe('dashboard rendering', () => {
 		expect(html).toContain('Exact values behind the chart, provided for comparison and as a text alternative.')
 		expect(html).toContain('<thead><tr><th scope="col">Date</th>')
 		expect(html).toContain(
-			'<tr><th scope="row">2026-08-25</th><td>6h 50m</td><td>2h 0m</td><td>Soft limit 9h 0m · upper limit 10h 0m</td><td>WITHIN LIMIT</td><td>4</td><td>08:30–18:10</td>',
+			'<tr><th scope="row">2026-08-25</th><td>6h 50m</td><td>2h 0m</td><td>Soft limit 11h 0m · upper limit 12h 0m</td><td>WITHIN LIMIT</td><td>4</td><td>08:30–18:10</td>',
 		)
 		expect(html).toContain('<th scope="col">Goal or limits</th><th scope="col">Status</th>')
 		expect(html).toContain('class="chart-grid"')
@@ -145,10 +146,10 @@ describe('dashboard rendering', () => {
 		expect(html).toContain('class="verdict-grid activity-period-grid"')
 		expect(html).toContain('<span>Selected day</span>')
 		expect(html).toContain('<span class="verdict-figure">6h 20m</span>')
-		expect(html).toContain('Selected day: 6h 20m recorded; Soft limit 9h 0m · upper limit 10h 0m')
-		expect(html).toContain('<p class="verdict-caption">2h 40m before the soft limit</p>')
+		expect(html).toContain('Selected day: 6h 20m recorded; Soft limit 11h 0m · upper limit 12h 0m')
+		expect(html).toContain('<p class="verdict-caption">4h 40m before the soft limit</p>')
 		expect(html).toContain('<span>Selected ISO week</span>')
-		expect(html).toContain('Selected ISO week: 6h 20m recorded; Soft limit 47h 0m · upper limit 54h 0m')
+		expect(html).toContain('Selected ISO week: 6h 20m recorded; Soft limit 61h 0m · upper limit 68h 0m')
 		expect(html).toContain('its full Monday–Sunday 2026-W36 week, not separate project or executor quotas')
 		expect(html).not.toContain('Time by project and executor')
 		expect(html).not.toContain('period-breakdown')
@@ -173,7 +174,7 @@ describe('dashboard rendering', () => {
 		expect(html).toContain('class="heat-tip status-complete tip-start"')
 		expect(html).toContain('<p class="tip-date">Mon, Aug 31, 2026</p>')
 		expect(html).toContain('<span class="tip-figure">6h 20m</span><span class="tip-stamp">WITHIN LIMIT</span>')
-		expect(html).toContain('Soft limit 9h 0m · upper limit 10h 0m · 2h 40m before the soft limit')
+		expect(html).toContain('Soft limit 11h 0m · upper limit 12h 0m · 4h 40m before the soft limit')
 		expect(html).toContain('<dt>Projects</dt><dd>cukup 4h 20m · personal-site 1h 36m · deep-work')
 		expect(html).toContain('7 intervals · 08:15–16:30')
 		expect(html).toContain('Activity overlaps; never add it up.')
@@ -194,16 +195,16 @@ describe('dashboard rendering', () => {
 		report.timeline.data.day_period = {
 			status: 'WITHIN',
 			worked_minutes: 0,
-			target_minutes: 60,
-			upper_limit_minutes: 120,
-			difference_minutes: 60,
+			target_minutes: 180,
+			upper_limit_minutes: 240,
+			difference_minutes: 180,
 		}
 		report.timeline.data.week_period = {
 			status: 'WITHIN',
 			worked_minutes: 0,
-			target_minutes: 2_820,
-			upper_limit_minutes: 3_240,
-			difference_minutes: 2_820,
+			target_minutes: 3_660,
+			upper_limit_minutes: 4_080,
+			difference_minutes: 3_660,
 		}
 		report.timeline.data.intervals = []
 		report.timeline.data.lanes = []
@@ -211,7 +212,7 @@ describe('dashboard rendering', () => {
 		expect(html).toContain('class="heat-cell heat-3 heat-selected-week heat-selected" data-timeline-date="2026-08-29"')
 		expect(html.match(/heat-selected-week/g)).toHaveLength(6)
 		expect(html).toContain('<span>Selected day</span>')
-		expect(html).toContain('<p class="verdict-caption">1h 0m before the soft limit</p>')
+		expect(html).toContain('<p class="verdict-caption">3h 0m before the soft limit</p>')
 	})
 
 	test('shows over-limit status and duration for a selected historical week', () => {
@@ -222,17 +223,17 @@ describe('dashboard rendering', () => {
 		report.timeline.data.week_period = {
 			status: 'EXCEEDED',
 			worked_minutes: 4_264,
-			target_minutes: 2_820,
-			upper_limit_minutes: 3_240,
-			difference_minutes: 1_024,
+			target_minutes: 3_660,
+			upper_limit_minutes: 4_080,
+			difference_minutes: 184,
 		}
 		const html = renderDashboardContent(report, {
 			...selection,
 			timeline_date: '2026-08-28',
 		})
 		expect(html).toContain('<span class="verdict-figure">71h 4m</span>')
-		expect(html).toContain('Selected ISO week: 71h 4m recorded; Soft limit 47h 0m · upper limit 54h 0m')
-		expect(html).toContain('<p class="verdict-caption">17h 4m over the upper limit</p>')
+		expect(html).toContain('Selected ISO week: 71h 4m recorded; Soft limit 61h 0m · upper limit 68h 0m')
+		expect(html).toContain('<p class="verdict-caption">3h 4m over the upper limit</p>')
 	})
 
 	test('renders native keyboard controls and keeps filter state out of resource URLs', () => {

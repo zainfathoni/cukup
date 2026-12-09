@@ -330,6 +330,7 @@ describe('HTTP boundary', () => {
 			}),
 		)
 		const response = await value.app.fetch(request('/v1/summary', { token: value.token }))
+		// 04:50–04:55 plus ten-minute grace is clipped at the 05:00 as_of: ten minutes.
 		expect(await response.json()).toEqual({
 			schema_version: 1,
 			as_of: '2026-08-31T05:00:00.000Z',

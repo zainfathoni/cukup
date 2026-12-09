@@ -27,24 +27,24 @@ function end(messageId: string, at: number, threadId = 'T-one'): WorkEvent {
 }
 
 describe('workedMilliseconds', () => {
-	test('adds five minutes after a completed turn, including history, but never counts future time', () => {
+	test('adds ten minutes after a completed turn, including history, but never counts future time', () => {
 		const events = [start('1', 0), end('1', 10 * minute)]
 		expect(workedMilliseconds(events, dayStart + 12 * minute, dayStart, dayEnd)).toBe(
 			12 * minute,
 		)
 		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(
-			15 * minute,
+			20 * minute,
 		)
 	})
 
-	test('excludes a short gap between turns', () => {
+	test('joins turns when grace reaches the next turn', () => {
 		const events = [
 			start('1', 0),
 			end('1', 5 * minute),
 			start('2', 15 * minute),
 			end('2', 20 * minute),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(20 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(30 * minute)
 	})
 
 	test('excludes a long gap between turns', () => {
@@ -54,7 +54,7 @@ describe('workedMilliseconds', () => {
 			start('2', 30 * minute),
 			end('2', 35 * minute),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(20 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(30 * minute)
 	})
 
 	test('unions overlapping turns from concurrent threads', () => {
@@ -64,7 +64,7 @@ describe('workedMilliseconds', () => {
 			start('2', 10 * minute, 'T-two'),
 			end('2', 40 * minute, 'T-two'),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(45 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(50 * minute)
 	})
 
 	test('counts an unmatched active turn through now and caps a stale turn', () => {
@@ -88,7 +88,7 @@ describe('workedMilliseconds', () => {
 			{ threadId: 'T-one', messageId: '1', kind: 'start', atMs: dayStart - 10 * minute },
 			{ threadId: 'T-one', messageId: '1', kind: 'end', atMs: dayStart + 5 * minute },
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(10 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(15 * minute)
 	})
 })
 

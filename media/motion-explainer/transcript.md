@@ -56,13 +56,35 @@ Be kind: choose a limit, as you would for a friend.
 
 Tools that help us do more need a partner that helps us pause.
 
-## One prompt to pause (1:02.4–1:27.0)
+## Working Time from Amp turns (1:02.4–1:13.8)
 
-*Product behavior · synthetic data. Three synthetic Amp turns draw on a 09:00–12:00 axis. Each grows a 5-minute extension after it ends. The bars drop into one Working Time row and merge. A note says the overlap counts once: 1h 2m. The axis zooms out to the full synthetic day, and the rest of the turns join the row. A connector carries the day total to the real Today card: 7h 7m, WITHIN LIMIT, 1h 53m before the soft limit of 9h 0m. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.*
+*Product behavior · synthetic data. Three synthetic Amp turns draw on a 09:00–12:00 axis. Each grows a 10-minute extension after it ends. The bars drop into one Working Time row and merge. A note says the overlap counts once: 1h 12m. The axis zooms out to the full synthetic day, and the rest of the turns join the row: 7h 37m.*
 
-Cukup counts each Amp turn, plus 5 minutes after it. Overlap counts once.
+Cukup counts each Amp turn, plus 10 minutes after it. Overlap counts once.
 
-Across this synthetic day, that gives 7h 7m. The soft limit is 9h 0m.
+Across this synthetic day, that gives 7h 37m.
+
+## Work, Play, and All (1:13.8–1:42.1)
+
+*Product behavior · synthetic data. The same turns rise out of the day row into two lanes: Work (the synthetic project “garden”) and Play (the synthetic project “lantern”). The day row is now All. A rule box grows under each lane. Work: projects set as Work, a goal of 8h Monday–Friday, none on weekends; date overrides change the Work goal, not Play; today 5h 37m, 2h 23m short. Play: every other project and Unassigned, optional, a soft limit of 3h and an upper limit of 4h every day; it cannot fill a Work shortfall. All: both tracks, with overlap counted once. A dashed band marks the 50 minutes when both tracks were active: All is 7h 37m, not 5h 37m + 2h 50m. The project examples are synthetic, not anyone’s configuration.*
+
+Cukup also sorts each turn into a track, by its project.
+
+Work is the projects you set as Work, with an 8h goal on weekdays.
+
+Everything else, including Unassigned, is Play: optional, with 3h and 4h limits.
+
+Play cannot fill a Work shortfall. Here, Work is still 2h 23m short.
+
+All joins both tracks. Overlap counts once, so All is not their sum.
+
+## One prompt to pause (1:42.1–2:05.3)
+
+*Product behavior · synthetic data. The All box adds its weekday limits: the 8h Work goal plus 3h of Play gives the 11h soft limit, and plus 4h gives the 12h upper limit. The panel moves aside, and a connector carries the All total to the real Today card: 7h 37m, WITHIN LIMIT, 3h 23m before the soft limit, soft limit 11h 0m, upper limit 12h 0m. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.*
+
+All has limits, not a goal: on a weekday, 11h soft and 12h upper.
+
+This day is 3h 23m before the 11h soft limit.
 
 It is an estimate, not measured attention.
 
@@ -70,7 +92,7 @@ It is one prompt to ask: is this enough for today?
 
 Cukup does not decide. You do.
 
-## Invitation (1:27.0–1:40.8)
+## Invitation (2:05.3–2:19.2)
 
 *Title. The closing line appears in large type. Then the end card shows cukup.dev and the current status: open source, Amp only, and one owner per installation.*
 

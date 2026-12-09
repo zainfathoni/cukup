@@ -4,9 +4,13 @@
  * All events are invented. The first three turns repeat the landing-page
  * illustration, so the site and the video agree. The real service code
  * computes every total from these events; nothing here is hand-summed.
+ *
+ * The Work classification is synthetic too: `garden` is a configured Work
+ * project, so every other project, and Unassigned, counts as Play. It is an
+ * example, not the owner's configuration.
  */
-import { buildGlobalIntervals, buildSessionIntervals, type Interval } from '../../../service/aggregation.ts'
-import { buildDashboardReport, type DashboardReportStore } from '../../../service/dashboard/report-builder.ts'
+import { buildGlobalIntervals, buildSessionIntervals, unionIntervals, type Interval } from '../../../service/aggregation.ts'
+import { buildDashboardReport, buildTrackSummary, type DashboardReportStore } from '../../../service/dashboard/report-builder.ts'
 import { renderDashboardDocument } from '../../../service/dashboard/render.ts'
 import type { DashboardSelection } from '../../../service/dashboard/report.ts'
 import type { AttributedStoredWorkEvent } from '../../../service/types.ts'
@@ -69,9 +73,12 @@ const store: DashboardReportStore = {
 	],
 }
 
+/** The synthetic Work projects, as `CUKUP_WORK_PROJECTS` would set them. */
+export const workProjects: ReadonlySet<string> = new Set(['garden'])
+
 const selection: DashboardSelection = { projects: [], executors: [], range: { preset: 7 } }
 
-export const report = buildDashboardReport(store, selection, nowMs)
+export const report = buildDashboardReport(store, selection, nowMs, workProjects)
 
 /** The real signed-in dashboard document for the synthetic day. */
 export function dashboardDocument(): string {
@@ -105,6 +112,31 @@ function morning() {
 	}
 }
 
+/** The Work and Play tracks: each unions its own turns, as the service does. */
+function tracks() {
+	const sessions = buildSessionIntervals(events, nowMs)
+	const track = (name: 'work' | 'play') => {
+		const work = name === 'work'
+		const own = sessions.filter((interval) => {
+			const slug = interval.start.projectSlug
+			return (slug != null && workProjects.has(slug)) === work
+		})
+		const union = unionIntervals(own)
+		const today = buildTrackSummary(store, name, nowMs, workProjects).today
+		// The lanes must add up to what the service reports for the track.
+		if (minutes(union) !== today.worked_minutes) {
+			throw new Error(`${name} lane has ${minutes(union)} min; the service reports ${today.worked_minutes} min`)
+		}
+		return {
+			projects: [...new Set(own.map((interval) => interval.start.projectSlug ?? 'Unassigned'))],
+			union: union.map((interval) => ({ start: clock(interval.startMs), end: clock(interval.endMs) })),
+			minutes: minutes(union),
+			today,
+		}
+	}
+	return { work: track('work'), play: track('play') }
+}
+
 /** Everything the animation needs, as plain data. */
 export function explainerData() {
 	const today = report.overall.state === 'unavailable' ? null : report.overall.data.today
@@ -120,6 +152,7 @@ export function explainerData() {
 			union: union.map((interval) => ({ start: clock(interval.startMs), end: clock(interval.endMs) })),
 			minutes: minutes(union),
 		},
+		tracks: tracks(),
 		today,
 	}
 }

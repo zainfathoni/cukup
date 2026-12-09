@@ -27,8 +27,8 @@ function dayDetail(
 	projects: ReadonlyArray<[string, number]>,
 	executors: ReadonlyArray<[string, number]>,
 ): DayDetail {
-	const softLimit = target + 60
-	const upperLimit = target + 120
+	const softLimit = target + 180
+	const upperLimit = target + 240
 	return {
 		date,
 		period: {
@@ -56,8 +56,8 @@ export const mockDashboardReport: DashboardReport = {
 	overall: {
 		state: 'ready',
 		data: {
-			today: { status: 'WITHIN', worked_minutes: 380, target_minutes: 540, upper_limit_minutes: 600, difference_minutes: 160 },
-			week: { status: 'WITHIN', worked_minutes: 380, target_minutes: 2820, upper_limit_minutes: 3240, difference_minutes: 2440 },
+			today: { status: 'WITHIN', worked_minutes: 380, target_minutes: 660, upper_limit_minutes: 720, difference_minutes: 280 },
+			week: { status: 'WITHIN', worked_minutes: 380, target_minutes: 3660, upper_limit_minutes: 4080, difference_minutes: 3280 },
 		},
 	},
 	upcoming_time_off: { state: 'ready', data: [] },
@@ -71,16 +71,16 @@ export const mockDashboardReport: DashboardReport = {
 			day_period: {
 				status: 'WITHIN',
 				worked_minutes: 380,
-				target_minutes: 540,
-				upper_limit_minutes: 600,
-				difference_minutes: 160,
+				target_minutes: 660,
+				upper_limit_minutes: 720,
+				difference_minutes: 280,
 			},
 			week_period: {
 				status: 'WITHIN',
 				worked_minutes: 380,
-				target_minutes: 2_820,
-				upper_limit_minutes: 3_240,
-				difference_minutes: 2_440,
+				target_minutes: 3_660,
+				upper_limit_minutes: 4_080,
+				difference_minutes: 3_280,
 			},
 			intervals: [
 				{ start: '2026-08-31T01:15:00.000Z', end: '2026-08-31T03:05:00.000Z', concurrency: 1 },

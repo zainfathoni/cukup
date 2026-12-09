@@ -4,7 +4,7 @@
 
 ## What must an integration preserve?
 
-Accepted evidence keeps its original meaning. Do not rewrite records to repair a conflict or change historical totals to match a new metric. [ADR 0009](adr/0009-remove-completed-turn-grace.md) authorizes five-minute completed-turn grace for all history while keeping raw evidence unchanged.
+Accepted evidence keeps its original meaning. Do not rewrite records to repair a conflict or change historical totals to match a new metric. [ADR 0009](adr/0009-remove-completed-turn-grace.md) authorizes ten-minute completed-turn grace for all history while keeping raw evidence unchanged.
 
 A version preference controls new evidence, not permission to discard old evidence. Keep delayed v2 delivery available after a return to v1 starts.
 
