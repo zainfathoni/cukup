@@ -5,11 +5,13 @@ import { generateBearerToken, hashBearerToken, type IssuedToken } from './auth.t
 import { MAX_CLOCK_SKEW_MS, defaultServiceDatabasePath } from './config.ts'
 import type {
 	AttributedStoredWorkEvent,
+	CountingMode,
 	ExecutorBindingOutcome,
 	IngestOutcome,
 	Principal,
 	StoredWorkEvent,
 	TargetOverride,
+	ThreadSession,
 	WorkEvent,
 } from './types.ts'
 
@@ -101,6 +103,7 @@ export class ServiceStore {
 		this.#database.exec('PRAGMA journal_mode = WAL')
 		try {
 			this.#migrate()
+			this.#migrateThreadCounting()
 		} catch (error) {
 			this.#database.close()
 			throw error
@@ -381,8 +384,62 @@ export class ServiceStore {
 		return ingest.immediate()
 	}
 
+	countingMode(threadKey: string): CountingMode {
+		return this.#database.query<{ mode: CountingMode }, [string]>(
+			'SELECT mode FROM thread_counting WHERE thread_key = ?',
+		).get(threadKey)?.mode ?? 'normal'
+	}
+
+	setCountingMode(threadKey: string, mode: CountingMode): void {
+		this.#database.query(`INSERT INTO thread_counting (thread_key, mode) VALUES (?, ?)
+			ON CONFLICT (thread_key) DO UPDATE SET mode = excluded.mode`).run(threadKey, mode)
+	}
+
+	linkThreadSessions(principal: Principal, sessions: readonly ThreadSession[]): boolean {
+		const link = this.#database.transaction(() => {
+			for (const session of sessions) {
+				const owner = this.#database.query<SourceOwnerRow, [string]>(
+					`SELECT owner_kind AS ownerKind, owner_id AS ownerId FROM source_owners WHERE source_instance = ?`,
+				).get(session.source_instance_id)
+				const start = this.#database.query<{ found: number }, [string, string]>(
+					`SELECT 1 AS found FROM events WHERE source_instance = ? AND session_id = ? AND kind = 'agent.start' LIMIT 1`,
+				).get(session.source_instance_id, session.session_id)
+				const existing = this.#database.query<{ threadKey: string }, [string, string]>(
+					'SELECT thread_key AS threadKey FROM session_threads WHERE source_instance = ? AND session_id = ?',
+				).get(session.source_instance_id, session.session_id)
+				if (!owner || !principalOwns(owner, principal) || !start ||
+					(existing && existing.threadKey !== session.thread_key)) return false
+			}
+			// Validate the whole batch before writing; a retry cannot reassign accepted links.
+			const proposed = new Map<string, string>()
+			for (const session of sessions) {
+				const key = `${session.source_instance_id}\0${session.session_id}`
+				if (proposed.has(key) && proposed.get(key) !== session.thread_key) return false
+				proposed.set(key, session.thread_key)
+			}
+			for (const session of sessions) {
+				this.#database.query(`INSERT OR IGNORE INTO session_threads (source_instance, session_id, thread_key)
+					VALUES (?, ?, ?)`).run(session.source_instance_id, session.session_id, session.thread_key)
+			}
+			return true
+		})
+		return link.immediate()
+	}
+
+	#withCountingModes<T extends StoredWorkEvent>(events: T[]): T[] {
+		const modes = new Map(this.#database.query<{
+			source: string; session: string; mode: CountingMode
+		}, []>(`SELECT s.source_instance AS source, s.session_id AS session, t.mode
+			FROM session_threads s JOIN thread_counting t ON t.thread_key = s.thread_key
+			WHERE t.mode != 'normal'`).all().map((row) => [`${row.source}\0${row.session}`, row.mode]))
+		return events.map((event) => {
+			const mode = modes.get(`${event.sourceInstance}\0${event.sessionId}`)
+			return mode ? { ...event, countingMode: mode } : event
+		})
+	}
+
 	events(): StoredWorkEvent[] {
-		return this.#database
+		return this.#withCountingModes(this.#database
 			.query<EventRow, []>(
 				`SELECT schema_version AS schemaVersion, project_slug AS projectSlug,
 				        event_id AS eventId,
@@ -394,11 +451,11 @@ export class ServiceStore {
 				 FROM events ORDER BY source_instance, source_sequence`,
 			)
 			.all()
-			.map(storedEvent)
+			.map(storedEvent))
 	}
 
 	attributedEvents(): AttributedStoredWorkEvent[] {
-		return this.#database
+		return this.#withCountingModes(this.#database
 			.query<AttributedEventRow, []>(
 				`SELECT e.schema_version AS schemaVersion, e.project_slug AS projectSlug,
 				        e.event_id AS eventId, e.source_instance AS sourceInstance,
@@ -417,7 +474,7 @@ export class ServiceStore {
 				 ORDER BY e.source_instance, e.source_sequence`,
 			)
 			.all()
-			.map((row) => ({ ...storedEvent(row), executorLabel: row.executorLabel }))
+			.map((row) => ({ ...storedEvent(row), executorLabel: row.executorLabel })))
 	}
 
 	integrityCheck(): string {
@@ -520,6 +577,36 @@ export class ServiceStore {
 				CREATE INDEX IF NOT EXISTS events_project_slug_occurred_at_ms
 					ON events(project_slug, occurred_at_ms) WHERE project_slug IS NOT NULL;
 				PRAGMA user_version = ${DATABASE_VERSION};
+			`)
+		})
+		migrate.immediate()
+	}
+
+	#migrateThreadCounting(): void {
+		// Additive extension: the previous release can still open schema 4 on rollback.
+		// Version this extension separately; never lower the event database version.
+		const migrate = this.#database.transaction(() => {
+			this.#database.exec(`CREATE TABLE IF NOT EXISTS thread_counting_schema (
+				singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL
+			) STRICT`)
+			const current = this.#database.query<{ version: number }, []>(
+				'SELECT version FROM thread_counting_schema WHERE singleton = 1',
+			).get()
+			if (current && current.version !== 1) throw new Error('Unsupported thread counting schema version')
+			if (current) return
+			this.#database.exec(`
+				CREATE TABLE thread_counting (
+					thread_key TEXT PRIMARY KEY CHECK (length(thread_key) = 64 AND thread_key NOT GLOB '*[^a-f0-9]*'),
+					mode TEXT NOT NULL CHECK (mode IN ('normal', 'no-grace', 'excluded'))
+				) STRICT;
+				CREATE TABLE session_threads (
+					source_instance TEXT NOT NULL REFERENCES source_owners(source_instance),
+					session_id TEXT NOT NULL,
+					thread_key TEXT NOT NULL CHECK (length(thread_key) = 64 AND thread_key NOT GLOB '*[^a-f0-9]*'),
+					PRIMARY KEY (source_instance, session_id)
+				) STRICT;
+				CREATE INDEX session_threads_thread_key ON session_threads(thread_key);
+				INSERT INTO thread_counting_schema VALUES (1, 1);
 			`)
 		})
 		migrate.immediate()

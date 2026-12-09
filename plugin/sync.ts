@@ -61,6 +61,7 @@ export class SyncEngine {
 	#attributionConfigured = false
 	#attributionReady: Promise<void> | undefined
 	#executorProfileBound = false
+	#threadCountingSupported = false
 
 	constructor(options: SyncEngineOptions) {
 		this.#store = options.store
@@ -184,6 +185,15 @@ export class SyncEngine {
 				}
 			}
 
+			if (this.#threadCountingSupported) {
+				for (let batchNumber = 0; batchNumber < 10; batchNumber++) {
+					const sessions = this.#store.pendingThreadSessions()
+					if (sessions.length === 0) break
+					await this.#client!.linkThreadSessions(token, sessions)
+					this.#store.markThreadSessionsLinked(sessions)
+				}
+				if (this.#store.pendingThreadSessions(1).length > 0) this.#schedule(0)
+			}
 			const summary = await this.#client!.fetchSummary(token)
 			this.#store.cacheSummary(summary, this.#now())
 			this.#store.recordSyncSuccess()
@@ -209,6 +219,7 @@ export class SyncEngine {
 	async #configureAttribution(token: string): Promise<void> {
 		if (!this.#executorProfile) return
 		const capabilities = await this.#client!.fetchCapabilities(token)
+		this.#threadCountingSupported = capabilities?.threadCounting === true
 		const hasPendingV2 = this.#store.hasPendingEventSchema(EVENT_SCHEMA_VERSION_V2)
 		if (!capabilities) {
 			if (hasPendingV2) throw new ServiceRequestError('protocol', false)

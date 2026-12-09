@@ -9,13 +9,15 @@ import {
 	parseSummary,
 	type AuthoritativeSummary,
 	type ClockSample,
+	type CountingMode,
 	type DeliveryResult,
 	type OutboxEvent,
+	type ThreadSession,
 } from './protocol.ts'
 import { isProjectSlug } from './project.ts'
 import { DEFAULT_WEEKDAY_TARGET_MINUTES, type WorkEvent } from './tracker.ts'
 
-const DATABASE_VERSION = 2
+const DATABASE_VERSION = 3
 const targetSetting = 'weekday-target-minutes'
 const sourceSetting = 'source-instance-id'
 const migrationNamespaceSetting = 'legacy-migration-namespace'
@@ -212,6 +214,42 @@ export class WorkHoursStore {
 				atMs: row.atMs,
 				...(row.status ? { status: row.status } : {}),
 			}))
+	}
+
+	threadCountingModes(): ReadonlyMap<string, CountingMode> {
+		return new Map(this.#database.query<{ key: string; value: CountingMode }, []>(
+			"SELECT key, value FROM settings WHERE key LIKE 'thread-counting:%'",
+		).all().map((row) => [row.key.slice('thread-counting:'.length), row.value]))
+	}
+
+	cacheThreadCountingMode(threadId: string, mode: CountingMode): void {
+		this.#setSetting(`thread-counting:${threadId}`, mode)
+		this.#database.exec('DELETE FROM summary_cache')
+	}
+
+	pendingThreadSessions(limit = 100): ThreadSession[] {
+		return this.#database.query<{ threadId: string; sessionId: string }, [number]>(
+			`SELECT e.thread_id AS threadId, s.session_id AS sessionId FROM events e
+			JOIN turn_sessions s ON s.turn_key = e.thread_id || char(0) || e.message_id
+			JOIN legacy_migrations m ON m.event_key = e.event_key
+			WHERE e.kind = 'start'
+			AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.event_id = m.event_id)
+			AND NOT EXISTS (SELECT 1 FROM thread_session_links l WHERE l.session_id = s.session_id)
+			ORDER BY e.at_ms, e.event_key LIMIT ?`,
+		).all(limit).map((row) => ({
+			source_instance_id: this.#sourceInstanceID,
+			session_id: row.sessionId,
+			thread_key: threadCountingKey(row.threadId),
+		}))
+	}
+
+	markThreadSessionsLinked(sessions: readonly ThreadSession[]): void {
+		const mark = this.#database.transaction(() => {
+			for (const session of sessions) this.#database.query(
+				'INSERT OR IGNORE INTO thread_session_links (session_id) VALUES (?)',
+			).run(session.session_id)
+		})
+		mark.immediate()
 	}
 
 	pendingEvents(limit: number): OutboxEvent[] {
@@ -468,6 +506,9 @@ export class WorkHoursStore {
 				session_id TEXT NOT NULL UNIQUE,
 				schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version IN (1, 2)),
 				project_slug TEXT
+			);
+			CREATE TABLE IF NOT EXISTS thread_session_links (
+				session_id TEXT PRIMARY KEY
 			);
 			CREATE TABLE IF NOT EXISTS summary_cache (
 				singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -782,6 +823,10 @@ function legacyEventKey(event: WorkEvent): string {
 
 function turnKey(event: WorkEvent): string {
 	return `${event.threadId}\u0000${event.messageId}`
+}
+
+export function threadCountingKey(threadId: string): string {
+	return createHash('sha256').update(`cukup-thread\0${threadId.toLowerCase()}`).digest('hex')
 }
 
 function normalizeDuration(value: number): number {

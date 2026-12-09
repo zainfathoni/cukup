@@ -19,9 +19,9 @@ import {
 	type ExperimentalAmpShadowCollector,
 } from './experimental-amp-shadow-collector.ts'
 import { createLegacyAmpAdapter } from './legacy-amp-adapter.ts'
-import { CukupServiceClient, isTargetOverrideDate, ServiceRequestError } from './protocol.ts'
+import { CukupServiceClient, isTargetOverrideDate, ServiceRequestError, type CountingMode } from './protocol.ts'
 import { formatStatusDisplay, readWorkHoursStatus, readWorkPlan } from './status.ts'
-import { WorkHoursStore } from './store.ts'
+import { WorkHoursStore, threadCountingKey } from './store.ts'
 import { REMOTE_EXECUTOR_LABEL, SyncEngine, type ExecutorProfile } from './sync.ts'
 import {
 	classifyWork,
@@ -54,6 +54,86 @@ export default function (amp: PluginAPI) {
 	const legacyAmpAdapter = createLegacyAmpAdapter({ amp, store, sync, now })
 	const { resolveProjectAttribution } = legacyAmpAdapter
 	const experimentalAmpShadowCollector = serviceURL ? startExperimentalAmpShadowCollector(amp) : undefined
+
+	async function setThreadCounting(
+		threadId: string, mode: CountingMode, ui: PluginCommandContext['ui'], signal?: AbortSignal,
+	): Promise<string> {
+		if (!client) throw new Error('Set CUKUP_SERVICE_URL to your Cukup API origin.')
+		const userID = amp.system.user?.id
+		if (!userID) throw new Error('Sign in to Amp to approve Cukup thread settings.')
+		const rule = mode === 'normal' ? 'Count turns plus 15-minute grace'
+			: mode === 'no-grace' ? 'Count turns without grace' : 'Exclude turns and grace from totals'
+		let approvedBy: string | undefined
+		const approved = await ui.confirm({
+			title: 'Change Cukup thread counting?',
+			message: `${threadId}\n\n${rule}. This applies to the whole thread, including manual messages and all linked history. Work/Play classification and raw turn records stay unchanged. Historical sessions need their original plugin state to sync the thread link.`,
+			confirmButtonText: 'Apply thread setting', requireHuman: true,
+			onAnswered: ({ responder }) => { approvedBy = responder?.userID },
+		})
+		if (!approved || approvedBy !== userID) return 'No thread setting changed. The signed-in Amp user must approve.'
+		signal?.throwIfAborted()
+		const token = await tokenProvider.getToken()
+		signal?.throwIfAborted()
+		await client.threadCounting(token, threadCountingKey(threadId), mode)
+		try {
+			store.cacheThreadCountingMode(threadId, mode)
+		} catch {
+			return `Cukup saved ${mode} for ${threadId}. The local cache could not be updated. Original turn records are unchanged.`
+		}
+		const result = await sync.runNow()
+		return `Cukup saved ${mode} for ${threadId}: ${rule}. Original turn records are unchanged. ` +
+			(result.errorKind ? 'Thread links have not finished syncing; totals may still include unlinked sessions.'
+				: 'This installation synced its available thread links. Older sessions on other installations need those plugins to sync.')
+	}
+
+	amp.registerTool({
+		name: 'work_hours_thread_counting',
+		title: 'Cukup thread counting',
+		description: 'Read or change how Cukup counts one thread. Omit thread_id for this thread, or supply an Amp thread ID or URL. Omit mode to read. Set normal for turns plus 15-minute grace, no-grace for turns only, or excluded for unattended routines that should add no time. Changes require human approval and apply to the whole thread, including manual turns and linked history. Raw records and Work/Play classification stay unchanged. Do not infer exclusion from a title or schedule.',
+		inputSchema: {
+			type: 'object', properties: {
+				thread_id: { type: 'string', description: 'Amp thread ID or https://ampcode.com/threads/ URL. Defaults to this thread.' },
+				mode: { type: 'string', enum: ['normal', 'no-grace', 'excluded'] },
+			}, additionalProperties: false,
+		},
+		execute: async ({ thread_id, mode }, { thread, ui, signal }) => {
+			const threadId = countingThreadId(thread_id, thread.id)
+			if (mode !== undefined && mode !== 'normal' && mode !== 'no-grace' && mode !== 'excluded') {
+				throw new Error('Choose normal, no-grace, or excluded.')
+			}
+			if (mode !== undefined) return setThreadCounting(threadId, mode, ui, signal)
+			if (!client) throw new Error('Set CUKUP_SERVICE_URL to your Cukup API origin.')
+			const current = await client.threadCounting(await tokenProvider.getToken(), threadCountingKey(threadId))
+			return `Cukup thread ${threadId}: ${current}. Applies to the whole thread and linked history. Raw records are unchanged.`
+		},
+	})
+
+	amp.registerCommand('thread-counting-set', {
+		title: 'Thread counting', category: 'cukup',
+		description: 'Choose normal, no grace, or excluded for this thread or another thread.',
+	}, async (ctx) => {
+		if (!ctx.thread) { await ctx.ui.notify('Open a thread to set Cukup thread counting.'); return }
+		try {
+			const choice = await ctx.ui.select({
+				title: 'Cukup thread counting', options: ['This thread'], allowOther: true,
+				message: 'Choose This thread, or enter another Amp thread ID or URL in Other.',
+			})
+			if (choice === undefined) return
+			const threadId = countingThreadId(choice === 'This thread' ? undefined : choice, ctx.thread.id)
+			if (!client) throw new Error('Set CUKUP_SERVICE_URL to your Cukup API origin.')
+			const current = await client.threadCounting(await tokenProvider.getToken(), threadCountingKey(threadId))
+			const labels = ['Normal: turns + 15-minute grace', 'No grace: turns only', 'Excluded: no counted time']
+			const selection = await ctx.ui.select({
+				title: 'Choose thread counting', message: `${threadId}\n\nCurrent setting: ${current}. Changes also affect linked history.`,
+				options: labels,
+			})
+			if (selection === undefined) return
+			const mode = (['normal', 'no-grace', 'excluded'] as const)[labels.indexOf(selection)]
+			if (mode) await ctx.ui.notify(await setThreadCounting(threadId, mode, ctx.ui))
+		} catch (error) {
+			await ctx.ui.notify(error instanceof Error ? error.message : 'Cukup could not confirm the thread setting.')
+		}
+	})
 
 	async function acknowledgeTrackingGap(ctx: PluginCommandContext): Promise<void> {
 		if (!sync.trackingGap()) {
@@ -440,8 +520,16 @@ async function calculateLocalFallback(
 	const targetMinutes = day.weekend ? 0 : store.weekdayTargetMinutes()
 	return formatStatus(
 		classifyWork(
-			workedMilliseconds(events, nowMs, day.startMs, day.endMs, activeTurnKeys),
+			workedMilliseconds(events, nowMs, day.startMs, day.endMs, activeTurnKeys, store.threadCountingModes()),
 			targetMinutes,
 		),
 	)
+}
+
+function countingThreadId(input: unknown, current: string): string {
+	if (input === undefined) return current
+	if (typeof input !== 'string') throw new Error('Supply an Amp thread ID or URL.')
+	const match = /^(?:https:\/\/ampcode\.com\/threads\/)?(T-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(input.trim())
+	if (!match) throw new Error('Supply an Amp thread ID or https://ampcode.com/threads/ URL.')
+	return `T-${match[1]!.slice(2).toLowerCase()}`
 }

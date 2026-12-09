@@ -386,7 +386,7 @@ describe('WorkHoursStore', () => {
 		).toEqual({ schema: EVENT_SCHEMA_VERSION_V1, slug: null })
 		expect(
 			database.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version,
-		).toBe(2)
+		).toBe(3)
 		database.close()
 		upgraded.close()
 	})
@@ -395,17 +395,17 @@ describe('WorkHoursStore', () => {
 		const path = databasePath()
 		mkdirSync(dirname(path), { recursive: true })
 		const future = new Database(path, { create: true })
-		future.exec('CREATE TABLE future_state (value TEXT); PRAGMA user_version = 3;')
+		future.exec('CREATE TABLE future_state (value TEXT); PRAGMA user_version = 4;')
 		future.close()
 
 		expect(() => new WorkHoursStore(path)).toThrow(
-			'Plugin database schema version 3 is newer than supported version 2',
+			'Plugin database schema version 4 is newer than supported version 3',
 		)
 
 		const unchanged = new Database(path)
 		expect(
 			unchanged.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version,
-		).toBe(3)
+		).toBe(4)
 		expect(
 			unchanged
 				.query<{ count: number }, []>(

@@ -1,8 +1,64 @@
 import { expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { readWorkHoursStatus, readWorkPlan } from '../plugin/status.ts'
+import { WorkHoursStore, threadCountingKey } from '../plugin/store.ts'
+import { SyncEngine } from '../plugin/sync.ts'
+import { buildDashboardReport } from './dashboard/report-builder.ts'
 import { createLocalStack } from './fixture.ts'
+
+test('thread settings recalculate linked history, preserve overlap and raw evidence, and follow a thread across installations', async () => {
+	const stack = createLocalStack()
+	const { pluginStore, serviceStore, client, token, nowMs } = stack
+	const minute = 60_000
+	const base = nowMs - 240 * minute
+	const legacySync = new SyncEngine({ store: pluginStore, client, tokenProvider: { getToken: async () => token }, now: () => nowMs })
+	const record = (store: WorkHoursStore, threadId: string, messageId: string, start: number, end: number) => {
+		store.record({ threadId, messageId, kind: 'start', atMs: base + start * minute })
+		store.recordEndIfStarted({ threadId, messageId, kind: 'end', atMs: base + end * minute, status: 'done' })
+	}
+	try {
+		record(pluginStore, 'T-human', 'one', 0, 10)
+		record(pluginStore, 'T-routine', 'one', 18, 38)
+		record(pluginStore, 'T-background', 'one', 65, 72)
+		expect((await legacySync.runNow()).errorKind).toBeUndefined()
+		// Old installations uploaded events, but no thread metadata.
+		expect((await client.fetchSummary(token)).daily.worked_minutes).toBe(75)
+		const raw = new Database(stack.servicePath, { readonly: true })
+		const before = raw.query('SELECT * FROM events ORDER BY source_sequence').all()
+		try {
+			expect(await client.threadCounting(token, threadCountingKey('T-routine'), 'no-grace')).toBe('no-grace')
+			expect((await stack.sync.runNow()).errorKind).toBeUndefined()
+			// [0,25] union [18,38], plus [65,87] = 60, not a sum of session lengths.
+			expect((await client.fetchSummary(token)).daily.worked_minutes).toBe(60)
+			await client.threadCounting(token, threadCountingKey('T-routine'), 'excluded')
+			expect((await client.fetchSummary(token)).daily.worked_minutes).toBe(47)
+			await client.threadCounting(token, threadCountingKey('T-background'), 'no-grace')
+			expect((await client.fetchSummary(token)).daily.worked_minutes).toBe(32)
+			const report = buildDashboardReport(serviceStore, {
+				projects: [], executors: [], range: { preset: 7 }, timeline_date: '2026-08-31', track: 'play',
+			}, nowMs + 24 * 60 * minute)
+			if (report.timeline.state === 'unavailable') throw new Error('Expected historical timeline')
+			expect(report.timeline.data.minutes).toBe(32)
+			expect(raw.query('SELECT * FROM events ORDER BY source_sequence').all()).toEqual(before)
+			expect(JSON.stringify(raw.query('SELECT * FROM session_threads').all())).not.toContain('T-routine')
+		} finally { raw.close() }
+
+		const other = new WorkHoursStore(join(stack.directory, 'other', 'state.sqlite'))
+		const otherSync = new SyncEngine({ store: other, client, tokenProvider: { getToken: async () => token },
+			now: () => nowMs, executorProfile: { kind: 'local', hostname: 'synthetic-machine' } })
+		try {
+			record(other, 'T-routine', 'later', 100, 130)
+			expect((await otherSync.runNow()).errorKind).toBeUndefined()
+			expect((await client.fetchSummary(token)).daily.worked_minutes).toBe(32)
+			await client.threadCounting(token, threadCountingKey('T-routine'), 'normal')
+			// Restore both installations: [0,53], [65,72], and [100,145] = 105.
+			expect((await client.fetchSummary(token)).daily.worked_minutes).toBe(105)
+			expect(await client.threadCounting(token, threadCountingKey('T-background'))).toBe('no-grace')
+		} finally { await otherSync.dispose(); other.close() }
+	} finally { await legacySync.dispose(); await stack.close() }
+})
 
 test('status reads service totals for configured Work projects without delivering pending local evidence', async () => {
 	const stack = createLocalStack({ workProjects: new Set(['client-portal', 'docs']) })
@@ -41,19 +97,19 @@ test('status reads service totals for configured Work projects without deliverin
 				expect(text).toStartWith('AUTHORITATIVE')
 				expect(text).toContain(`Track: ${track}`)
 				if (track === 'work') {
-					expect(text).toContain('Today: UNDER · 55m / 8h 00m · 7h 05m remaining')
-					expect(text).toContain('Week: UNDER · 55m / 40h 00m · 39h 05m remaining')
+					expect(text).toContain('Today: UNDER · 1h 00m / 8h 00m · 7h 00m remaining')
+					expect(text).toContain('Week: UNDER · 1h 00m / 40h 00m · 39h 00m remaining')
 				} else if (track === 'play') {
-					expect(text).toContain('Today: WITHIN · 1h 35m · soft limit 3h 00m · upper limit 4h 00m · 1h 25m below soft limit')
-					expect(text).toContain('Week: WITHIN · 1h 35m · soft limit 21h 00m · upper limit 28h 00m · 19h 25m below soft limit')
+					expect(text).toContain('Today: WITHIN · 1h 45m · soft limit 3h 00m · upper limit 4h 00m · 1h 15m below soft limit')
+					expect(text).toContain('Week: WITHIN · 1h 45m · soft limit 21h 00m · upper limit 28h 00m · 19h 15m below soft limit')
 				} else {
-					expect(text).toContain('Today: WITHIN · 2h 05m · soft limit 11h 00m · upper limit 12h 00m')
-					expect(text).toContain('Week: WITHIN · 2h 05m · soft limit 61h 00m · upper limit 68h 00m · 58h 55m below soft limit')
+					expect(text).toContain('Today: WITHIN · 2h 15m · soft limit 11h 00m · upper limit 12h 00m')
+					expect(text).toContain('Week: WITHIN · 2h 15m · soft limit 61h 00m · upper limit 68h 00m · 58h 45m below soft limit')
 				}
 				expect(text).toContain('pending 2')
 			}
 			expect(serviceStore.events()).toHaveLength(8)
-			expect((await client.fetchSummary(stack.token)).daily).toEqual({ status: 'UNDER', worked_minutes: 125, target_minutes: 480, difference_minutes: 355 })
+			expect((await client.fetchSummary(stack.token)).daily).toEqual({ status: 'UNDER', worked_minutes: 135, target_minutes: 480, difference_minutes: 345 })
 			expect(pluginDatabase.serialize()).toEqual(pluginBefore)
 			expect(serviceDatabase.serialize()).toEqual(serviceBefore)
 		} finally {
@@ -107,15 +163,16 @@ test('optional timelines map each track to five-minute Jakarta blocks', async ()
 		stack.serviceStore.putTargetOverride('2026-09-02', 0, stack.nowMs)
 		stack.serviceStore.putTargetOverride('2026-09-07', 0, stack.nowMs)
 		const summary = await stack.client.fetchTrackSummary(stack.token, 'all', true)
-		// Ten-minute grace gives 00:00–00:20, 00:37–00:53, and 01:45–02:00.
-		expect(summary.daily.worked_minutes).toBe(51)
-		expect(summary.daily_activity).toBe('1111' + '0'.repeat(3) + '1111' + '0'.repeat(10) + '111' + '0'.repeat(264))
+		// Fifteen-minute grace also crosses midnight from the previous day's first turn.
+		// Union: 00:00–00:25, 00:37–00:58, and 01:45–02:05 = 66 minutes.
+		expect(summary.daily.worked_minutes).toBe(66)
+		expect(summary.daily_activity).toBe('11111' + '0'.repeat(2) + '11111' + '0'.repeat(9) + '1111' + '0'.repeat(263))
 		const work = await stack.client.fetchTrackSummary(stack.token, 'work', true)
-		expect(work.daily_activity).toBe('111' + '0'.repeat(4) + '1111' + '0'.repeat(277))
+		expect(work.daily_activity).toBe('1111' + '0'.repeat(3) + '11111' + '0'.repeat(276))
 		expect(work.workweek).toBe('10200')
 		expect(summary).not.toHaveProperty('workweek')
 		expect(await stack.client.fetchTrackSummary(stack.token, 'work')).not.toHaveProperty('workweek')
-		expect((await stack.client.fetchTrackSummary(stack.token, 'play', true)).daily_activity).toBe('1111' + '0'.repeat(17) + '111' + '0'.repeat(264))
+		expect((await stack.client.fetchTrackSummary(stack.token, 'play', true)).daily_activity).toBe('11111' + '0'.repeat(16) + '1111' + '0'.repeat(263))
 		expect(await stack.client.fetchTrackSummary(stack.token, 'all')).not.toHaveProperty('daily_activity')
 	} finally {
 		await stack.close()

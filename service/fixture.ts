@@ -73,6 +73,7 @@ export function createLocalStack(options: LocalStackOptions = {}): LocalStack {
 			store: createdServiceStore,
 			apiHostname: 'api.example.test',
 			dashboardHostname: 'dashboard.example.test',
+			fleetHostnames: new Set(['synthetic-machine']),
 			oidcVerifier: { verify: async () => false },
 			workProjects: options.workProjects,
 			now,
@@ -88,6 +89,7 @@ export function createLocalStack(options: LocalStackOptions = {}): LocalStack {
 			client,
 			tokenProvider: { getToken: async () => issued.token },
 			now,
+			executorProfile: { kind: 'local', hostname: 'synthetic-machine' },
 		})
 
 		return {

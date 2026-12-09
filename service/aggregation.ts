@@ -53,6 +53,7 @@ export function buildSessionIntervals<T extends StoredWorkEvent>(
 		evidence.sort((left, right) => left.sourceSequence - right.sourceSequence)
 		const start = evidence.find((event) => event.kind === 'agent.start')
 		if (!start) continue
+		if (start.countingMode === 'excluded') continue
 		let end: T | undefined
 		for (const event of evidence) {
 			if (event.kind === 'agent.end' && event.sourceSequence > start.sourceSequence) end = event
@@ -65,7 +66,7 @@ export function buildSessionIntervals<T extends StoredWorkEvent>(
 		const inferredEndMs =
 			completedAtMs === undefined
 				? start.occurredAtMs + config.crashCapMs
-				: completedAtMs + IDLE_GRACE_MS
+				: completedAtMs + (start.countingMode === 'no-grace' ? 0 : IDLE_GRACE_MS)
 		const clippedEndMs = Math.min(inferredEndMs, nowMs)
 		if (clippedEndMs > start.occurredAtMs) {
 			intervals.push({

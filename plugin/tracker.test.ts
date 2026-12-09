@@ -27,13 +27,13 @@ function end(messageId: string, at: number, threadId = 'T-one'): WorkEvent {
 }
 
 describe('workedMilliseconds', () => {
-	test('adds ten minutes after a completed turn, including history, but never counts future time', () => {
+	test('adds fifteen minutes after a completed turn, including history, but never counts future time', () => {
 		const events = [start('1', 0), end('1', 10 * minute)]
 		expect(workedMilliseconds(events, dayStart + 12 * minute, dayStart, dayEnd)).toBe(
 			12 * minute,
 		)
 		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(
-			20 * minute,
+			25 * minute,
 		)
 	})
 
@@ -44,7 +44,7 @@ describe('workedMilliseconds', () => {
 			start('2', 15 * minute),
 			end('2', 20 * minute),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(30 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(35 * minute)
 	})
 
 	test('excludes a long gap between turns', () => {
@@ -54,7 +54,7 @@ describe('workedMilliseconds', () => {
 			start('2', 30 * minute),
 			end('2', 35 * minute),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(30 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(40 * minute)
 	})
 
 	test('unions overlapping turns from concurrent threads', () => {
@@ -64,7 +64,7 @@ describe('workedMilliseconds', () => {
 			start('2', 10 * minute, 'T-two'),
 			end('2', 40 * minute, 'T-two'),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(50 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(55 * minute)
 	})
 
 	test('counts an unmatched active turn through now and caps a stale turn', () => {
@@ -88,7 +88,13 @@ describe('workedMilliseconds', () => {
 			{ threadId: 'T-one', messageId: '1', kind: 'start', atMs: dayStart - 10 * minute },
 			{ threadId: 'T-one', messageId: '1', kind: 'end', atMs: dayStart + 5 * minute },
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(15 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(20 * minute)
+	})
+
+	test('applies thread settings before union without removing another thread overlap', () => {
+		const events = [start('1', 0), end('1', 10 * minute), start('2', 20 * minute, 'T-routine'), end('2', 40 * minute, 'T-routine')]
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd, new Set(), new Map([['T-routine', 'no-grace']]))).toBe(40 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd, new Set(), new Map([['T-routine', 'excluded']]))).toBe(25 * minute)
 	})
 })
 

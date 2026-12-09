@@ -254,9 +254,10 @@ describe('SQLite schema migration', () => {
 		reopened.close()
 	})
 
-	test('refuses a future schema without resetting its migration version', () => {
+	test('refuses future event and thread-counting schemas without resetting their versions or settings', () => {
 		const path = databasePath()
 		const store = new ServiceStore(path)
+		store.setCountingMode('a'.repeat(64), 'excluded')
 		store.close()
 		const future = new Database(path, { strict: true })
 		future.exec('PRAGMA user_version = 5')
@@ -267,6 +268,14 @@ describe('SQLite schema migration', () => {
 			user_version: 5,
 		})
 		inspected.close()
+		const extension = new Database(path, { strict: true })
+		extension.exec('PRAGMA user_version = 4; UPDATE thread_counting_schema SET version = 2')
+		extension.close()
+		expect(() => new ServiceStore(path)).toThrow('Unsupported thread counting schema version')
+		const preserved = new Database(path, { readonly: true, strict: true })
+		expect(preserved.query('SELECT version FROM thread_counting_schema').get()).toEqual({ version: 2 })
+		expect(preserved.query('SELECT mode FROM thread_counting').get()).toEqual({ mode: 'excluded' })
+		preserved.close()
 	})
 })
 

@@ -10,7 +10,10 @@ import {
 	MAX_REQUEST_BYTES,
 	batchResult,
 	parseBatch,
+	isThreadKey,
+	parseCountingMode,
 	parseExecutorProfile,
+	parseThreadSessions,
 	parseTargetOverride,
 	parseTargetOverrideDate,
 	type BatchResult,
@@ -170,6 +173,33 @@ async function authenticatedResponse(
 			...plan,
 		})
 	}
+	if (url.pathname.startsWith('/v1/thread-counting/')) {
+		const key = url.pathname.slice('/v1/thread-counting/'.length)
+		if (!isThreadKey(key) || url.search !== '') return json({ error: 'invalid_request' }, 400)
+		if (request.method === 'GET') return json({ mode: store.countingMode(key) })
+		if (request.method !== 'PUT') return json({ error: 'method_not_allowed' }, 405, { allow: 'GET, PUT' })
+		if (!isJsonRequest(request)) return json({ error: 'unsupported_media_type' }, 415)
+		const body = await requestBody(request)
+		if (body.outcome === 'too_large') return json({ error: 'payload_too_large' }, 413)
+		const mode = body.outcome === 'valid' ? parseCountingMode(body.value) : undefined
+		if (mode === undefined) return json({ error: 'invalid_request' }, 400)
+		const changed = store.countingMode(key) !== mode
+		store.setCountingMode(key, mode)
+		if (changed) sideviewWebhook?.notify('activity')
+		return json({ mode })
+	}
+	if (url.pathname === '/v1/thread-sessions:batch') {
+		if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { allow: 'POST' })
+		if (url.search !== '') return json({ error: 'invalid_request' }, 400)
+		if (!isJsonRequest(request)) return json({ error: 'unsupported_media_type' }, 415)
+		const body = await requestBody(request)
+		if (body.outcome === 'too_large') return json({ error: 'payload_too_large' }, 413)
+		const sessions = body.outcome === 'valid' ? parseThreadSessions(body.value) : undefined
+		if (!sessions) return json({ error: 'invalid_request' }, 400)
+		if (!store.linkThreadSessions(principal, sessions)) return json({ error: 'session_link_conflict' }, 409)
+		sideviewWebhook?.notify('activity')
+		return json({ linked: sessions.length })
+	}
 	if (url.pathname.startsWith('/v1/target-overrides/')) {
 		const date = parseTargetOverrideDate(url.pathname.slice('/v1/target-overrides/'.length))
 		if (date === undefined || url.search !== '') return json({ error: 'invalid_request' }, 400)
@@ -198,6 +228,7 @@ async function authenticatedResponse(
 					schema_version: 1,
 					accepted_event_schema_versions: [1, 2],
 					preferred_new_event_schema_version: preferredNewEventSchemaVersion,
+					thread_counting: true,
 				})
 			: json({ error: 'method_not_allowed' }, 405, { allow: 'GET' })
 	}
@@ -275,6 +306,7 @@ function originalHostname(request: Request, url: URL): string {
 const explainerPaths: ReadonlySet<string> = new Set(Object.values(EXPLAINER_ROUTES))
 
 function logPath(pathname: string): string {
+	if (pathname.startsWith('/v1/thread-counting/')) return '/v1/thread-counting/:key'
 	if (pathname.startsWith('/v1/target-overrides/')) {
 		return '/v1/target-overrides/:date'
 	}
@@ -285,6 +317,7 @@ function logPath(pathname: string): string {
 		pathname === '/v1/capabilities' ||
 		pathname === '/v1/executor-profile' ||
 		pathname === '/v1/events:batch' ||
+		pathname === '/v1/thread-sessions:batch' ||
 		pathname === '/v1/summary' ||
 		pathname === '/v1/work-plan' ||
 		pathname === '/' ||

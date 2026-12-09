@@ -20,7 +20,7 @@ The owner approved these decisions. This ADR supersedes [ADR 0006](0006-harness-
 
 1. Cukup owns the generic receiver, accounting, and delivery. Cukup, Harness authors, or third parties can own collectors. Collectors can run in-process or separately. First-party examples do not require upstream adoption.
 2. Future Working Time uses 15-minute Engagement Windows. Only explicit human interactions open or renew them. Agent execution does not. This metric estimates interaction windows, not attention. Missing observations are a lower bound on observable windows, not on human effort.
-3. Keep v1/v2 separate from future metrics. [ADR 0009](0009-remove-completed-turn-grace.md) replaces its 15-minute completed-turn grace with ten minutes for all reported history without changing stored evidence.
+3. Keep v1/v2 separate from future metrics. [ADR 0009](0009-remove-completed-turn-grace.md) uses fifteen-minute completed-turn grace with explicit thread exceptions for all linked history without changing stored evidence.
 4. Keep target-bearing **Working Time · estimated**, targetless **Agent Runtime**, and **Legacy Working Time · turn-based** separate. Never add them. The dashboard must show this distinction before a cutover.
 5. Distinguish limited capability, known gaps, and unavailable data. Do not replace missing data with zero. Permit live-only collectors only with visible loss and recovery limits.
 6. Use the Cukup background receiver for separate processes when practical. Embedded packaging can use the same core.

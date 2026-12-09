@@ -1,5 +1,13 @@
 export type EventKind = 'agent.start' | 'agent.end'
 
+export type CountingMode = 'normal' | 'no-grace' | 'excluded'
+
+export type ThreadSession = {
+	source_instance_id: string
+	session_id: string
+	thread_key: string
+}
+
 type WorkEventFields = {
 	eventId: string
 	sourceInstance: string
@@ -19,6 +27,7 @@ export type WorkEvent = WorkEventFields & {
 export type StoredWorkEvent = WorkEvent & {
 	receivedAt: string
 	receivedAtMs: number
+	countingMode?: CountingMode
 }
 
 export type ExecutorLabel = string | 'amp-orb' | 'unassigned-executor'
