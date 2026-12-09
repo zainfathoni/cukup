@@ -8,6 +8,10 @@ These terms define the accepted product model. They do not claim implementation 
 An estimate of human collaboration from the union of Engagement Windows. It is the only time metric compared with a work target.
 _Avoid_: Agent Runtime, measured attention, screen time
 
+**Legacy Working Time**:
+Turn-based time from the union of completed Amp turns, with no added time after a turn ends. It includes automatic turns and does not measure human attention. A turn with no reported end contributes at most its first 15 minutes.
+_Avoid_: Human collaboration, Agent Runtime, measured attention
+
 **Agent Runtime**:
 The union of evidenced agent execution intervals, including unattended execution but excluding explicit waits for human input. It has no human work target.
 _Avoid_: Working Time, process lifetime, CPU time, productivity

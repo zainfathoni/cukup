@@ -41,19 +41,19 @@ test('status reads service totals for configured Work projects without deliverin
 				expect(text).toStartWith('AUTHORITATIVE')
 				expect(text).toContain(`Track: ${track}`)
 				if (track === 'work') {
-					expect(text).toContain('Today: UNDER · 1h 00m / 8h 00m · 7h 00m remaining')
-					expect(text).toContain('Week: UNDER · 1h 00m / 40h 00m · 39h 00m remaining')
+					expect(text).toContain('Today: UNDER · 45m / 8h 00m · 7h 15m remaining')
+					expect(text).toContain('Week: UNDER · 45m / 40h 00m · 39h 15m remaining')
 				} else if (track === 'play') {
-					expect(text).toContain('Today: TOLERANCE · 1h 45m · soft limit 1h 00m · upper limit 2h 00m · 45m above soft limit')
-					expect(text).toContain('Week: WITHIN · 1h 45m · soft limit 7h 00m · upper limit 14h 00m · 5h 15m below soft limit')
+					expect(text).toContain('Today: TOLERANCE · 1h 15m · soft limit 1h 00m · upper limit 2h 00m · 15m above soft limit')
+					expect(text).toContain('Week: WITHIN · 1h 15m · soft limit 7h 00m · upper limit 14h 00m · 5h 45m below soft limit')
 				} else {
-					expect(text).toContain('Today: WITHIN · 2h 15m · soft limit 9h 00m · upper limit 10h 00m')
-					expect(text).toContain('Week: WITHIN · 2h 15m · soft limit 47h 00m · upper limit 54h 00m · 44h 45m below soft limit')
+					expect(text).toContain('Today: WITHIN · 1h 45m · soft limit 9h 00m · upper limit 10h 00m')
+					expect(text).toContain('Week: WITHIN · 1h 45m · soft limit 47h 00m · upper limit 54h 00m · 45h 15m below soft limit')
 				}
 				expect(text).toContain('pending 2')
 			}
 			expect(serviceStore.events()).toHaveLength(8)
-			expect((await client.fetchSummary(stack.token)).daily).toEqual({ status: 'UNDER', worked_minutes: 135, target_minutes: 480, difference_minutes: 345 })
+			expect((await client.fetchSummary(stack.token)).daily).toEqual({ status: 'UNDER', worked_minutes: 105, target_minutes: 480, difference_minutes: 375 })
 			expect(pluginDatabase.serialize()).toEqual(pluginBefore)
 			expect(serviceDatabase.serialize()).toEqual(serviceBefore)
 		} finally {
@@ -107,15 +107,15 @@ test('optional timelines map each track to five-minute Jakarta blocks', async ()
 		stack.serviceStore.putTargetOverride('2026-09-02', 0, stack.nowMs)
 		stack.serviceStore.putTargetOverride('2026-09-07', 0, stack.nowMs)
 		const summary = await stack.client.fetchTrackSummary(stack.token, 'all', true)
-		// With the 15-minute grace, the union is 00:00–00:25, 00:37–00:58, and 01:45–02:05.
-		expect(summary.daily.worked_minutes).toBe(66)
-		expect(summary.daily_activity).toBe('111110011111' + '0'.repeat(9) + '1111' + '0'.repeat(263))
+		// The union is 00:00–00:10, 00:37–00:43, and 01:45–01:50.
+		expect(summary.daily.worked_minutes).toBe(21)
+		expect(summary.daily_activity).toBe('11' + '0'.repeat(5) + '11' + '0'.repeat(12) + '1' + '0'.repeat(266))
 		const work = await stack.client.fetchTrackSummary(stack.token, 'work', true)
-		expect(work.daily_activity).toBe('111100011111' + '0'.repeat(276))
+		expect(work.daily_activity).toBe('1' + '0'.repeat(6) + '11' + '0'.repeat(279))
 		expect(work.workweek).toBe('10200')
 		expect(summary).not.toHaveProperty('workweek')
 		expect(await stack.client.fetchTrackSummary(stack.token, 'work')).not.toHaveProperty('workweek')
-		expect((await stack.client.fetchTrackSummary(stack.token, 'play', true)).daily_activity).toBe('11111' + '0'.repeat(16) + '1111' + '0'.repeat(263))
+		expect((await stack.client.fetchTrackSummary(stack.token, 'play', true)).daily_activity).toBe('11' + '0'.repeat(19) + '1' + '0'.repeat(266))
 		expect(await stack.client.fetchTrackSummary(stack.token, 'all')).not.toHaveProperty('daily_activity')
 	} finally {
 		await stack.close()

@@ -432,7 +432,7 @@ async function calculateLocalFallback(
 			const state = await amp.threads.get(start.threadId as ThreadID).state.get()
 			if (state === 'running' || state === 'awaiting-approval') activeTurnKeys.add(turnKey(start))
 		} catch {
-			// If thread state is unavailable, use the conservative idle-grace cap.
+			// If thread state is unavailable, use the conservative unmatched-start cap.
 		}
 	}
 

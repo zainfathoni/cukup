@@ -441,6 +441,10 @@ describe('dashboard HTTP contract', () => {
 		expect(page).toContain('Cukup is open source.')
 		expect(page).toContain('<a href="https://github.com/zainfathoni/cukup">View the source on GitHub</a>')
 		expect(page).toContain('Synthetic example, not real activity.')
+		expect(page).toContain('from start to end, with no added time.')
+		expect(page).toContain('This rule also applies to past turns.')
+		expect(page).toContain('10:40 to 10:52: 52 minutes.')
+		expect(page).not.toContain('landing-grace')
 
 		// Owner sign-in stays findable and is labelled as restricted.
 		expect(page).toContain('<a class="button" href="/auth/github">Sign in with GitHub</a>')

@@ -1,5 +1,7 @@
 # Cukup: enough — transcript and text equivalent
 
+**Historical time rule:** This video adds 15 minutes after each turn. Cukup no longer adds this time, including for past turns. The example totals below use the old rule.
+
 This is a text equivalent of the motion explainer. A synthetic voice narrates every line below, and every line also appears on screen. Descriptions in italics explain the visuals.
 
 All data is synthetic. Illustrations marked *conceptual* show ideas, not Cukup features.
