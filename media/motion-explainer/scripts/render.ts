@@ -132,7 +132,8 @@ if (mode === 'video') {
 		files.push(file)
 	}
 	await run([
-		'magick', 'montage',
+		// Cap memory: 38 full-size frames do not fit in RAM on a 2 GB render machine.
+		'magick', 'montage', '-limit', 'memory', '256MiB', '-limit', 'map', '512MiB',
 		...shots.flatMap((shot, index) => ['-label', `${shot.t.toFixed(1)} s · ${shot.label}`, files[index]!]),
 		'-font', 'Noto-Sans-Bold', '-pointsize', '15', '-geometry', '480x270+10+26', '-tile', '4x',
 		'-background', '#fff4dd',

@@ -219,7 +219,7 @@ describe('dashboard HTTP contract', () => {
 			}
 			const landing = await value.app.fetch(request('cukup.dev', '/'))
 			expect(landing.headers.get('content-security-policy')).toContain("media-src 'self'")
-			expect(await landing.text()).toContain('The video uses the earlier ten-minute grace rule.')
+			expect(await landing.text()).not.toContain('The video uses the earlier ten-minute grace rule.')
 			const session = await dashboardSession(value.app)
 			for (const [path, init] of [
 				[EXPLAINER_ROUTES.poster, {}],

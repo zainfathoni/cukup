@@ -8,12 +8,16 @@
  * The Work classification is synthetic too: `garden` is a configured Work
  * project, so every other project, and Unassigned, counts as Play. It is an
  * example, not the owner's configuration.
+ *
+ * A separate routine example adds one synthetic routine thread to the
+ * morning. Its turns are counted under each thread setting by the same
+ * service code. It is not part of the synthetic day.
  */
 import { buildGlobalIntervals, buildSessionIntervals, unionIntervals, type Interval } from '../../../service/aggregation.ts'
 import { buildDashboardReport, buildTrackSummary, type DashboardReportStore } from '../../../service/dashboard/report-builder.ts'
 import { renderDashboardDocument } from '../../../service/dashboard/render.ts'
 import type { DashboardSelection } from '../../../service/dashboard/report.ts'
-import type { AttributedStoredWorkEvent } from '../../../service/types.ts'
+import type { AttributedStoredWorkEvent, CountingMode } from '../../../service/types.ts'
 
 const minute = 60_000
 
@@ -21,7 +25,7 @@ const minute = 60_000
 export const civilDate = '2026-09-15'
 const at = (clock: string) => Date.parse(`${civilDate}T${clock}:00+07:00`)
 
-/** The report is taken in the evening, after the last turn and its 15-minute cap. */
+/** The report is taken in the evening, after the last turn and its 15-minute missing-end cap. */
 export const nowMs = at('20:45')
 
 /** One Amp turn: `end` is null when the turn never reported an end. */
@@ -137,6 +141,58 @@ function tracks() {
 	return { work: track('work'), play: track('play') }
 }
 
+/** Turns of the synthetic routine thread. One overlaps normal morning work; one does not. */
+export const routineTurns = [
+	{ start: '09:18', end: '09:26' },
+	{ start: '11:25', end: '11:37' },
+]
+
+/**
+ * The morning plus the routine thread under each setting. The service stores a
+ * thread's setting on its sessions as `countingMode`, the field set here.
+ */
+function routines() {
+	const morningEvents = events.filter((event) => event.occurredAtMs < at('11:00'))
+	const routine = (mode: CountingMode): AttributedStoredWorkEvent[] =>
+		routineTurns.flatMap((turn, index) => {
+			const sessionId = `bbbbbbbb-bbbb-4bbb-8bbb-${String(index + 1).padStart(12, '0')}`
+			const event = (kind: 'agent.start' | 'agent.end', sequence: number, clockTime: string): AttributedStoredWorkEvent => ({
+				schemaVersion: 2,
+				eventId: `00000000-0000-7000-9000-${String((index + 1) * 10 + sequence).padStart(12, '0')}`,
+				sourceInstance: 'synthetic-laptop',
+				sourceSequence: sequence,
+				sessionId,
+				kind,
+				occurredAt: new Date(at(clockTime)).toISOString(),
+				occurredAtMs: at(clockTime),
+				receivedAt: new Date(at(clockTime) + minute).toISOString(),
+				receivedAtMs: at(clockTime) + minute,
+				executorLabel: 'laptop',
+				countingMode: mode,
+			})
+			return [event('agent.start', 1, turn.start), event('agent.end', 2, turn.end)]
+		})
+	const normal = buildGlobalIntervals(morningEvents, nowMs)
+	const result = (mode: CountingMode) => {
+		const own = buildSessionIntervals(routine(mode), nowMs)
+		const union = buildGlobalIntervals([...morningEvents, ...routine(mode)], nowMs)
+		return {
+			countedUntil: routineTurns.map((turn) => {
+				const session = own.find((interval) => clock(interval.startMs) === turn.start)
+				return session ? clock(session.endMs) : null
+			}),
+			union: union.map((interval) => ({ start: clock(interval.startMs), end: clock(interval.endMs) })),
+			minutes: minutes(union),
+		}
+	}
+	return {
+		turns: routineTurns,
+		normalUnion: normal.map((interval) => ({ start: clock(interval.startMs), end: clock(interval.endMs) })),
+		normalMinutes: minutes(normal),
+		modes: { normal: result('normal'), 'no-grace': result('no-grace'), excluded: result('excluded') },
+	}
+}
+
 /** Everything the animation needs, as plain data. */
 export function explainerData() {
 	const today = report.overall.state === 'unavailable' ? null : report.overall.data.today
@@ -153,6 +209,7 @@ export function explainerData() {
 			minutes: minutes(union),
 		},
 		tracks: tracks(),
+		routines: routines(),
 		today,
 	}
 }

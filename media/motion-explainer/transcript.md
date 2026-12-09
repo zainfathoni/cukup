@@ -56,17 +56,37 @@ Be kind: choose a limit, as you would for a friend.
 
 Tools that help us do more need a partner that helps us pause.
 
-## Working Time from Amp turns (1:02.4–1:13.8)
+## Working Time from Amp turns (1:02.4–1:13.4)
 
-*Product behavior · synthetic data. Three synthetic Amp turns draw on a 09:00–12:00 axis. Each grows a 10-minute extension after it ends. The bars drop into one Working Time row and merge. A note says the overlap counts once: 1h 12m. The axis zooms out to the full synthetic day, and the rest of the turns join the row: 7h 37m.*
+*Product behavior · synthetic data. Three synthetic Amp turns draw on a 09:00–12:00 axis. Each grows a 15-minute extension after it ends. The bars drop into one Working Time row and merge. A note says the overlap counts once: 1h 22m. The axis zooms out to the full synthetic day, and the rest of the turns join the row: 8h 7m.*
 
-Cukup counts each Amp turn, plus 10 minutes after it. Overlap counts once.
+Cukup counts each Amp turn, plus 15 minutes after it. Overlap counts once.
 
-Across this synthetic day, that gives 7h 37m.
+Across this synthetic day, that gives 8h 7m.
 
-## Work, Play, and All (1:13.8–1:42.1)
+## Thread settings for routines (1:13.4–1:49.2)
 
-*Product behavior · synthetic data. The same turns rise out of the day row into two lanes: Work (the synthetic project “garden”) and Play (the synthetic project “lantern”). The day row is now All. A rule box grows under each lane. Work: projects set as Work, a goal of 8h Monday–Friday, none on weekends; date overrides change the Work goal, not Play; today 5h 37m, 2h 23m short. Play: every other project and Unassigned, optional, a soft limit of 3h and an upper limit of 4h every day; it cannot fill a Work shortfall. All: both tracks, with overlap counted once. A dashed band marks the 50 minutes when both tracks were active: All is 7h 37m, not 5h 37m + 2h 50m. The project examples are synthetic, not anyone’s configuration.*
+*Product behavior · synthetic data. A second panel shows the same synthetic morning: the normal threads count 1h 22m. A synthetic routine thread adds two automatic turns, at 09:18–09:26 and 11:25–11:37. Three setting cards appear one by one, and the panel follows each. Normal: turns plus 15 minutes after each, 1h 49m. No grace: turns only, 1h 34m. Excluded: no counted time, 1h 22m; a dashed band shows that the normal work at 09:18 still counts. Then two boxes replace the cards. Change a thread: ask the agent, for example “Exclude this thread from Cukup”, or choose cukup: Thread counting in the Amp command palette; the signed-in user approves each change; Cukup does not detect routines. What a setting covers: the whole thread, manual turns too; linked history and future turns on every installation, after old installations sync their thread links; unlinked old sessions stay Normal; turn records and Work/Play classification stay the same.*
+
+Some threads run on their own, like a routine check.
+
+Normal counts its turns plus 15 minutes, like any other thread.
+
+No grace counts the turns only.
+
+Excluded adds no time, but normal work at the same time still counts.
+
+To change a thread, ask the agent, or use the command palette.
+
+You approve each change. Cukup does not detect routines for you.
+
+A setting covers the whole thread, its history, and its future turns.
+
+Work and Play classification stays the same.
+
+## Work, Play, and All (1:49.2–2:17.3)
+
+*Product behavior · synthetic data. The same turns rise out of the day row into two lanes: Work (the synthetic project “garden”) and Play (the synthetic project “lantern”). The day row is now All. A rule box grows under each lane. Work: projects set as Work, a goal of 8h Monday–Friday, none on weekends; date overrides change the Work goal and the All limits, not the Play limits; today 6h 2m, 1h 58m short. Play: every other project and Unassigned, optional, a soft limit of 3h and an upper limit of 4h every day; it cannot fill a Work shortfall. All: both tracks, with overlap counted once. A dashed band marks the 55 minutes when both tracks were active: All is 8h 7m, not 6h 2m + 3h 0m. The project examples are synthetic, not anyone’s configuration.*
 
 Cukup also sorts each turn into a track, by its project.
 
@@ -74,17 +94,17 @@ Work is the projects you set as Work, with an 8h goal on weekdays.
 
 Everything else, including Unassigned, is Play: optional, with 3h and 4h limits.
 
-Play cannot fill a Work shortfall. Here, Work is still 2h 23m short.
+Play cannot fill a Work shortfall. Here, Work is still 1h 58m short.
 
 All joins both tracks. Overlap counts once, so All is not their sum.
 
-## One prompt to pause (1:42.1–2:05.3)
+## One prompt to pause (2:17.3–2:40.4)
 
-*Product behavior · synthetic data. The All box adds its weekday limits: the 8h Work goal plus 3h of Play gives the 11h soft limit, and plus 4h gives the 12h upper limit. The panel moves aside, and a connector carries the All total to the real Today card: 7h 37m, WITHIN LIMIT, 3h 23m before the soft limit, soft limit 11h 0m, upper limit 12h 0m. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.*
+*Product behavior · synthetic data. The All box adds its weekday limits: the 8h Work goal plus 3h of Play gives the 11h soft limit, and plus 4h gives the 12h upper limit. The panel moves aside, and a connector carries the All total to the real Today card: 8h 7m, WITHIN LIMIT, 2h 53m before the soft limit, soft limit 11h 0m, upper limit 12h 0m. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.*
 
 All has limits, not a goal: on a weekday, 11h soft and 12h upper.
 
-This day is 3h 23m before the 11h soft limit.
+This day is 2h 53m before the 11h soft limit.
 
 It is an estimate, not measured attention.
 
@@ -92,7 +112,7 @@ It is one prompt to ask: is this enough for today?
 
 Cukup does not decide. You do.
 
-## Invitation (2:05.3–2:19.2)
+## Invitation (2:40.4–2:54.3)
 
 *Title. The closing line appears in large type. Then the end card shows cukup.dev and the current status: open source, Amp only, and one owner per installation.*
 
