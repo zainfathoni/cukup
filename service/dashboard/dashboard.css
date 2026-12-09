@@ -1911,10 +1911,6 @@ dd {
 	background: var(--accent-fill);
 }
 
-.landing-grace {
-	background: repeating-linear-gradient(135deg, var(--sun) 0 4px, var(--card) 4px 8px);
-}
-
 .landing-union {
 	background: var(--complete-fill);
 }
@@ -1922,12 +1918,7 @@ dd {
 /* Synthetic day on a 09:00–12:00 axis: 1% is 1.8 minutes. */
 .turn-1 {
 	left: 5.556%;
-	width: 8.333%;
-}
-
-.grace-1 {
-	left: 13.889%;
-	width: 8.333%;
+	width: 16.667%;
 }
 
 .turn-2 {
@@ -1935,29 +1926,19 @@ dd {
 	width: 10%;
 }
 
-.grace-2 {
-	left: 27.778%;
-	width: 8.333%;
-}
-
 .turn-3 {
 	left: 55.556%;
 	width: 6.667%;
 }
 
-.grace-3 {
-	left: 62.222%;
-	width: 8.333%;
-}
-
 .union-1 {
 	left: 5.556%;
-	width: 30.556%;
+	width: 22.222%;
 }
 
 .union-2 {
 	left: 55.556%;
-	width: 15%;
+	width: 6.667%;
 }
 
 .landing-axis .landing-track {

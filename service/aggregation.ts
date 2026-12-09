@@ -1,7 +1,6 @@
 import {
 	CRASH_CAP_MS,
 	DAILY_TARGET_MINUTES,
-	IDLE_GRACE_MS,
 	SERVICE_TIMEZONE,
 } from './config.ts'
 import type { StoredWorkEvent, SummaryPeriod, WorkSummary } from './types.ts'
@@ -16,14 +15,12 @@ export type CivilDate = { year: number; month: number; day: number }
 export type AggregationConfig = {
 	timezone: string
 	dailyTargetMinutes: readonly number[]
-	idleGraceMs: number
 	crashCapMs: number
 }
 
 const defaultConfig: AggregationConfig = {
 	timezone: SERVICE_TIMEZONE,
 	dailyTargetMinutes: DAILY_TARGET_MINUTES,
-	idleGraceMs: IDLE_GRACE_MS,
 	crashCapMs: CRASH_CAP_MS,
 }
 
@@ -32,7 +29,7 @@ const formatters = new Map<string, Intl.DateTimeFormat>()
 export function buildGlobalIntervals(
 	events: readonly StoredWorkEvent[],
 	nowMs: number,
-	config: Pick<AggregationConfig, 'idleGraceMs' | 'crashCapMs'> = defaultConfig,
+	config: Pick<AggregationConfig, 'crashCapMs'> = defaultConfig,
 ): Interval[] {
 	return unionIntervals(buildSessionIntervals(events, nowMs, config))
 }
@@ -40,7 +37,7 @@ export function buildGlobalIntervals(
 export function buildSessionIntervals<T extends StoredWorkEvent>(
 	events: readonly T[],
 	nowMs: number,
-	config: Pick<AggregationConfig, 'idleGraceMs' | 'crashCapMs'> = defaultConfig,
+	config: Pick<AggregationConfig, 'crashCapMs'> = defaultConfig,
 ): SessionInterval<T>[] {
 	const sessions = new Map<string, T[]>()
 	for (const event of events) {
@@ -67,7 +64,7 @@ export function buildSessionIntervals<T extends StoredWorkEvent>(
 		const inferredEndMs =
 			completedAtMs === undefined
 				? start.occurredAtMs + config.crashCapMs
-				: Math.max(start.occurredAtMs, completedAtMs) + config.idleGraceMs
+				: completedAtMs
 		const clippedEndMs = Math.min(inferredEndMs, nowMs)
 		if (clippedEndMs > start.occurredAtMs) {
 			intervals.push({

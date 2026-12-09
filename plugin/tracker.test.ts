@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
-	IDLE_GRACE_MS,
+	CRASH_CAP_MS,
 	classifyWork,
 	formatStatus,
 	jakartaDateString,
@@ -27,34 +27,34 @@ function end(messageId: string, at: number, threadId = 'T-one'): WorkEvent {
 }
 
 describe('workedMilliseconds', () => {
-	test('counts a completed turn and the post-turn idle grace only through now', () => {
+	test('counts a completed turn only through its end, even in history', () => {
 		const events = [start('1', 0), end('1', 10 * minute)]
 		expect(workedMilliseconds(events, dayStart + 20 * minute, dayStart, dayEnd)).toBe(
-			20 * minute,
+			10 * minute,
 		)
 		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(
-			10 * minute + IDLE_GRACE_MS,
+			10 * minute,
 		)
 	})
 
-	test('bridges another prompt inside the grace period', () => {
+	test('excludes a short gap between turns', () => {
 		const events = [
 			start('1', 0),
 			end('1', 5 * minute),
 			start('2', 15 * minute),
 			end('2', 20 * minute),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(35 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(10 * minute)
 	})
 
-	test('excludes a gap beyond the idle grace period', () => {
+	test('excludes a long gap between turns', () => {
 		const events = [
 			start('1', 0),
 			end('1', 5 * minute),
 			start('2', 30 * minute),
 			end('2', 35 * minute),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(40 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(10 * minute)
 	})
 
 	test('unions overlapping turns from concurrent threads', () => {
@@ -64,7 +64,7 @@ describe('workedMilliseconds', () => {
 			start('2', 10 * minute, 'T-two'),
 			end('2', 40 * minute, 'T-two'),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(55 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(40 * minute)
 	})
 
 	test('counts an unmatched active turn through now and caps a stale turn', () => {
@@ -79,7 +79,7 @@ describe('workedMilliseconds', () => {
 			),
 		).toBe(2 * hour)
 		expect(workedMilliseconds([event], dayStart + 2 * hour, dayStart, dayEnd)).toBe(
-			IDLE_GRACE_MS,
+			CRASH_CAP_MS,
 		)
 	})
 
@@ -88,7 +88,7 @@ describe('workedMilliseconds', () => {
 			{ threadId: 'T-one', messageId: '1', kind: 'start', atMs: dayStart - 10 * minute },
 			{ threadId: 'T-one', messageId: '1', kind: 'end', atMs: dayStart + 5 * minute },
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(20 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(5 * minute)
 	})
 })
 

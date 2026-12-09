@@ -8,7 +8,7 @@ Cukup will not ship **Modeled collaboration time · experimental**. The [issue #
 
 Agent Runtime, elapsed time, tokens, cost, and model confidence cannot supply human-origin evidence. Runtime heuristics include unattended work and omit reading, planning, and prompt composition. A model can score features but cannot create evidence that the source does not provide. Do not use runtime rules or model inference to create Engagement Observations or repair gaps.
 
-The deployed v1/v2 turn-based Working Time stays authoritative. Keep its targets, records, and historical meaning. Do not recalculate or relabel history. This decision does not resume generalization, deploy research code, or change [ADR 0007](0007-generic-harness-evidence-boundary.md).
+The v1/v2 turn-based Working Time stays authoritative. Keep its targets and records. [ADR 0009](0009-remove-completed-turn-grace.md) permits recalculation of all history without completed-turn grace; it does not permit relabeling history as human collaboration or Agent Runtime. This decision does not resume generalization or deploy research code.
 
 Reconsider only after Amp provides a supported, privacy-safe human-origin event contract. Validate origin, occurrence time, delivery, duplication, recovery, and loss. A valid contract permits evaluation, not shipment. Evaluation still requires owner approval of privacy fields, ground truth, error limits, confidence limits, and retention. More runtime data or a different model is not sufficient.
 

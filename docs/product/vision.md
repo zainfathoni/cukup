@@ -18,7 +18,7 @@ Production remains Amp-only v1/v2. Its turn-based Working Time is not measured a
 
 - Collect the minimum evidence. Do not collect tracked prompts or source content.
 - Disclose missing evidence. Do not treat missing data as zero or invent human activity from runtime.
-- Preserve accepted evidence and its historical meaning.
+- Preserve accepted evidence and its historical meaning. [ADR 0009](../adr/0009-remove-completed-turn-grace.md) permits removal of completed-turn grace from reported history without changing evidence.
 - Prefer Unassigned work to attribution guessed from private paths or repository metadata.
 - Do not infer attention allocation from concurrent project activity.
 - Do not let measurement failures indefinitely stop AI work.
