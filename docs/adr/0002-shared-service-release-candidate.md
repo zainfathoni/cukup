@@ -15,7 +15,7 @@ Keep evidence immutable. Accept delayed evidence so offline executors can conver
 
 Use separate credentials for physical machines and Amp workload identity for orbs. Keep source identities random. Authentication claims must not become stored work identity.
 
-Keep Asia/Jakarta, Monday weeks, eight-hour weekdays, and 15-minute unmatched-start caps. [ADR 0009](0009-remove-completed-turn-grace.md) replaces the original 15-minute completed-turn grace with five minutes for all reported history. These are product choices, not measurements of attention.
+Keep Asia/Jakarta, Monday weeks, eight-hour weekdays, and 15-minute unmatched-start caps. [ADR 0009](0009-remove-completed-turn-grace.md) replaces the original 15-minute completed-turn grace with ten minutes for all reported history. These are product choices, not measurements of attention.
 
 Require verified online backups and clean restore tooling before release acceptance. Code alone does not establish off-site protection; [ADR 0003](0003-off-site-sqlite-backups.md) selects the recovery site.
 

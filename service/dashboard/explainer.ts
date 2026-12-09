@@ -8,9 +8,9 @@
 
 // Change a cacheable media URL when its file changes. The build keeps stable file names.
 export const EXPLAINER_ROUTES = {
-	video: '/assets/explainer/cukup-explainer-v4.mp4',
+	video: '/assets/explainer/cukup-explainer-v6.mp4',
 	poster: '/assets/explainer/poster-v2.png',
-	captions: '/assets/explainer/captions-v4.en.vtt',
+	captions: '/assets/explainer/captions-v6.en.vtt',
 	transcript: '/explainer/transcript',
 } as const
 

@@ -256,8 +256,8 @@ export function trackPeriod(
 		}
 	}
 	if (track === 'work') return periodStatus(minutes * 60_000, workTarget * 60_000)
-	const softLimit = workTarget + days * 60
-	const upperLimit = workTarget + days * 120
+	const softLimit = workTarget + days * 180
+	const upperLimit = workTarget + days * 240
 	return {
 		status: minutes > upperLimit ? 'EXCEEDED' : minutes > softLimit ? 'TOLERANCE' : 'WITHIN',
 		worked_minutes: minutes,

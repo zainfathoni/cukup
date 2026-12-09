@@ -189,7 +189,7 @@ function renderOverall(panel: DashboardReport['overall'], track: Track): string 
 		<div class="section-heading"><div><p class="eyebrow">${track === 'all' ? 'Authoritative, globally unioned' : 'Overlaps merged within this track'}</p><h2 id="summary-title">${track === 'all' ? 'Working time' : track === 'work' ? 'Work activity' : 'Play activity'}</h2></div></div>
 		${panelNotice(panel)}
 		${panel.state === 'unavailable' ? '' : `<div class="verdict-grid">${verdictCard('Today', panel.data.today)}${verdictCard('Current week', panel.data.week)}</div>`}
-		<p class="guidance">${track === 'work' ? 'Work goal: 8 hours Monday–Friday, none on weekends. Date overrides adjust the goal.' : track === 'play' ? 'Play is optional: 1 hour each day, with tolerance up to 2 hours, including weekends.' : 'All has limits, not a goal to reach. Play cannot fill a Work shortfall.'} Weekly totals do not carry unused daily allowance forward.</p>
+		<p class="guidance">${track === 'work' ? 'Work goal: 8 hours Monday–Friday, none on weekends. Date overrides adjust the goal.' : track === 'play' ? 'Play is optional: a soft limit of 3 hours each day, with tolerance up to 4 hours, including weekends.' : 'All has limits, not a goal to reach. Its limits add the Play allowance to the Work goal. Play cannot fill a Work shortfall.'} Weekly totals do not carry unused daily allowance forward.</p>
 	</section>`
 }
 

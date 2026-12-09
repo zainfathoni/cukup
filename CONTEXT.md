@@ -9,7 +9,7 @@ An estimate of human collaboration from the union of Engagement Windows. It is t
 _Avoid_: Agent Runtime, measured attention, screen time
 
 **Legacy Working Time**:
-Turn-based time from the union of Amp turns and five minutes of grace after each completed turn, including automatic turns and all history. It does not measure human attention; a turn with no reported end contributes at most its first 15 minutes.
+Turn-based time from the union of Amp turns and ten minutes of grace after each completed turn, including automatic turns and all history. It does not measure human attention; a turn with no reported end contributes at most its first 15 minutes.
 _Avoid_: Human collaboration, Agent Runtime, measured attention
 
 **Agent Runtime**:
@@ -47,6 +47,10 @@ _Avoid_: Guessed timestamp, synthetic lifecycle event
 **Authoritative Summary**:
 The service's daily or weekly comparison of Working Time with its target.
 _Avoid_: Local estimate, cached total
+
+**Play Limit**:
+A soft limit of three hours and an upper limit of four hours each day, including weekends. Play is optional, with no goal to reach. All limits add the Play Limit to the Work goal. Weekly limits sum seven daily limits; unused daily allowance does not carry forward.
+_Avoid_: Play goal, measured attention, banked allowance
 
 **Cukup Project**:
 A stable work classification shared through approved Harness mappings or explicit user bindings. Its identity survives name changes.

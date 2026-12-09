@@ -1,6 +1,6 @@
 /**
  * Writes the generated inputs of the animation:
- * - src/generated/data.js: every number, from the real aggregation code.
+ * - src/generated/data.js: every number, from the real aggregation and track code.
  * - src/generated/today-card.png: the real Today card, from the real renderer and CSS.
  */
 import { fileURLToPath } from 'node:url'
@@ -43,7 +43,8 @@ await browser.close()
 // The screenshot must say what the data says.
 const hours = Math.floor(data.today.worked_minutes / 60)
 const expected = `${hours}h ${data.today.worked_minutes % 60}m`
-if (figure !== expected || !label.includes(data.today.status)) {
-	throw new Error(`Card shows "${label} ${figure}", expected ${data.today.status} ${expected}`)
+const difference = `${Math.floor(data.today.difference_minutes / 60)}h ${data.today.difference_minutes % 60}m`
+if (figure !== expected || !label.includes(data.today.status) || !caption.includes(difference)) {
+	throw new Error(`Card shows "${label} ${figure} ${caption}", expected ${data.today.status} ${expected}, ${difference}`)
 }
 console.log(`Today card: ${label} · ${figure} · ${caption} · ${box.width}×${box.height} CSS px`)

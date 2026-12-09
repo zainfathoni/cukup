@@ -270,13 +270,79 @@ const ticks = [
 	...['09:00', '10:00', '11:00', '12:00'].map((clock) => ({ element: local('tick', clock), minutes: minutesOf(clock), day: false })),
 	...['09:00', '12:00', '15:00', '18:00', '21:00'].map((clock) => ({ element: local('tick', clock), minutes: minutesOf(clock), day: true })),
 ]
-local(
+const legend = local(
 	'legend',
-	'<span><i class="swatch-turn"></i>Amp turn</span><span><i class="swatch-grace"></i>5 minutes after it</span><span><i class="swatch-union"></i>Working Time</span>',
+	'<span><i style="background:var(--sky)"></i>Amp turn</span><span><i style="background:var(--peach)"></i>10 minutes after it</span><span><i style="background:var(--complete-fill)"></i>Working Time</span>',
 )
-panel.querySelector('.swatch-turn').style.background = 'var(--sky)'
-panel.querySelector('.swatch-grace').style.background = 'var(--peach)'
-panel.querySelector('.swatch-union').style.background = 'var(--complete-fill)'
+const trackLegend = local(
+	'legend',
+	'<span><i style="background:var(--sun)"></i>Work</span><span><i style="background:var(--rose)"></i>Play</span><span><i style="background:var(--complete-fill)"></i>All: both, overlap once</span><span class="legend-note">Synthetic projects</span>',
+)
+
+/* Tracks: the same turns, split by project into Work and Play lanes. */
+const lanes = [
+	['work', 'Work', '--sun', 95],
+	['play', 'Play', '--rose', 195],
+].map(([id, name, color, y]) => {
+	const track = data.tracks[id]
+	return {
+		label: local('row-label lane-label', name),
+		projects: local('lane-projects', track.projects.join(' · ')),
+		total: local('total', formatMinutes(track.minutes)),
+		bars: track.union.map((interval) => {
+			const bar = local('bar lane')
+			bar.style.background = `var(${color})`
+			return { bar, start: minutesOf(interval.start), end: minutesOf(interval.end) }
+		}),
+		y,
+	}
+})
+const allLabel = local('row-label total-label', 'All')
+const allSub = local('lane-projects', 'Working Time')
+/** The time when both tracks were active: the union counts it once. */
+const overlaps = data.tracks.play.union.flatMap((play) =>
+	data.tracks.work.union
+		.map((work) => [Math.max(minutesOf(play.start), minutesOf(work.start)), Math.min(minutesOf(play.end), minutesOf(work.end))])
+		.filter(([start, end]) => end > start),
+)
+const overlapBand = local('overlap-band')
+const overlapLabel = local('bracket-label', 'Overlap counts once')
+
+/* Rule boxes for the three tracks. Every number comes from the service code. */
+const work = data.tracks.work
+const play = data.tracks.play
+const hm = (minutes) => `${Math.floor(minutes / 60)}h${minutes % 60 === 0 ? '' : ` ${minutes % 60}m`}`
+const allLimits = { soft: data.today.target_minutes, upper: data.today.upper_limit_minutes }
+const box = (name, color, lines) =>
+	node(
+		'track-box',
+		`<div class="track-name"><i style="background:var(${color})"></i>${name}</div>${lines
+			.map(([text, extra]) => `<div class="track-line${extra ? ' track-extra' : ''}">${text}</div>`)
+			.join('')}`,
+	)
+const boxes = [
+	box('Work', '--sun', [
+		['Projects set as Work'],
+		[`Goal ${hm(work.today.target_minutes)} Mon–Fri, none on weekends`],
+		['Date overrides change the Work goal,<br>not Play'],
+		[`Today ${formatMinutes(work.minutes)} · ${formatMinutes(work.today.difference_minutes)} short`, true],
+	]),
+	box('Play', '--rose', [
+		['Every other project + Unassigned'],
+		['Optional, every day'],
+		[`Soft limit ${hm(play.today.target_minutes)} · upper limit ${hm(play.today.upper_limit_minutes)}`],
+		['Cannot fill a Work shortfall', true],
+	]),
+	box('All', '--complete-fill', [
+		['Both tracks · overlap counts once'],
+		[`${formatMinutes(data.day.minutes)}, not ${formatMinutes(work.minutes)} + ${formatMinutes(play.minutes)}`, true],
+		[`Soft ${hm(work.today.target_minutes)} + ${hm(play.today.target_minutes)} = ${hm(allLimits.soft)} (weekday)`, true],
+		[`Upper ${hm(work.today.target_minutes)} + ${hm(play.today.upper_limit_minutes)} = ${hm(allLimits.upper)}`, true],
+	]),
+]
+if (allLimits.soft !== work.today.target_minutes + play.today.target_minutes || allLimits.upper !== work.today.target_minutes + play.today.upper_limit_minutes) {
+	throw new Error('All limits are not the Work goal plus the Play limits')
+}
 
 const todayCard = node('card-wrap', '<img class="today-card" src="generated/today-card.png" alt="">')
 const estimateNote = node('note', 'Estimate from Amp turns · not measured attention')
@@ -297,13 +363,16 @@ layer.append(you)
 /* Kind chips separate illustration from product behavior. */
 
 const L1 = L('working-time', 1)
-const cardAt = L1 + 3.6
+const Tk = (index) => L('tracks', index)
+const P1 = L('pause', 1)
+const cardAt = P1 + 0.7
 const kinds = [
 	[0.3, S.compassion.end, 'Conceptual illustration'],
-	[S['working-time'].start + 0.2, cardAt, 'Working Time rule · synthetic data'],
-	[cardAt, L('working-time', 3) + 0.2, 'Real Cukup view · synthetic data'],
+	[S['working-time'].start + 0.2, S.tracks.start + 0.2, 'Working Time rule · synthetic data'],
+	[S.tracks.start + 0.2, cardAt, 'Cukup track rules · synthetic projects'],
+	[cardAt, L('pause', 3) + 0.2, 'Real Cukup view · synthetic data'],
 	// The decision that follows is the person's, not a Cukup feature.
-	[L('working-time', 3) + 0.2, S['working-time'].end, 'Real Cukup view + conceptual choice'],
+	[L('pause', 3) + 0.2, S.pause.end, 'Real Cukup view + conceptual choice'],
 ].map(([from, to, text]) => ({ chip: node('kind', text), from, to }))
 for (const kind of kinds) kind.chip.style.transform = 'none'
 
@@ -331,8 +400,8 @@ function seek(t) {
 
 	/* The person */
 	const Lc1 = L('compassion', 1)
-	const Lw3 = L('working-time', 3)
-	const wt = S['working-time']
+	const Lw3 = L('pause', 3)
+	const wt = S.pause
 	const me = keys(t, [
 		[0.2, { x: 300, y: 470, s: 0 }],
 		[0.9, { x: 300, y: 470, s: 1 }, back],
@@ -344,6 +413,11 @@ function seek(t) {
 		[S.cukup.start + 1.3, { x: 520, y: 450, s: 1 }],
 		[S.cukup.end - 1.0, { x: 520, y: 450, s: 1 }],
 		[S.cukup.end, { x: 290, y: 820, s: 0.75 }],
+		// The rule boxes need the lower half, so the person steps out until the Today card.
+		[S.tracks.start, { x: 290, y: 820, s: 0.75 }],
+		[S.tracks.start + 0.5, { x: 290, y: 820, s: 0 }],
+		[P1 + 0.4, { x: 290, y: 820, s: 0 }],
+		[P1 + 1.0, { x: 290, y: 820, s: 0.75 }, back],
 		[Lw3, { x: 290, y: 820, s: 0.75 }],
 		[Lw3 + 0.6, { x: 290, y: 820, s: 1 }],
 		[wt.end - 0.2, { x: 290, y: 820, s: 1 }],
@@ -488,12 +562,13 @@ function seek(t) {
 	/* Working Time panel */
 	const L0 = L('working-time', 0)
 	const panelPop = ramp(t, L0, 0.5, out)
-	const panelMove = ramp(t, L1 + 3.0, 1.0)
+	const panelUp = ramp(t, S.tracks.start, 0.9)
+	const panelMove = ramp(t, P1 - 0.1, 1.0)
 	const panelFade = 1 - ramp(t, wt.end - 0.3, 0.6)
 	const group = {
-		x: mix(1000, 560, panelMove),
-		y: mix(390, 330, panelMove),
-		s: mix(0.94, 1, panelPop) * mix(1, 0.56, panelMove),
+		x: mix(mix(1000, 960, panelUp), 560, panelMove),
+		y: mix(mix(390, 345, panelUp), 330, panelMove),
+		s: mix(0.94, 1, panelPop) * mix(1, 0.9, panelUp) * mix(1, 0.56 / 0.9, panelMove),
 	}
 	place(panel, group.x, group.y, { s: group.s, o: panelPop * panelFade })
 	const zoom = ramp(t, L1 + 0.2, 1.2)
@@ -518,7 +593,29 @@ function seek(t) {
 		setBar(row.drop, X(row.start), X(row.counted), mix(row.y, unionY, drop), drop > 0 ? 1 - ramp(t, L0 + 3.3, 0.3) : 0)
 		layerTop(row.drop)
 	})
+	// The old label and legend leave before the new ones arrive, so the two never overlap.
 	unionLabel.style.top = `${unionY}px`
+	unionLabel.style.opacity = String(1 - ramp(t, Tk(0), 0.25))
+	allLabel.style.top = `${unionY - 14}px`
+	allSub.style.top = `${unionY + 22}px`
+	allLabel.style.opacity = allSub.style.opacity = String(ramp(t, Tk(0) + 0.25, 0.3))
+	legend.style.opacity = String(1 - ramp(t, Tk(0), 0.25))
+	trackLegend.style.opacity = String(ramp(t, Tk(0) + 0.25, 0.3))
+	lanes.forEach((lane, laneIndex) => {
+		const from = Tk(0) + 0.3 + laneIndex * 1.1
+		const labelIn = ramp(t, from, 0.4)
+		lane.label.style.top = `${lane.y - 14}px`
+		lane.projects.style.top = `${lane.y + 22}px`
+		lane.label.style.opacity = lane.projects.style.opacity = String(labelIn)
+		lane.bars.forEach((item, index) => {
+			// Each bar rises out of the day row into its own lane.
+			const rise = ramp(t, from + index * 0.12, 0.6)
+			setBar(item.bar, X(item.start), X(item.end), mix(unionY, lane.y, rise), rise > 0 ? 1 : 0)
+		})
+		lane.total.style.left = '1318px'
+		lane.total.style.top = `${lane.y}px`
+		lane.total.style.opacity = String(ramp(t, from + lane.bars.length * 0.12 + 0.5, 0.3))
+	})
 	unionBlocks.forEach((block, index) => {
 		if (index < morningBlocks) {
 			setBar(block.bar, X(block.start), X(block.end), unionY, ramp(t, L0 + 3.1, 0.3))
@@ -533,10 +630,21 @@ function seek(t) {
 	bracket.style.top = `${unionY + 30}px`
 	bracket.style.transform = 'scaleY(-1)'
 	bracket.style.opacity = String(bracketOn)
-	// Left of center, so the label clears the 10:00 tick.
-	bracketLabel.style.left = `${(X(overlapStart) + X(overlapEnd)) / 2 - 20}px`
+	// Left of center, and its right edge at least 16 px before the 10:00 tick, so the two never touch.
+	bracketLabel.style.left = `${Math.min((X(overlapStart) + X(overlapEnd)) / 2 - 20, X(600) - bracketLabel.offsetWidth / 2 - 16)}px`
 	bracketLabel.style.top = `${unionY + 72}px`
 	bracketLabel.style.opacity = String(bracketOn)
+	// A band through all three lanes marks when both tracks were active; the label sits above the Work lane.
+	const bandOn = ramp(t, Tk(4) + 0.3, 0.4)
+	const [overlapFrom, overlapTo] = overlaps[0]
+	overlapBand.style.left = `${X(overlapFrom) - 6}px`
+	overlapBand.style.width = `${X(overlapTo) - X(overlapFrom) + 12}px`
+	overlapBand.style.top = '62px'
+	overlapBand.style.height = `${unionY + 36 - 62}px`
+	overlapBand.style.opacity = String(bandOn)
+	overlapLabel.style.left = `${(X(overlapFrom) + X(overlapTo)) / 2}px`
+	overlapLabel.style.top = '38px'
+	overlapLabel.style.opacity = String(bandOn)
 	const blocksDone = L1 + 1.3 + (unionBlocks.length - morningBlocks - 1) * 0.22 + 0.4
 	morningTotal.style.left = dayTotal.style.left = '1318px'
 	morningTotal.style.top = dayTotal.style.top = `${unionY}px`
@@ -550,6 +658,18 @@ function seek(t) {
 		tick.element.style.opacity = String(o)
 	}
 
+	/* Rule boxes: one per track, then the All limits. */
+	const boxesOut = 1 - ramp(t, P1 - 0.1, 0.5)
+	const boxAt = [Tk(1) + 0.1, Tk(2) + 0.1, Tk(4) + 0.1]
+	const extraAt = [[Tk(3) + 0.2], [Tk(3) + 0.8], [Tk(4) + 0.9, L('pause', 0) + 0.3, L('pause', 0) + 0.9]]
+	boxes.forEach((element, index) => {
+		const k = ramp(t, boxAt[index], 0.5, out)
+		place(element, 390 + index * 570, mix(770, 745, k), { s: mix(0.92, 1, k), o: k * boxesOut })
+		element.querySelectorAll('.track-extra').forEach((line, j) => {
+			line.style.opacity = String(ramp(t, extraAt[index][j], 0.4))
+		})
+	})
+
 	/* The real Today card, fed by the day total */
 	const totalPoint = { x: group.x + (1470 - 750) * group.s, y: group.y + (unionY - 245) * group.s }
 	const cardIn = ramp(t, cardAt, 0.6, out)
@@ -559,10 +679,10 @@ function seek(t) {
 		draw: ramp(t, cardAt - 0.3, 0.5),
 		o: panelFade,
 	})
-	place(estimateNote, 1400, 735, { o: ramp(t, L('working-time', 2), 0.4) * panelFade })
+	place(estimateNote, 1400, 735, { o: ramp(t, L('pause', 2), 0.4) * panelFade })
 
 	/* A person's decision: the next task waits for tomorrow. */
-	const Lw4 = L('working-time', 4)
+	const Lw4 = L('pause', 4)
 	const arrive = ramp(t, Lw3 + 0.4, 1.2, out)
 	const defer = ramp(t, Lw4 + 0.8, 1.0)
 	const taskPoint = { x: mix(mix(2150, 780, arrive), 1250, defer), y: mix(830, 862, defer) }

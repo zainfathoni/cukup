@@ -8,30 +8,30 @@ export const data = {
 			{
 				"start": "09:10",
 				"end": "09:40",
-				"countedUntil": "09:45"
+				"countedUntil": "09:50"
 			},
 			{
 				"start": "09:32",
 				"end": "09:50",
-				"countedUntil": "09:55"
+				"countedUntil": "10:00"
 			},
 			{
 				"start": "10:40",
 				"end": "10:52",
-				"countedUntil": "10:57"
+				"countedUntil": "11:02"
 			}
 		],
 		"union": [
 			{
 				"start": "09:10",
-				"end": "09:55"
+				"end": "10:00"
 			},
 			{
 				"start": "10:40",
-				"end": "10:57"
+				"end": "11:02"
 			}
 		],
-		"minutes": 62
+		"minutes": 72
 	},
 	"day": {
 		"turns": [
@@ -102,40 +102,103 @@ export const data = {
 		"union": [
 			{
 				"start": "09:10",
-				"end": "09:55"
+				"end": "10:00"
 			},
 			{
 				"start": "10:40",
-				"end": "10:57"
+				"end": "11:02"
 			},
 			{
 				"start": "11:30",
-				"end": "12:25"
+				"end": "12:30"
 			},
 			{
 				"start": "13:30",
-				"end": "15:15"
+				"end": "15:20"
 			},
 			{
 				"start": "15:40",
-				"end": "17:35"
+				"end": "17:40"
 			},
 			{
 				"start": "18:30",
-				"end": "19:45"
+				"end": "19:50"
 			},
 			{
 				"start": "20:10",
 				"end": "20:25"
 			}
 		],
-		"minutes": 427
+		"minutes": 457
+	},
+	"tracks": {
+		"work": {
+			"projects": [
+				"garden"
+			],
+			"union": [
+				{
+					"start": "09:10",
+					"end": "10:00"
+				},
+				{
+					"start": "10:40",
+					"end": "11:02"
+				},
+				{
+					"start": "11:30",
+					"end": "12:30"
+				},
+				{
+					"start": "13:30",
+					"end": "15:20"
+				},
+				{
+					"start": "18:30",
+					"end": "19:50"
+				},
+				{
+					"start": "20:10",
+					"end": "20:25"
+				}
+			],
+			"minutes": 337,
+			"today": {
+				"status": "UNDER",
+				"worked_minutes": 337,
+				"target_minutes": 480,
+				"difference_minutes": 143
+			}
+		},
+		"play": {
+			"projects": [
+				"lantern"
+			],
+			"union": [
+				{
+					"start": "14:00",
+					"end": "14:50"
+				},
+				{
+					"start": "15:40",
+					"end": "17:40"
+				}
+			],
+			"minutes": 170,
+			"today": {
+				"status": "WITHIN",
+				"worked_minutes": 170,
+				"target_minutes": 180,
+				"upper_limit_minutes": 240,
+				"difference_minutes": 10
+			}
+		}
 	},
 	"today": {
 		"status": "WITHIN",
-		"worked_minutes": 427,
-		"target_minutes": 540,
-		"upper_limit_minutes": 600,
-		"difference_minutes": 113
+		"worked_minutes": 457,
+		"target_minutes": 660,
+		"upper_limit_minutes": 720,
+		"difference_minutes": 203
 	}
 }
