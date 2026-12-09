@@ -268,16 +268,31 @@ verify_database() {
 }
 
 verify_preservation() {
-	local output
+	local output tables table columns extension_checks="" expected=$'4\nok\n0\n0\n0\n0'
 	[[ "$backup_base" =~ ^[0-9A-Za-z-]+$ ]] || return 1
+	# Older v4 backups have no counting extension. Discover tables before preparing
+	# SQL: SQLite resolves even an unselected CASE branch's table references.
+	tables="$(remote "sudo -n sqlite3 -readonly '$CUKUP_BACKUP_DIRECTORY/$backup_base.sqlite' \"SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_counting_schema', 'thread_counting', 'session_threads') ORDER BY name;\"" 2>/dev/null)" || return 1
+	while IFS= read -r table; do
+		case "$table" in
+			'') continue ;;
+			thread_counting_schema) columns='singleton, version' ;;
+			thread_counting) columns='thread_key, mode' ;;
+			session_threads) columns='source_instance, session_id, thread_key' ;;
+			*) return 1 ;;
+		esac
+		extension_checks+="SELECT EXISTS(SELECT $columns FROM pre.$table EXCEPT SELECT $columns FROM main.$table);"
+		expected+=$'\n0'
+	done <<< "$tables"
 	output="$(remote "sudo -n sqlite3 -readonly '$CUKUP_DATA_DIRECTORY/cukup.sqlite' \"ATTACH DATABASE '$CUKUP_BACKUP_DIRECTORY/$backup_base.sqlite' AS pre;
 PRAGMA main.user_version;
 PRAGMA main.integrity_check;
 SELECT EXISTS(SELECT * FROM pre.auth_tokens EXCEPT SELECT * FROM main.auth_tokens);
 SELECT EXISTS(SELECT * FROM pre.source_owners EXCEPT SELECT * FROM main.source_owners);
 SELECT EXISTS(SELECT * FROM pre.events EXCEPT SELECT * FROM main.events);
-SELECT EXISTS(SELECT * FROM pre.target_overrides EXCEPT SELECT * FROM main.target_overrides);\"" 2>/dev/null)" || return 1
-	[[ "$output" == $'4\nok\n0\n0\n0\n0' ]]
+SELECT EXISTS(SELECT * FROM pre.target_overrides EXCEPT SELECT * FROM main.target_overrides);
+$extension_checks\"" 2>/dev/null)" || return 1
+	[[ "$output" == "$expected" ]]
 }
 
 verify_public_once() {

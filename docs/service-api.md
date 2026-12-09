@@ -4,7 +4,7 @@
 
 ## What must an integration preserve?
 
-Accepted evidence keeps its original meaning. Do not rewrite records to repair a conflict or change historical totals to match a new metric. [ADR 0009](adr/0009-remove-completed-turn-grace.md) authorizes ten-minute completed-turn grace for all history while keeping raw evidence unchanged.
+Accepted evidence keeps its original meaning. Do not rewrite records to repair a conflict or change historical totals to match a new metric. [ADR 0009](adr/0009-remove-completed-turn-grace.md) authorizes fifteen-minute completed-turn grace and explicit thread-counting exceptions for all linked history while keeping raw evidence unchanged.
 
 A version preference controls new evidence, not permission to discard old evidence. Keep delayed v2 delivery available after a return to v1 starts.
 
@@ -20,5 +20,7 @@ Obtain physical credentials through the [operator procedure](service-operations.
 - [Authentication](../service/auth.ts).
 - [Historical time calculation](../service/aggregation.ts).
 - [Integration tests](../service/integration.test.ts).
+
+The authenticated thread-counting routes read or set a thread mode and link accepted sessions to a hashed thread key. Session links require source ownership and cannot be reassigned. Capabilities advertise support, so older services can still receive unchanged v1/v2 events. Read the route, protocol, and integration sources above for this contract too.
 
 Read these sources for field names, limits, error codes, and examples. This document does not maintain a second API specification.

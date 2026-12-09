@@ -22,6 +22,16 @@ The initial six plugin files came from an uncommitted `work-hours/` prototype in
 - [Operations](docs/service-operations.md): release, backup, and recovery procedures.
 - [Production deployment](docs/production-deployment.md): infrastructure and access requirements.
 
+## How can you control routine threads?
+
+Normal threads count turns plus fifteen minutes of grace. Thread settings apply to manual and automatic turns, including linked historical reports. They do not change Work/Play classification or raw turn records.
+
+Ask the agent, for example: “Exclude this thread from Cukup”, “Count this thread without grace”, or “Restore normal counting for this thread”. You can supply another Amp thread ID or URL. The agent uses `work_hours_thread_counting` and asks for your approval before saving a change.
+
+To choose without asking the agent, open the Amp command palette and select **cukup: Thread counting**. Choose this thread or enter another thread ID or URL, then choose **Normal**, **No grace**, or **Excluded** and approve the change.
+
+Use a separate thread for an unattended routine if manual work must count differently. Cukup does not detect scheduled runs automatically. Old sessions need the updated plugin on their original installation to sync thread links. The service applies settings across installations; offline fallback can use an older cached setting. Service deployment and plugin publication are required before these controls are available.
+
 ## What does local development not provide?
 
 Local checks do not require production access or authorize deployment. Amp supplies the runtime for published plugins; a separate Bun installation is development tooling only.

@@ -1,5 +1,5 @@
 import { isCanonicalProjectSlug } from './config.ts'
-import type { IngestOutcome, WorkEvent } from './types.ts'
+import type { CountingMode, IngestOutcome, ThreadSession, WorkEvent } from './types.ts'
 
 export const MAX_REQUEST_BYTES = 1_048_576
 
@@ -21,6 +21,30 @@ const UUID_V4_OR_V5 =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const UTC_MILLISECONDS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 const CIVIL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+export function isThreadKey(value: unknown): value is string {
+	return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+}
+
+export function parseCountingMode(value: unknown): CountingMode | undefined {
+	if (!isRecord(value) || Object.keys(value).length !== 1) return undefined
+	return value.mode === 'normal' || value.mode === 'no-grace' || value.mode === 'excluded'
+		? value.mode : undefined
+}
+
+export function parseThreadSessions(value: unknown): ThreadSession[] | undefined {
+	if (!isRecord(value) || Object.keys(value).length !== 1 || !Array.isArray(value.sessions) ||
+		value.sessions.length < 1 || value.sessions.length > 100) return undefined
+	const sessions: ThreadSession[] = []
+	for (const entry of value.sessions) {
+		if (!isRecord(entry) || Object.keys(entry).length !== 3 ||
+			typeof entry.source_instance_id !== 'string' || !UUID_V4.test(entry.source_instance_id) ||
+			typeof entry.session_id !== 'string' || !UUID_V4_OR_V5.test(entry.session_id) ||
+			!isThreadKey(entry.thread_key)) return undefined
+		sessions.push({ source_instance_id: entry.source_instance_id, session_id: entry.session_id, thread_key: entry.thread_key })
+	}
+	return sessions
+}
 
 export type ParsedBatchEntry =
 	| { index: number; eventId?: string; event: WorkEvent }

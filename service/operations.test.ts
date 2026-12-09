@@ -69,6 +69,11 @@ test('creates a verified online SQLite snapshot and restores an independently re
 	store.bindExecutorLabel(issued.tokenId, 'workstation-a')
 	store.ingest(principal, event(1, { schemaVersion: 2, projectSlug: 'cukup-service' }), now)
 	store.putTargetOverride('2026-08-31', 240, now)
+	const threadKey = 'a'.repeat(64)
+	store.setCountingMode(threadKey, 'excluded')
+	expect(store.linkThreadSessions(principal, [{
+		source_instance_id: event(1).sourceInstance, session_id: event(1).sessionId, thread_key: threadKey,
+	}])).toBeTrue()
 
 	const backup = backupDatabase(sourcePath, backupDirectory, {
 		nowMs: now,
@@ -110,7 +115,9 @@ test('creates a verified online SQLite snapshot and restores an independently re
 		schemaVersion: 2,
 		projectSlug: 'cukup-service',
 		executorLabel: 'workstation-a',
+		countingMode: 'excluded',
 	})
+	expect(restored.countingMode(threadKey)).toBe('excluded')
 	expect(restored.targetOverrides()).toEqual(new Map([['2026-08-31', 240]]))
 	restored.close()
 })

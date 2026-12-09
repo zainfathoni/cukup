@@ -5,7 +5,11 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startLocalHarnessEvidenceRuntime } from '../experimental/local-harness-evidence-runtime.ts'
+import { createApp } from '../service/app.ts'
+import { ServiceLogger } from '../service/logger.ts'
+import { ServiceStore } from '../service/store.ts'
 import workHoursPlugin, { executorProfileFor } from './index.ts'
+import { threadCountingKey } from './store.ts'
 import { jakartaDateString } from './tracker.ts'
 
 const temporaryDirectories: string[] = []
@@ -59,6 +63,82 @@ afterEach(() => {
 })
 
 describe('work-hours plugin', () => {
+	test('the thread picker and agent tool share confirmed settings without accepting another responder or a cancelled request', async () => {
+		const stateHome = mkdtempSync(join(tmpdir(), 'cukup-thread-controls-'))
+		temporaryDirectories.push(stateHome)
+		const previousStateHome = process.env.XDG_STATE_HOME
+		const previousFetch = globalThis.fetch
+		process.env.XDG_STATE_HOME = stateHome
+		const service = new ServiceStore(join(stateHome, 'service', 'state.sqlite'))
+		const issued = service.issueBearer()
+		process.env.CUKUP_TOKEN_FILE = join(stateHome, 'token')
+		writeFileSync(process.env.CUKUP_TOKEN_FILE, issued.token, { mode: 0o600 })
+		const app = createApp({ store: service, apiHostname: 'api.cukup.dev', dashboardHostname: 'cukup.dev',
+			oidcVerifier: { verify: async () => false }, logger: new ServiceLogger(() => {}) })
+		globalThis.fetch = ((input: string, init: RequestInit) => app.fetch(new Request(input, init))) as typeof fetch
+		const tools = new Map<string, PluginToolDefinition>()
+		const commands = new Map<string, (ctx: any) => Promise<void>>()
+		let dispose = async () => {}
+		const threadId = 'T-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+		const otherId = 'T-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+		const previews: PluginConfirmOptions[] = []
+		const notifications: string[] = []
+		let approved = false
+		let responder = 'owner'
+		let choices: Array<string | undefined> = []
+		const context = {
+			thread: { id: threadId }, signal: new AbortController().signal,
+			ui: {
+				select: async () => choices.shift(),
+				notify: async (text: string) => { notifications.push(text) },
+				confirm: async (options: PluginConfirmOptions) => {
+					previews.push(options)
+					await options.onAnswered?.({ responder: { userID: responder } })
+					return approved
+				},
+			},
+		}
+		try {
+			workHoursPlugin({
+				system: { executor: { kind: 'local' }, user: { id: 'owner' } },
+				registerTool(tool: PluginToolDefinition) { tools.set(tool.name, tool) },
+				registerCommand(id: string, _options: unknown, handler: (ctx: any) => Promise<void>) { commands.set(id, handler) },
+				on() { return { unsubscribe() {} } }, onDispose(callback: typeof dispose) { dispose = callback },
+			} as never)
+			const tool = tools.get('work_hours_thread_counting')!
+			expect(await tool.execute({}, context as never)).toContain(': normal.')
+			expect(previews).toHaveLength(0)
+			await tool.execute({ mode: 'excluded' }, context as never)
+			expect(service.countingMode(threadCountingKey(threadId))).toBe('normal')
+			approved = true
+			responder = 'contributor'
+			await tool.execute({ mode: 'excluded' }, context as never)
+			expect(service.countingMode(threadCountingKey(threadId))).toBe('normal')
+			responder = 'owner'
+			await expect(tool.execute({ mode: 'excluded' }, { ...context, signal: AbortSignal.abort() } as never)).rejects.toThrow()
+			expect(service.countingMode(threadCountingKey(threadId))).toBe('normal')
+			expect(await tool.execute({ mode: 'excluded' }, context as never)).toContain('Cukup saved excluded')
+			expect(previews.at(-1)).toMatchObject({ requireHuman: true, message: expect.stringContaining('whole thread') })
+			choices = ['This thread', 'No grace: turns only']
+			await commands.get('thread-counting-set')!(context)
+			expect(await tool.execute({}, context as never)).toContain(': no-grace.')
+			expect(notifications.at(-1)).toContain('Cukup saved no-grace')
+			choices = [`https://ampcode.com/threads/${otherId}`, 'Excluded: no counted time']
+			await commands.get('thread-counting-set')!(context)
+			expect(service.countingMode(threadCountingKey(otherId))).toBe('excluded')
+			expect(service.countingMode(threadCountingKey(threadId))).toBe('no-grace')
+			await expect(tool.execute({ thread_id: 'https://example.com/T-private', mode: 'excluded' }, context as never)).rejects.toThrow('Amp thread')
+			const local = new Database(join(stateHome, 'amp-work-hours', 'state.sqlite'), { readonly: true })
+			try {
+				expect(local.query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?').get(`thread-counting:${threadId}`)?.value).toBe('no-grace')
+			} finally { local.close() }
+		} finally {
+			await dispose(); service.close(); globalThis.fetch = previousFetch
+			if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME
+			else process.env.XDG_STATE_HOME = previousStateHome
+		}
+	})
+
 	test.each([
 		['local', undefined], ['local', ' \t '],
 		['remote', undefined], ['remote', ' \t '],
@@ -175,12 +255,13 @@ describe('work-hours plugin', () => {
 
 		try {
 			workHoursPlugin(amp as never)
-			expect(tools.map((tool) => tool.name)).toEqual(['work_hours_status', 'work_hours_plan', 'work_hours_update_days_off'])
-			expect(tools[0]!.inputSchema).toEqual({ type: 'object', properties: { track: { type: 'string', enum: ['work', 'play', 'all'], default: 'work' } }, additionalProperties: false })
-			const toolResult = await tools[0]!.execute({}, {} as never)
+			expect(tools.map((tool) => tool.name)).toEqual(['work_hours_thread_counting', 'work_hours_status', 'work_hours_plan', 'work_hours_update_days_off'])
+			const statusTool = tools.find((tool) => tool.name === 'work_hours_status')!
+			expect(statusTool.inputSchema).toEqual({ type: 'object', properties: { track: { type: 'string', enum: ['work', 'play', 'all'], default: 'work' } }, additionalProperties: false })
+			const toolResult = await statusTool.execute({}, {} as never)
 			expect(toolResult).toBeString()
 			expect(toolResult as string).toStartWith('UNKNOWN · work status unavailable')
-			const playResult = await tools[0]!.execute({ track: 'play' }, {} as never)
+			const playResult = await statusTool.execute({ track: 'play' }, {} as never)
 			expect(playResult as string).toStartWith('UNKNOWN · play status unavailable')
 			expect(statusDialogs).toHaveLength(0)
 			expect(notifications).toHaveLength(0)
@@ -191,13 +272,14 @@ describe('work-hours plugin', () => {
 				'tool.result',
 			])
 			expect([...commands.keys()]).toEqual([
+				'thread-counting-set',
 				'work-hours-status',
 				'tracking-gap-acknowledge',
 				'project-slug-set',
 				'day-off-set',
 				'work-hours-set-target',
 			])
-			expect([...commandCategories.values()]).toEqual(['cukup', 'cukup', 'cukup', 'cukup', 'cukup'])
+			expect([...commandCategories.values()]).toEqual(['cukup', 'cukup', 'cukup', 'cukup', 'cukup', 'cukup'])
 			expect(commandTitles.get('tracking-gap-acknowledge')).toBe('Acknowledge tracking gap')
 			expect(commandTitles.get('day-off-set')).toBe('Set day off or half day')
 			expect(commandTitles.get('project-slug-set')).toBe('Project attribution')

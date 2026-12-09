@@ -219,6 +219,7 @@ describe('dashboard HTTP contract', () => {
 			}
 			const landing = await value.app.fetch(request('cukup.dev', '/'))
 			expect(landing.headers.get('content-security-policy')).toContain("media-src 'self'")
+			expect(await landing.text()).toContain('The video uses the earlier ten-minute grace rule.')
 			const session = await dashboardSession(value.app)
 			for (const [path, init] of [
 				[EXPLAINER_ROUTES.poster, {}],
@@ -441,10 +442,11 @@ describe('dashboard HTTP contract', () => {
 		expect(page).toContain('Cukup is open source.')
 		expect(page).toContain('<a href="https://github.com/zainfathoni/cukup">View the source on GitHub</a>')
 		expect(page).toContain('Synthetic example, not real activity.')
-		expect(page).toContain('plus ten minutes of grace after it, including automatic turns.')
+		expect(page).toContain('plus fifteen minutes of grace after it, including automatic turns.')
 		expect(page).toContain('This rule also applies to past turns.')
-		expect(page).toContain('09:10 to 10:00 and 10:40 to 11:02: 72 minutes.')
-		expect(page).toContain('10 minutes after the turn')
+		expect(page).toContain('09:10 to 10:05 and 10:40 to 11:07: 82 minutes.')
+		expect(page).toContain('15 minutes after the turn')
+		expect(page).toContain('cukup: Thread counting')
 
 		// Owner sign-in stays findable and is labelled as restricted.
 		expect(page).toContain('<a class="button" href="/auth/github">Sign in with GitHub</a>')

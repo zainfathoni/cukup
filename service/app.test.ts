@@ -81,6 +81,51 @@ function request(
 	return new Request(`${origin}${path}`, { ...init, headers })
 }
 
+test('thread counting requires authentication and owned immutable session links, validates input, and keeps thread keys out of logs', async () => {
+	const { app, store, token, logs } = fixture()
+	const key = 'a'.repeat(64)
+	const otherKey = 'b'.repeat(64)
+	const path = `/v1/thread-counting/${key}`
+	const send = (url: string, method: string, data?: unknown, credential = token) => app.fetch(request(url, {
+		token: credential, method, ...(data === undefined ? {} : {
+			headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
+		}),
+	}))
+	const link = { source_instance_id: source, session_id: session, thread_key: key }
+	try {
+		expect((await app.fetch(request(path))).status).toBe(401)
+		expect((await send(path, 'PUT', { mode: 'excluded' }, '')).status).toBe(401)
+		expect((await send('/v1/events:batch', 'POST', { events: [wireEvent(1), wireEvent(2, 'agent.end')] })).status).toBe(200)
+		expect(await (await send(path, 'GET')).json()).toEqual({ mode: 'normal' })
+		for (const body of [{ mode: 'routine' }, { mode: 'excluded', title: 'private' }, {}]) {
+			expect((await send(path, 'PUT', body)).status).toBe(400)
+		}
+		expect((await send('/v1/thread-counting/T-private', 'PUT', { mode: 'excluded' })).status).toBe(400)
+		expect((await send(path + '?mode=excluded', 'PUT', { mode: 'excluded' })).status).toBe(400)
+		await send(path, 'PUT', { mode: 'excluded' })
+		const other = store.issueBearer(now).token
+		expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [link] }, other)).status).toBe(409)
+		expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [link] }, workloadToken())).status).toBe(409)
+		expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [link, { ...link, thread_key: otherKey }] })).status).toBe(409)
+		expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [link, { ...link, session_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }] })).status).toBe(409)
+		expect((await (await send('/v1/summary', 'GET')).json()).daily.worked_minutes).toBe(10)
+		for (const sessions of [[], Array(101).fill(link), [{ ...link, thread_id: 'T-private' }]]) {
+			expect((await send('/v1/thread-sessions:batch', 'POST', { sessions })).status).toBe(400)
+		}
+		for (let retry = 0; retry < 2; retry++) {
+			expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [link] })).status).toBe(200)
+		}
+		expect((await (await send('/v1/summary', 'GET')).json()).daily.worked_minutes).toBe(0)
+		expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [{ ...link, thread_key: otherKey }] })).status).toBe(409)
+		await send(path, 'PUT', { mode: 'no-grace' })
+		expect((await (await send('/v1/summary', 'GET')).json()).daily.worked_minutes).toBe(5)
+		await send(path, 'PUT', { mode: 'normal' })
+		expect((await (await send('/v1/summary', 'GET')).json()).daily.worked_minutes).toBe(10)
+		expect(logs.join('\n')).not.toContain(key)
+		expect(logs.join('\n')).not.toContain(otherKey)
+	} finally { store.close() }
+})
+
 test('signals once after each request that changes the summary source data', async () => {
 	const seen: unknown[] = []
 	const date = '2026-08-31'
@@ -173,6 +218,7 @@ describe('HTTP boundary', () => {
 			schema_version: 1,
 			accepted_event_schema_versions: [1, 2],
 			preferred_new_event_schema_version: 1,
+			thread_counting: true,
 		})
 
 		const v2Preferred = createApp({

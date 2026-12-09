@@ -7,6 +7,9 @@ export const REQUEST_TIMEOUT_MS = 10_000
 
 export type EventKind = 'agent.start' | 'agent.end'
 
+export type CountingMode = 'normal' | 'no-grace' | 'excluded'
+export type ThreadSession = { source_instance_id: string; session_id: string; thread_key: string }
+
 type OutboxEventBase = {
 	event_id: string
 	source_instance_id: string
@@ -77,6 +80,7 @@ export function isWorkweek(value: unknown): value is string {
 export type ServiceCapabilities = {
 	acceptedEventSchemaVersions: Array<1 | 2>
 	preferredNewEventSchemaVersion: 1 | 2
+	threadCounting?: boolean
 }
 
 export type TargetOverride = {
@@ -160,7 +164,26 @@ export class CukupServiceClient {
 		return {
 			acceptedEventSchemaVersions: [...acceptedEventSchemaVersions],
 			preferredNewEventSchemaVersion: body.preferred_new_event_schema_version,
+			...(body.thread_counting === true ? { threadCounting: true } : {}),
 		}
+	}
+
+	async threadCounting(token: string, key: string, mode?: CountingMode): Promise<CountingMode> {
+		if (!/^[a-f0-9]{64}$/.test(key)) throw new ServiceRequestError('protocol', false)
+		const response = await this.#request(`/v1/thread-counting/${key}`, token,
+			mode === undefined ? { method: 'GET' } : { method: 'PUT', body: JSON.stringify({ mode }) })
+		const body = await responseJSON(response)
+		if (!isRecord(body) || (body.mode !== 'normal' && body.mode !== 'no-grace' && body.mode !== 'excluded') ||
+			(mode !== undefined && body.mode !== mode)) throw new ServiceRequestError('protocol', false)
+		return body.mode
+	}
+
+	async linkThreadSessions(token: string, sessions: readonly ThreadSession[]): Promise<void> {
+		const response = await this.#request('/v1/thread-sessions:batch', token, {
+			method: 'POST', body: JSON.stringify({ sessions }),
+		})
+		const body = await responseJSON(response)
+		if (!isRecord(body) || body.linked !== sessions.length) throw new ServiceRequestError('protocol', false)
 	}
 
 	async bindExecutorProfile(token: string, hostname: string): Promise<void> {

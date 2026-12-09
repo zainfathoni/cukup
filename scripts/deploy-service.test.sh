@@ -173,6 +173,14 @@ set -euo pipefail
 command="${*: -1}"
 printf '%s\n' "$command" >> "$TEST_SSH_LOG"
 state="$(cat "$TEST_RUNNING_STATE" 2>/dev/null || printf prior)"
+if [[ -n "${TEST_SQLITE_DIRECTORY:-}" && "$command" == *'sqlite3 -readonly'* ]]; then
+	live=pre
+	if [[ "$state" == candidate ]]; then live=candidate; fi
+	if [[ "$state" == rolled-back ]]; then live=rollback; fi
+	command="${command//\/srv\/example-cukup-data\/cukup.sqlite/$TEST_SQLITE_DIRECTORY/$live.sqlite}"
+	command="${command//\/srv\/example-cukup-backups\/test-backup.sqlite/$TEST_SQLITE_DIRECTORY/pre.sqlite}"
+	exec bash -c "${command#sudo -n }"
+fi
 case "$command" in
 	*"docker rmi "*) PATH="$TEST_REMOTE_BIN:$PATH" sh -c "$command" ;;
 	*"docker ps -q"*)
@@ -230,6 +238,7 @@ case "$command" in
 	*"--arg name 'CUKUP_"*) printf '%s' "${TEST_RUNTIME_SECRET_VALUE:-test}" | sha256sum | cut -d' ' -f1 ;;
 	*".Mounts"*) [[ "$command" == *"--arg source '/srv/example-cukup-data'"* ]] ;;
 	*"sha256sum"*) printf '%s\n' "$(printf 'c%.0s' {1..64})" ;;
+	*"SELECT name FROM sqlite_schema"*) ;;
 	*"ATTACH DATABASE"*) printf '4\nok\n0\n0\n0\n0\n' ;;
 	*"PRAGMA user_version"*) printf '4\nok\n' ;;
 	*"systemctl start cukup-backup.service"*) printf 'test-backup\n' ;;
@@ -309,6 +318,23 @@ if [[ "$*" == *'database-ops.ts verify'* ]]; then
 else
 	exec "$TEST_REAL_BUN" "$@"
 fi
+EOF
+
+# Execute the deployment's actual preservation SQL, without requiring a sqlite3
+# CLI on the test host. Only single-column query results are needed here.
+cat > "$fake_bin/sqlite3" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == -readonly ]]
+exec "$TEST_REAL_BUN" -e '
+import { Database } from "bun:sqlite";
+const db = new Database(process.argv[1], { readonly: true });
+try {
+  for (const sql of process.argv[2].split(";").map(s => s.trim()).filter(Boolean)) {
+    for (const row of db.query(sql).values() ?? []) console.log(row.join("|"));
+  }
+} finally { db.close(); }
+' "$2" "$3"
 EOF
 
 cat > "$fake_bin/curl" <<'EOF'
@@ -574,6 +600,133 @@ grep -Fq '`deploy` `success`' "$root/prune-failure-summary"
 grep -Fxq 'old release cleanup failed; the deployed release is unaffected' "$root/prune-failure-stderr"
 test "$(cat "$root/running-state")" = candidate
 assert_absent 'rollback|app start' "$root/kamal.log"
+
+# Keep the remote/application mocks, but run preservation against real SQLite
+# files so missing tables, changed values, and SQL preparation errors are tested.
+reset_counting_fixture() {
+	local kind="$1"
+	rm -f "$root/running-state"
+	rm -f "$root"/counting-*
+	: > "$root/kamal.log"
+	: > "$root/ssh.log"
+	reset_remote_host
+	mkdir -p "$root/sqlite"
+	rm -f "$root/sqlite/"*.sqlite
+	"$real_bun" -e '
+import { Database } from "bun:sqlite";
+const db = new Database(process.argv[1]);
+for (const table of ["auth_tokens", "source_owners", "events", "target_overrides"]) {
+  db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY); INSERT INTO ${table} VALUES ("preserved")`);
+}
+db.exec("PRAGMA user_version = 4");
+if (process.argv[2] !== "legacy") {
+  db.exec(`
+    CREATE TABLE thread_counting_schema (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL);
+    INSERT INTO thread_counting_schema VALUES (1, 1);
+    CREATE TABLE thread_counting (thread_key TEXT PRIMARY KEY, mode TEXT);
+    CREATE TABLE session_threads (source_instance TEXT, session_id TEXT, thread_key TEXT, PRIMARY KEY (source_instance, session_id));
+  `);
+  if (process.argv[2] !== "empty") db.exec(`
+    INSERT INTO thread_counting VALUES ("thread-a", "excluded"), ("thread-b", "no-grace");
+    INSERT INTO session_threads VALUES ("source", "session-a", "thread-a"), ("source", "session-b", "thread-b");
+  `);
+  if (process.argv[2] === "partial") db.exec("DROP TABLE session_threads; DROP TABLE thread_counting_schema");
+}
+db.close();
+' "$root/sqlite/pre.sqlite" "$kind"
+	cp "$root/sqlite/pre.sqlite" "$root/sqlite/candidate.sqlite"
+	cp "$root/sqlite/pre.sqlite" "$root/sqlite/rollback.sqlite"
+}
+
+mutate_counting_fixture() {
+	"$real_bun" -e '
+import { Database } from "bun:sqlite";
+const db = new Database(process.argv[1]);
+try { db.exec(process.argv[2]); } finally { db.close(); }
+' "$root/sqlite/$1.sqlite" "$2"
+}
+
+for kind in legacy empty populated partial; do
+	reset_counting_fixture "$kind"
+	TEST_SQLITE_DIRECTORY="$root/sqlite" run_operator "$root/counting-deploy-summary" deploy
+	grep -Fq 'success' "$root/counting-deploy-summary"
+	test "$(cat "$root/running-state")" = candidate
+	reset_counting_fixture "$kind"
+	if TEST_SQLITE_DIRECTORY="$root/sqlite" TEST_POST_RUNTIME_FAILURE=1 \
+		run_operator "$root/counting-rollback-summary" deploy 2> "$root/counting-stderr"; then
+		printf 'failed deployment unexpectedly passed with counting fixture %s\n' "$kind" >&2
+		exit 1
+	fi
+	grep -Fq 'failed-and-rolled-back' "$root/counting-rollback-summary"
+done
+
+# New rows are allowed; existing settings, links, and the marker must survive.
+reset_counting_fixture populated
+mutate_counting_fixture candidate 'INSERT INTO thread_counting VALUES ("new-thread", "normal"); INSERT INTO session_threads VALUES ("new-source", "new-session", "new-thread")'
+TEST_SQLITE_DIRECTORY="$root/sqlite" run_operator "$root/counting-added-summary" deploy
+grep -Fq 'success' "$root/counting-added-summary"
+
+# First-time extension creation does not require those tables in an older backup.
+reset_counting_fixture legacy
+mutate_counting_fixture candidate 'CREATE TABLE thread_counting_schema (singleton INTEGER PRIMARY KEY, version INTEGER NOT NULL); INSERT INTO thread_counting_schema VALUES (1, 1); CREATE TABLE thread_counting (thread_key TEXT PRIMARY KEY, mode TEXT); INSERT INTO thread_counting VALUES ("new-thread", "excluded"); CREATE TABLE session_threads (source_instance TEXT, session_id TEXT, thread_key TEXT, PRIMARY KEY (source_instance, session_id)); INSERT INTO session_threads VALUES ("source", "session", "new-thread")'
+TEST_SQLITE_DIRECTORY="$root/sqlite" run_operator "$root/counting-first-summary" deploy
+grep -Fq 'success' "$root/counting-first-summary"
+
+for mutation in \
+	'DELETE FROM thread_counting' \
+	'UPDATE thread_counting SET mode = "normal"' \
+	'DELETE FROM session_threads' \
+	'UPDATE session_threads SET thread_key = "changed-thread"' \
+	'DELETE FROM thread_counting_schema' \
+	'UPDATE thread_counting_schema SET version = 2' \
+	'DROP TABLE thread_counting' \
+	'DROP TABLE session_threads' \
+	'DROP TABLE thread_counting_schema' \
+	'ALTER TABLE thread_counting RENAME COLUMN mode TO lost_mode' \
+	'DELETE FROM auth_tokens' \
+	'DELETE FROM source_owners' \
+	'DELETE FROM events' \
+	'DELETE FROM target_overrides' \
+	'PRAGMA user_version = 5'; do
+	for target in candidate rollback; do
+		reset_counting_fixture populated
+		mutate_counting_fixture "$target" "$mutation"
+		failure=0
+		if [[ "$target" == rollback ]]; then failure=1; fi
+		if TEST_SQLITE_DIRECTORY="$root/sqlite" TEST_POST_RUNTIME_FAILURE="$failure" \
+			run_operator "$root/counting-loss-summary" deploy 2> "$root/counting-stderr"; then
+			printf 'lost data unexpectedly passed %s verification: %s\n' "$target" "$mutation" >&2
+			exit 1
+		fi
+		if [[ "$target" == candidate ]]; then
+			grep -Fq 'deployment failed at phase: post-deploy' "$root/counting-stderr"
+			grep -Fq 'failed-and-rolled-back' "$root/counting-loss-summary"
+		else
+			grep -Fq 'failed-rollback-unverified' "$root/counting-loss-summary"
+			assert_absent 'rollback verified' "$root/counting-stderr"
+		fi
+	done
+done
+
+# Even an empty backed-up table must not disappear.
+for table in thread_counting session_threads; do
+	for target in candidate rollback; do
+		reset_counting_fixture empty
+		mutate_counting_fixture "$target" "DROP TABLE $table"
+		failure=0
+		if [[ "$target" == rollback ]]; then failure=1; fi
+		if TEST_SQLITE_DIRECTORY="$root/sqlite" TEST_POST_RUNTIME_FAILURE="$failure" \
+			run_operator "$root/counting-empty-loss" deploy 2> "$root/counting-stderr"; then
+			printf 'missing empty extension table unexpectedly passed %s verification: %s\n' "$target" "$table" >&2
+			exit 1
+		fi
+		if [[ "$target" == candidate ]]; then
+			grep -Fq 'failed-and-rolled-back' "$root/counting-empty-loss"
+		else
+			grep -Fq 'failed-rollback-unverified' "$root/counting-empty-loss"
+		fi
+	done
+done
 
 # The rewritten candidate has no parent. Ordinary authorization cannot use a manual publication.
 candidate="$(git -C "$release" commit-tree 'HEAD^{tree}' -m rewritten)"

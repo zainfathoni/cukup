@@ -9,8 +9,12 @@ An estimate of human collaboration from the union of Engagement Windows. It is t
 _Avoid_: Agent Runtime, measured attention, screen time
 
 **Legacy Working Time**:
-Turn-based time from the union of Amp turns and ten minutes of grace after each completed turn, including automatic turns and all history. It does not measure human attention; a turn with no reported end contributes at most its first 15 minutes.
+Turn-based time from the union of counted Amp turns, with fifteen minutes of grace after each normal completed turn, including all history. It does not measure human attention; a counted turn with no reported end contributes at most its first 15 minutes.
 _Avoid_: Human collaboration, Agent Runtime, measured attention
+
+**Thread Counting**:
+An explicit setting for a whole thread and its history: Normal includes turns and grace, No grace includes turns only, and Excluded includes neither. It is separate from Work/Play classification and applies to manual and automatic turns alike.
+_Avoid_: Scheduled-run detection, Work/Play classification, measured attention
 
 **Agent Runtime**:
 The union of evidenced agent execution intervals, including unattended execution but excluding explicit waits for human input. It has no human work target.
