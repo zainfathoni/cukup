@@ -321,7 +321,7 @@ describe('shipped explainer files', () => {
 		const assets = await loadExplainerAssets(fileURLToPath(new URL('../../media/motion-explainer', import.meta.url)))
 		expect(assets).toBeDefined()
 		expect(assets!.video.size).toBeGreaterThan(1_000_000)
-		expect(assets!.durationLabel).toBe('1 min 38 s')
+		expect(assets!.durationLabel).toBe('1 min 40 s')
 		expect(assets!.transcriptHtml).not.toMatch(/github\.com|<script/i)
 	})
 

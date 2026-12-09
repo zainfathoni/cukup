@@ -246,7 +246,6 @@ const axisY = 418
 const turnRows = data.morning.turns.map((turn, index) => ({
 	label: local('row-label', `Turn ${index + 1}`),
 	turn: local('bar turn'),
-	grace: local('bar grace'),
 	drop: local('bar union'),
 	start: minutesOf(turn.start),
 	end: minutesOf(turn.end),
@@ -272,11 +271,10 @@ const ticks = [
 ]
 local(
 	'legend',
-	'<span><i class="swatch-turn"></i>Amp turn</span><span><i class="swatch-grace"></i>15 minutes after it</span><span><i class="swatch-union"></i>Working Time</span>',
+	'<span><i class="swatch-turn"></i>Amp turn, start to end</span><span><i class="swatch-union"></i>Working Time</span>',
 )
 panel.querySelector('.swatch-turn').style.background = 'var(--sky)'
-panel.querySelector('.swatch-grace').style.background = 'var(--peach)'
-panel.querySelector('.swatch-union').style.background = 'var(--over-fill)'
+panel.querySelector('.swatch-union').style.background = 'var(--complete-fill)'
 
 const todayCard = node('card-wrap', '<img class="today-card" src="generated/today-card.png" alt="">')
 const estimateNote = node('note', 'Estimate from Amp turns · not measured attention')
@@ -511,9 +509,7 @@ function seek(t) {
 		row.label.style.top = `${row.y}px`
 		row.label.style.opacity = String(rowsFade)
 		const grow = ramp(t, L0 + 0.3 + index * 0.3, 0.6)
-		const grace = ramp(t, L0 + 1.4 + index * 0.25, 0.5)
 		setBar(row.turn, X(row.start), mix(X(row.start), X(row.end), grow), row.y, rowsFade)
-		setBar(row.grace, X(row.end) - 3, mix(X(row.end), X(row.counted), grace), row.y, rowsFade * (grace > 0 ? 1 : 0))
 		const drop = ramp(t, L0 + 2.4 + index * 0.2, 0.7)
 		setBar(row.drop, X(row.start), X(row.counted), mix(row.y, unionY, drop), drop > 0 ? 1 - ramp(t, L0 + 3.3, 0.3) : 0)
 		layerTop(row.drop)
@@ -533,7 +529,8 @@ function seek(t) {
 	bracket.style.top = `${unionY + 30}px`
 	bracket.style.transform = 'scaleY(-1)'
 	bracket.style.opacity = String(bracketOn)
-	bracketLabel.style.left = `${(X(overlapStart) + X(overlapEnd)) / 2 + 60}px`
+	// Left of center, so the label clears the 10:00 tick.
+	bracketLabel.style.left = `${(X(overlapStart) + X(overlapEnd)) / 2 - 20}px`
 	bracketLabel.style.top = `${unionY + 72}px`
 	bracketLabel.style.opacity = String(bracketOn)
 	const blocksDone = L1 + 1.3 + (unionBlocks.length - morningBlocks - 1) * 0.22 + 0.4

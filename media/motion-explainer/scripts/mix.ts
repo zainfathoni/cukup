@@ -22,7 +22,8 @@ for (const [index, cue] of cues.entries()) {
 
 const inputs = cues.flatMap((cue) => ['-i', `${voiceDir}/${cue.key}.wav`])
 const delays = cues.map((cue, index) => `[${index}:a]adelay=${Math.round(cue.at * 1000)}:all=1[a${index}]`)
-const filter = `${delays.join(';')};${cues.map((_, index) => `[a${index}]`).join('')}amix=inputs=${cues.length}:normalize=0:dropout_transition=0,apad,atrim=0:${duration.toFixed(3)},loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[out]`
+// loudnorm pads to whole 100 ms frames, so trim again after it.
+const filter = `${delays.join(';')};${cues.map((_, index) => `[a${index}]`).join('')}amix=inputs=${cues.length}:normalize=0:dropout_transition=0,apad,atrim=0:${duration.toFixed(3)},loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,atrim=0:${duration.toFixed(3)}[out]`
 
 const ffmpeg = Bun.spawn(
 	['ffmpeg', '-y', '-loglevel', 'error', ...inputs, '-filter_complex', filter, '-map', '[out]', '-ac', '1', '-c:a', 'aac', '-b:a', '128k', `${root}narration.m4a`],

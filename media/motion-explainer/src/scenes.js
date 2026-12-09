@@ -131,15 +131,15 @@ export const scenes = [
 		kind: 'product',
 		purpose: 'Show the verified Working Time rule and view, briefly and accurately.',
 		action:
-			'Three synthetic Amp turns draw on a 09:00–12:00 axis. Each grows a 15-minute extension. The bars drop into one Working Time row and merge. A note says the overlap counts once: 1h 22m. The axis zooms out to the full synthetic day, and the rest of the turns join the row. A connector carries the day total to the real Today card: 8h 7m, OVER, 7m over target. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.',
+			'Three synthetic Amp turns draw on a 09:00–12:00 axis, each from its start to its end. No time is added after a turn. The bars drop into one Working Time row and merge. A note says the overlap counts once: 52m. The axis zooms out to the full synthetic day, and the rest of the turns join the row. A connector carries the day total to the real Today card: 6h 37m, WITHIN LIMIT, 2h 23m before the soft limit of 9h 0m. Last, a conceptual “Next task” card arrives at the person, and the person moves it to a “Tomorrow · your choice” slot. The chip changes to “Real Cukup view + conceptual choice”.',
 		transition: 'Everything but the person clears.',
 		lead: 0.2,
 		lines: [
-			{ text: 'Cukup counts each Amp turn, plus 15 minutes after it.', hold: 4.4 },
+			{ text: 'Cukup counts each Amp turn from start to end. Overlap counts once.', hold: 4.6 },
 			{
-				text: 'Across this synthetic day, that gives 8h 7m. The target is 8h 0m.',
-				say: 'Across this synthetic day, that gives eight hours and seven minutes. The target is eight hours.',
-				hold: 5.0,
+				text: 'Across this synthetic day, that gives 6h 37m. The soft limit is 9h 0m.',
+				say: 'Across this synthetic day, that gives six hours and thirty-seven minutes. The soft limit is nine hours.',
+				hold: 5.2,
 			},
 			{ text: 'It is an estimate, not measured attention.', hold: 3.4 },
 			{ text: 'It is one prompt to ask: is this enough for today?', hold: 4.4 },
