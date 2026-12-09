@@ -27,13 +27,13 @@ function end(messageId: string, at: number, threadId = 'T-one'): WorkEvent {
 }
 
 describe('workedMilliseconds', () => {
-	test('counts a completed turn only through its end, even in history', () => {
+	test('adds five minutes after a completed turn, including history, but never counts future time', () => {
 		const events = [start('1', 0), end('1', 10 * minute)]
-		expect(workedMilliseconds(events, dayStart + 20 * minute, dayStart, dayEnd)).toBe(
-			10 * minute,
+		expect(workedMilliseconds(events, dayStart + 12 * minute, dayStart, dayEnd)).toBe(
+			12 * minute,
 		)
 		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(
-			10 * minute,
+			15 * minute,
 		)
 	})
 
@@ -44,7 +44,7 @@ describe('workedMilliseconds', () => {
 			start('2', 15 * minute),
 			end('2', 20 * minute),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(10 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(20 * minute)
 	})
 
 	test('excludes a long gap between turns', () => {
@@ -54,7 +54,7 @@ describe('workedMilliseconds', () => {
 			start('2', 30 * minute),
 			end('2', 35 * minute),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(10 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(20 * minute)
 	})
 
 	test('unions overlapping turns from concurrent threads', () => {
@@ -64,7 +64,7 @@ describe('workedMilliseconds', () => {
 			start('2', 10 * minute, 'T-two'),
 			end('2', 40 * minute, 'T-two'),
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(40 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(45 * minute)
 	})
 
 	test('counts an unmatched active turn through now and caps a stale turn', () => {
@@ -88,7 +88,7 @@ describe('workedMilliseconds', () => {
 			{ threadId: 'T-one', messageId: '1', kind: 'start', atMs: dayStart - 10 * minute },
 			{ threadId: 'T-one', messageId: '1', kind: 'end', atMs: dayStart + 5 * minute },
 		]
-		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(5 * minute)
+		expect(workedMilliseconds(events, dayStart + hour, dayStart, dayEnd)).toBe(10 * minute)
 	})
 })
 

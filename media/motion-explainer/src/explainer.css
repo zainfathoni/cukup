@@ -250,6 +250,9 @@ html, body {
 .row-label.total-label { font-weight: 900; }
 .bar { height: 36px; border: 3px solid var(--ink); border-radius: 8px; transform: translateY(-50%); }
 .bar.turn { background: var(--sky); }
+.bar.grace {
+	background: repeating-linear-gradient(135deg, var(--peach) 0 10px, #ffd4b3 10px 20px);
+}
 .bar.union { height: 48px; background: var(--complete-fill); border-radius: 10px; }
 .track { height: 56px; border: 2px dashed var(--ink-3); border-radius: 12px; transform: translateY(-50%); }
 .tick { font-family: var(--mono); font-size: 26px; color: var(--ink-2); transform: translate(-50%, -50%); white-space: nowrap; }

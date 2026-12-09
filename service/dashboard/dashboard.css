@@ -1911,6 +1911,10 @@ dd {
 	background: var(--accent-fill);
 }
 
+.landing-grace {
+	background: repeating-linear-gradient(135deg, var(--peach) 0 4px, var(--card) 4px 8px);
+}
+
 .landing-union {
 	background: var(--complete-fill);
 }
@@ -1931,14 +1935,29 @@ dd {
 	width: 6.667%;
 }
 
+.turn-1-grace {
+	left: 22.222%;
+	width: 2.778%;
+}
+
+.turn-2-grace {
+	left: 27.778%;
+	width: 2.778%;
+}
+
+.turn-3-grace {
+	left: 62.222%;
+	width: 2.778%;
+}
+
 .union-1 {
 	left: 5.556%;
-	width: 22.222%;
+	width: 25%;
 }
 
 .union-2 {
 	left: 55.556%;
-	width: 6.667%;
+	width: 9.444%;
 }
 
 .landing-axis .landing-track {

@@ -104,16 +104,16 @@ End card: **${endCard.url}** · ${endCard.invitation} · ${endCard.status}
 | Attention ring | Conceptual | A metaphor. Nothing measures attention. |
 | “AI can help” and “Stays with you” sort | Conceptual | A human practice. Cukup has no delegation feature. |
 | Notice, Remember, Be kind | Conceptual | Self-compassion in everyday words. Not a feature, not therapy. |
-| Turn bars from start to end, union row, 52m | Product rule | [\`service/aggregation.ts\`](../../service/aggregation.ts), the same example as the landing page. No time is added after a turn. |
-| Full-day row and 6h 37m | Product rule | Synthetic events in [\`product/synthetic-day.ts\`](product/synthetic-day.ts), computed by the service code. |
-| Today card: 6h 37m, WITHIN LIMIT, 2h 23m before the soft limit, soft limit 9h 0m, upper limit 10h 0m | Product view | A screenshot of the real renderer and CSS, from [\`scripts/prepare.ts\`](scripts/prepare.ts). |
+| Turn bars, 5-minute extension, union row, 1h 2m | Product rule | [\`service/aggregation.ts\`](../../service/aggregation.ts), the same example as the landing page. |
+| Full-day row and 7h 7m | Product rule | Synthetic events in [\`product/synthetic-day.ts\`](product/synthetic-day.ts), computed by the service code. |
+| Today card: 7h 7m, WITHIN LIMIT, 1h 53m before the soft limit, soft limit 9h 0m, upper limit 10h 0m | Product view | A screenshot of the real renderer and CSS, from [\`scripts/prepare.ts\`](scripts/prepare.ts). |
 | “Next task” card moved to “Tomorrow” | Conceptual | The person decides. Cukup has no button that stops agents, approves work, or enforces limits. |
 
 ## Factual limits kept in the copy
 
 - Working Time is an estimate from Amp turns. The video says it is not measured attention.
 - The video does not treat agent runtime as human effort. Parallel turns count once.
-- Each completed turn counts from start to end, with no added time. A turn that never reports an end counts only its first 15 minutes.
+- Each completed turn counts from start to end, plus 5 minutes, including automatic turns. A turn that never reports an end counts only its first 15 minutes. The 5 minutes are an estimate, not measured attention.
 - The video claims no change in quality, productivity, stress, burnout, or wellbeing, and shows no testimonials.
 - Status: open source, Amp only, and one owner per installation. There is no public signup. Only Zain's own installation has been verified for self-hosting.
 - The close sends people to cukup.dev to read. It does not offer access.

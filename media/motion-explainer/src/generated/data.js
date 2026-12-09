@@ -8,30 +8,30 @@ export const data = {
 			{
 				"start": "09:10",
 				"end": "09:40",
-				"countedUntil": "09:40"
+				"countedUntil": "09:45"
 			},
 			{
 				"start": "09:32",
 				"end": "09:50",
-				"countedUntil": "09:50"
+				"countedUntil": "09:55"
 			},
 			{
 				"start": "10:40",
 				"end": "10:52",
-				"countedUntil": "10:52"
+				"countedUntil": "10:57"
 			}
 		],
 		"union": [
 			{
 				"start": "09:10",
-				"end": "09:50"
+				"end": "09:55"
 			},
 			{
 				"start": "10:40",
-				"end": "10:52"
+				"end": "10:57"
 			}
 		],
-		"minutes": 52
+		"minutes": 62
 	},
 	"day": {
 		"turns": [
@@ -102,40 +102,40 @@ export const data = {
 		"union": [
 			{
 				"start": "09:10",
-				"end": "09:50"
+				"end": "09:55"
 			},
 			{
 				"start": "10:40",
-				"end": "10:52"
+				"end": "10:57"
 			},
 			{
 				"start": "11:30",
-				"end": "12:20"
+				"end": "12:25"
 			},
 			{
 				"start": "13:30",
-				"end": "15:10"
+				"end": "15:15"
 			},
 			{
 				"start": "15:40",
-				"end": "17:30"
+				"end": "17:35"
 			},
 			{
 				"start": "18:30",
-				"end": "19:40"
+				"end": "19:45"
 			},
 			{
 				"start": "20:10",
 				"end": "20:25"
 			}
 		],
-		"minutes": 397
+		"minutes": 427
 	},
 	"today": {
 		"status": "WITHIN",
-		"worked_minutes": 397,
+		"worked_minutes": 427,
 		"target_minutes": 540,
 		"upper_limit_minutes": 600,
-		"difference_minutes": 143
+		"difference_minutes": 113
 	}
 }

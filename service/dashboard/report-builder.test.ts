@@ -247,9 +247,10 @@ describe('dashboard report aggregation', () => {
 	test('does not let Play fill a Work shortfall or weekly headroom hide a daily limit breach', () => {
 		const { store, events } = fixture()
 		const base = Date.parse('2026-08-31T01:00:00Z')
+		// End five minutes before the counted boundary, which includes grace.
 		events.splice(0, events.length,
-			...session({ index: 1, source: 'work', project: 'bta', executor: 'machine-a', start: base, end: base + 405 * minute }),
-			...session({ index: 2, source: 'play', project: 'cukup', executor: 'machine-a', start: base + 420 * minute, end: base + 540 * minute }),
+			...session({ index: 1, source: 'work', project: 'bta', executor: 'machine-a', start: base, end: base + 400 * minute }),
+			...session({ index: 2, source: 'play', project: 'cukup', executor: 'machine-a', start: base + 420 * minute, end: base + 535 * minute }),
 		)
 		const evening = Date.parse('2026-08-31T14:00:00Z')
 		for (const [track, minutes, status, target, difference] of [
@@ -285,11 +286,11 @@ describe('dashboard report aggregation', () => {
 		events.push(...session({ index: 5, source: 'unassigned', executor: 'machine-a', start: base + 120 * minute, end: base + 140 * minute }))
 		const selection: DashboardSelection = { projects: [], executors: [], range: { preset: 7 } }
 		const workProjects = new Set(['bta', 'bta-notes'])
-		// Completed turns only: Work [0,90], Play [45,75] + [120,140].
+		// Five-minute grace: Work [0,95], Play [45,80] + [120,145].
 		for (const [track, minutes, projects] of [
-			['work', 90, ['bta', 'bta-notes']],
-			['play', 50, ['bta-notes-extra', 'Unassigned']],
-			['all', 110, ['bta', 'bta-notes', 'bta-notes-extra', 'Unassigned']],
+			['work', 95, ['bta', 'bta-notes']],
+			['play', 60, ['bta-notes-extra', 'Unassigned']],
+			['all', 120, ['bta', 'bta-notes', 'bta-notes-extra', 'Unassigned']],
 		] as const) {
 			const report = buildDashboardReport(store, { ...selection, track }, now, workProjects)
 			if (report.overall.state === 'unavailable' || report.timeline.state === 'unavailable' || report.trend.state === 'unavailable') throw new Error('Expected ready panels')
@@ -307,7 +308,7 @@ describe('dashboard report aggregation', () => {
 				else expect(period).toHaveProperty('upper_limit_minutes')
 			}
 			const sunday = report.trend.data.days.find((day) => day.date === '2026-08-30')!
-			expect(sunday.period.worked_minutes).toBe(track === 'work' ? 0 : 5)
+			expect(sunday.period.worked_minutes).toBe(track === 'work' ? 0 : 10)
 		}
 		expect(buildDashboardReport(store, selection, now)).toEqual(buildDashboardReport(store, { ...selection, track: 'all' }, now))
 		const noWorkProjects = buildDashboardReport(store, { ...selection, track: 'work' }, now)
@@ -315,8 +316,8 @@ describe('dashboard report aggregation', () => {
 		expect(noWorkProjects.overall).toMatchObject({ data: { today: { worked_minutes: 0 } } })
 		const filtered = buildDashboardReport(store, { ...selection, track: 'work', projects: ['bta'], executors: ['machine-a'] }, now, workProjects)
 		if (filtered.overall.state === 'unavailable' || filtered.timeline.state === 'unavailable') throw new Error('Expected ready panels')
-		expect(filtered.overall.data.today.worked_minutes).toBe(90)
-		expect(filtered.timeline.data.minutes).toBe(60)
+		expect(filtered.overall.data.today.worked_minutes).toBe(95)
+		expect(filtered.timeline.data.minutes).toBe(65)
 	})
 
 	test('clips track time at Jakarta midnight and Monday, including sessions that cross the boundary', () => {
@@ -325,7 +326,7 @@ describe('dashboard report aggregation', () => {
 			index: 1, source: 'boundary', project: 'bta', executor: 'machine-a',
 			start: Date.parse('2026-08-30T16:50:00Z'), end: Date.parse('2026-08-30T17:05:00Z'),
 		}))
-		for (const [track, today, sunday] of [['work', 5, 10], ['play', 0, 0]] as const) {
+		for (const [track, today, sunday] of [['work', 10, 10], ['play', 0, 0]] as const) {
 			const report = buildDashboardReport(store, { track, projects: [], executors: [], timeline_date: '2026-08-30', range: { preset: 7 } }, now, new Set(['bta']))
 			if (report.overall.state === 'unavailable' || report.timeline.state === 'unavailable' || report.trend.state === 'unavailable') throw new Error('Expected ready panels')
 			expect(report.overall.data).toMatchObject({ today: { worked_minutes: today }, week: { worked_minutes: today } })
@@ -346,18 +347,18 @@ describe('dashboard report aggregation', () => {
 		const report = buildDashboardReport(fixture().store, selection, now)
 		expect(report.overall.state).toBe('ready')
 		if (report.overall.state === 'unavailable') throw new Error('Expected overall summary')
-		expect(report.overall.data.today.worked_minutes).toBe(90)
+		expect(report.overall.data.today.worked_minutes).toBe(95)
 		expect(report.overall.data.today.target_minutes).toBe(540)
 
 		const series = readySeries(report)
 		const today = (kind: TrendSeries['kind'], label?: string) =>
 			series.find((value) => value.kind === kind && (label === undefined || value.label === label))!
 				.points.at(-1)!.minutes
-		expect(today('overall')).toBe(90)
-		expect(today('project', 'alpha')).toBe(60)
-		expect(today('project', 'beta')).toBe(30)
-		expect(today('executor', 'machine-a')).toBe(75)
-		expect(today('combined')).toBe(75)
+		expect(today('overall')).toBe(95)
+		expect(today('project', 'alpha')).toBe(65)
+		expect(today('project', 'beta')).toBe(35)
+		expect(today('executor', 'machine-a')).toBe(80)
+		expect(today('combined')).toBe(80)
 		for (const targetless of series.filter((value) => value.kind !== 'overall')) {
 			expect(targetless).not.toHaveProperty('status')
 			expect(targetless).not.toHaveProperty('target_minutes')
@@ -377,10 +378,10 @@ describe('dashboard report aggregation', () => {
 		if (halfDay.overall.state === 'unavailable') throw new Error('Expected overall summary')
 		expect(halfDay.overall.data.today).toMatchObject({
 			status: 'WITHIN',
-			worked_minutes: 90,
+			worked_minutes: 95,
 			target_minutes: 300,
 			upper_limit_minutes: 360,
-			difference_minutes: 210,
+			difference_minutes: 205,
 		})
 		expect(halfDay.overall.data.week.target_minutes).toBe(2_580)
 
@@ -413,12 +414,12 @@ describe('dashboard report aggregation', () => {
 			{
 				concurrency: 2,
 				start: Date.parse('2026-08-31T01:45:00.000Z'),
-				end: Date.parse('2026-08-31T02:00:00.000Z'),
+				end: Date.parse('2026-08-31T02:05:00.000Z'),
 			},
 			{
 				concurrency: 1,
-				start: Date.parse('2026-08-31T02:00:00.000Z'),
-				end: Date.parse('2026-08-31T02:15:00.000Z'),
+				start: Date.parse('2026-08-31T02:05:00.000Z'),
+				end: Date.parse('2026-08-31T02:20:00.000Z'),
 			},
 		])
 	})
@@ -449,8 +450,8 @@ describe('dashboard report aggregation', () => {
 			now,
 		)
 		expect(report.timeline_date).toBe('2026-08-31')
-		expect(report.available_projects).toEqual(['alpha', 'beta', 'crosses-boundary'])
-		expect(report.available_executors).toEqual(['amp-orb', 'crossing-machine', 'machine-a'])
+		expect(report.available_projects).toEqual(['alpha', 'beta', 'crosses-boundary', 'ends-at-boundary'])
+		expect(report.available_executors).toEqual(['amp-orb', 'boundary-machine', 'crossing-machine', 'machine-a'])
 
 		const historical = buildDashboardReport(
 			value.store,
@@ -511,16 +512,16 @@ describe('dashboard report aggregation', () => {
 		)
 		if (report.timeline.state === 'unavailable') throw new Error('Expected timeline')
 		const timeline = report.timeline.data
-		expect(timeline.minutes).toBe(90)
+		expect(timeline.minutes).toBe(95)
 		expect(timeline.week).toBe('2026-W36')
-		expect(timeline.week_minutes).toBe(90)
+		expect(timeline.week_minutes).toBe(95)
 		expect(timeline.lanes.map((lane) => `${lane.kind}:${lane.label}`)).toEqual([
 			'project:alpha',
 			'project:beta',
 			'executor:machine-a',
 			'executor:amp-orb',
 		])
-		expect(timeline.lanes.map((lane) => lane.minutes)).toEqual([90, 30, 75, 60])
+		expect(timeline.lanes.map((lane) => lane.minutes)).toEqual([95, 35, 80, 65])
 
 		for (const lane of timeline.lanes) {
 			for (let index = 1; index < lane.intervals.length; index += 1) {
@@ -549,21 +550,21 @@ describe('dashboard report aggregation', () => {
 		if (report.timeline.state === 'unavailable') throw new Error('Expected timeline')
 		expect(report.timeline.data.date).toBe('2026-08-30')
 		expect(report.timeline.data.week).toBe('2026-W35')
-		expect(report.timeline.data.minutes).toBe(5)
-		expect(report.timeline.data.week_minutes).toBe(5)
+		expect(report.timeline.data.minutes).toBe(10)
+		expect(report.timeline.data.week_minutes).toBe(10)
 		expect(report.timeline.data.day_period).toEqual({
 			status: 'WITHIN',
-			worked_minutes: 5,
+			worked_minutes: 10,
 			target_minutes: 60,
 			upper_limit_minutes: 120,
-			difference_minutes: 55,
+			difference_minutes: 50,
 		})
 		expect(report.timeline.data.week_period).toEqual({
 			status: 'WITHIN',
-			worked_minutes: 5,
+			worked_minutes: 10,
 			target_minutes: 2_580,
 			upper_limit_minutes: 3_000,
-			difference_minutes: 2_575,
+			difference_minutes: 2_570,
 		})
 		expect(report.timeline.data.lanes.map((lane) => `${lane.kind}:${lane.label}`)).toEqual([
 			'project:Unassigned',
@@ -584,30 +585,30 @@ describe('dashboard report aggregation', () => {
 		if (overridden.timeline.state === 'unavailable') throw new Error('Expected timeline')
 		expect(overridden.timeline.data.day_period).toEqual({
 			status: 'WITHIN',
-			worked_minutes: 5,
+			worked_minutes: 10,
 			target_minutes: 120,
 			upper_limit_minutes: 180,
-			difference_minutes: 115,
+			difference_minutes: 110,
 		})
 		expect({
 			minutes: overridden.timeline.data.minutes,
 			week_minutes: overridden.timeline.data.week_minutes,
-		}).toEqual({ minutes: 5, week_minutes: 5 })
+		}).toEqual({ minutes: 10, week_minutes: 10 })
 
 		targetOverrides.clear()
 		const restored = buildDashboardReport(value.store, selection, now)
 		if (restored.timeline.state === 'unavailable') throw new Error('Expected timeline')
 		expect(restored.timeline.data.day_period).toEqual({
 			status: 'WITHIN',
-			worked_minutes: 5,
+			worked_minutes: 10,
 			target_minutes: 60,
 			upper_limit_minutes: 120,
-			difference_minutes: 55,
+			difference_minutes: 50,
 		})
 		expect({
 			minutes: restored.timeline.data.minutes,
 			week_minutes: restored.timeline.data.week_minutes,
-		}).toEqual({ minutes: 5, week_minutes: 5 })
+		}).toEqual({ minutes: 10, week_minutes: 10 })
 	})
 
 	test('reports filtered time for the selected date and its ISO week, including week-only activity', () => {
@@ -631,8 +632,8 @@ describe('dashboard report aggregation', () => {
 		expect(report.timeline.data).toMatchObject({
 			date: '2026-08-30',
 			week: '2026-W35',
-			minutes: 5,
-			week_minutes: 20,
+			minutes: 10,
+			week_minutes: 30,
 		})
 	})
 
@@ -680,24 +681,24 @@ describe('dashboard report aggregation', () => {
 			'project:beta',
 			'executor:machine-a',
 		])
-		expect(selected.timeline.data.minutes).toBe(30)
+		expect(selected.timeline.data.minutes).toBe(35)
 		expect(selected.timeline.data.day_period).toMatchObject({
-			worked_minutes: 30,
+			worked_minutes: 35,
 			target_minutes: 540,
 			status: 'WITHIN',
 		})
 		expect(selected.timeline.data.week_period).toMatchObject({
-			worked_minutes: 30,
+			worked_minutes: 35,
 			target_minutes: 2_820,
 			status: 'WITHIN',
 		})
 
 		if (selected.trend.state === 'unavailable') throw new Error('Expected trend')
 		const today = selected.trend.data.days.at(-1)!
-		expect(today.period.worked_minutes).toBe(90)
+		expect(today.period.worked_minutes).toBe(95)
 		expect(today.projects).toEqual([
-			{ label: 'alpha', minutes: 90 },
-			{ label: 'beta', minutes: 30 },
+			{ label: 'alpha', minutes: 95 },
+			{ label: 'beta', minutes: 35 },
 		])
 	})
 
@@ -720,30 +721,30 @@ describe('dashboard report aggregation', () => {
 			date: '2026-08-31',
 			interval_count: 1,
 			first_activity_at: '2026-08-31T01:00:00.000Z',
-			last_activity_at: '2026-08-31T02:30:00.000Z',
+			last_activity_at: '2026-08-31T02:35:00.000Z',
 		})
 		expect(today.period).toEqual({
 			status: 'WITHIN',
-			worked_minutes: 90,
+			worked_minutes: 95,
 			target_minutes: 540,
 			upper_limit_minutes: 600,
-			difference_minutes: 450,
+			difference_minutes: 445,
 		})
 		expect(today.executors).toEqual([
-			{ label: 'machine-a', minutes: 75 },
-			{ label: 'amp-orb', minutes: 60 },
+			{ label: 'machine-a', minutes: 80 },
+			{ label: 'amp-orb', minutes: 65 },
 		])
 
 		// Sunday still allows Play, so a short session stays within the limit.
 		const sunday = days.find((day) => day.date === '2026-08-30')!
 		expect(sunday.period).toEqual({
 			status: 'WITHIN',
-			worked_minutes: 5,
+			worked_minutes: 10,
 			target_minutes: 60,
 			upper_limit_minutes: 120,
-			difference_minutes: 55,
+			difference_minutes: 50,
 		})
-		expect(sunday.projects).toEqual([{ label: 'Unassigned', minutes: 5 }])
+		expect(sunday.projects).toEqual([{ label: 'Unassigned', minutes: 10 }])
 
 		const idle = days.find((day) => day.date === '2026-08-27')!
 		expect(idle).toMatchObject({ interval_count: 0, first_activity_at: null, last_activity_at: null })
@@ -761,10 +762,10 @@ describe('dashboard report aggregation', () => {
 		if (report.trend.state === 'unavailable') throw new Error('Expected trend')
 		expect(report.trend.data.days.at(-1)!.period).toEqual({
 			status: 'TOLERANCE',
-			worked_minutes: 90,
+			worked_minutes: 95,
 			target_minutes: 60,
 			upper_limit_minutes: 120,
-			difference_minutes: 30,
+			difference_minutes: 35,
 		})
 	})
 
