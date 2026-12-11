@@ -306,7 +306,7 @@ describe('signed-out player', () => {
 		const { assets } = await explainer()
 		const { app, store } = fixture(assets)
 		const session = await signIn(app)
-		const dashboard = await get(app, '/', { headers: { cookie: session } })
+		const dashboard = await get(app, '/app', { headers: { cookie: session } })
 		expect(dashboard.status).toBe(200)
 		const policy = dashboard.headers.get('content-security-policy')!
 		expect(policy).not.toContain('media-src')

@@ -12,6 +12,7 @@ import type {
 	Trend,
 } from './report.ts'
 import { effectiveTimelineDate, isoWeekStart, reportTimelineDate, sameIsoWeek } from './report.ts'
+import { activityUrl, dashboardPages, dashboardUrl, type DashboardNavigation, type DashboardPage, type HistorySelection } from './navigation.ts'
 
 const chartWidth = 960
 const chartHeight = 260
@@ -240,7 +241,22 @@ function renderTimeOff({ upcoming_time_off: panel, as_of, timezone }: DashboardR
 		}
 		calendars = `<p id="time-off-key" class="guidance"><strong>Today:</strong> <time datetime="${escapeHtml(today)}">${escapeHtml(formatCivilDay(today))}</time>. Past dates are shaded. Counts start today and exclude weekends. <strong>Full:</strong> no Work goal. <strong>Half:</strong> 4-hour Work goal.</p><div class="time-off-months">${[...months].map(([month, dates]) => renderTimeOffMonth(month, dates, today)).join('')}</div>`
 	}
-	return `<details id="time-off" class="time-off-panel"><summary data-focus-key="time-off">Upcoming time off</summary>${panelNotice(panel)}${calendars}</details>`
+	return `<section id="time-off" class="time-off-panel" aria-labelledby="schedule-title"><div class="section-heading"><h2 id="schedule-title">Work schedule</h2></div><p class="guidance">Work normally has an 8-hour goal Monday–Friday and no goal on weekends. This calendar is read-only. It applies to Work, regardless of the selected track.</p>${panelNotice(panel)}${calendars}</section>`
+}
+
+function renderNextTimeOff(report: DashboardReport, selection: DashboardSelection, history: HistorySelection): string {
+	const panel = report.upcoming_time_off
+	const today = zonedCivilDate(report.as_of, report.timezone)
+	const next = panel.state === 'unavailable' ? undefined : panel.data.find((day) => day.date >= today)
+	return `<section aria-labelledby="next-time-off-title"><div class="section-heading"><h2 id="next-time-off-title">Next time off</h2><a href="${escapeHtml(dashboardUrl('schedule', selection, history))}">View schedule</a></div>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : next ? `<p><time datetime="${next.date}">${escapeHtml(formatCivilDay(next.date))}</time> · ${next.target_minutes === 0 ? 'Full day off' : `Reduced Work goal: ${formatMinutes(next.target_minutes)}`}</p>` : '<p>No upcoming time off in the next three calendar months.</p>'}</section>`
+}
+
+function renderActivityDate(report: DashboardReport, selection: DashboardSelection, history: HistorySelection): string {
+	const params = new URLSearchParams(dashboardUrl('activity', selection, history).split('?')[1])
+	// A date change can enter another week, so the form starts without old-week filters.
+	for (const key of ['date', 'project', 'executor']) params.delete(key)
+	const hidden = [...params].map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`).join('')
+	return `<form class="activity-date" method="get" action="/app/activity">${hidden}<label>Activity date <input type="date" name="date" value="${effectiveTimelineDate(report, selection)}" required></label><button type="submit" class="button">View day</button><a href="${escapeHtml(activityUrl(selection, zonedCivilDate(report.as_of, report.timezone), effectiveTimelineDate(report, selection), history))}">Today</a><p class="guidance">Changing the date with this form clears activity filters.</p></form>`
 }
 
 /* ---------- Filters ---------- */
@@ -506,7 +522,7 @@ function dayCard(day: DayDetail, timezone: string): string {
  * timeline. Columns are Monday-started weeks and intensity is quartered against
  * the busiest day. The daily values table carries the same numbers.
  */
-function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDate?: string, track: Track = 'all'): string {
+function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDate: string, track: Track, selection: DashboardSelection, history: HistorySelection): string {
 	if (days.length === 0) return ''
 	const first = weekdayIndex(days[0]!.date)
 	if (first === null) return ''
@@ -537,7 +553,7 @@ function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDat
 			const level = minutes === 0 ? 0 : Math.min(4, Math.ceil((minutes / busiest) * 4))
 			const selected = day.date === selectedDate
 			const inSelectedWeek = selectedWeek !== undefined && isoWeekStart(day.date) === selectedWeek
-			return `<li><button type="button" class="heat-cell heat-${level}${inSelectedWeek ? ' heat-selected-week' : ''}${selected ? ' heat-selected' : ''}" data-timeline-date="${escapeHtml(day.date)}" data-focus-key="timeline:${escapeHtml(day.date)}" aria-pressed="${selected}" aria-label="Inspect ${escapeHtml(formatCivilDay(day.date))} in the activity timeline"></button><div class="heat-tip status-${periodPresentation(day.period).tone}${anchor}" aria-hidden="true">${dayCard(day, timezone)}</div></li>`
+			return `<li><a class="heat-cell heat-${level}${inSelectedWeek ? ' heat-selected-week' : ''}${selected ? ' heat-selected' : ''}" data-timeline-date="${escapeHtml(day.date)}" data-focus-key="timeline:${escapeHtml(day.date)}" href="${escapeHtml(activityUrl(selection, day.date, selectedDate, history))}" aria-label="Inspect ${escapeHtml(formatCivilDay(day.date))} in the activity timeline"></a><div class="heat-tip status-${periodPresentation(day.period).tone}${anchor}" aria-hidden="true">${dayCard(day, timezone)}</div></li>`
 		})
 		.join('')
 	const monthLabels: string[] = []
@@ -556,7 +572,103 @@ function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDat
 	return `<div class="heatmap"><div class="heatmap-heading"><h3 id="heatmap-title">${scope} day-by-day</h3><p class="heatmap-hint">Hover for detail · select a day to inspect its timeline · outlined cells mark the selected week.</p></div><div class="heat-scroll"><div class="heat-board ${density}"><div class="heat-corner"></div><ol class="heat-months" aria-hidden="true">${monthLabels.join('')}</ol><ul class="heat-weekdays" aria-hidden="true">${weekdays}</ul><ol class="heat-grid" aria-label="${escapeHtml(summary)}">${pads}${cells}</ol></div></div><ul class="heat-scale"><li>Less</li><li><span class="heat-swatch heat-0" aria-hidden="true"></span></li><li><span class="heat-swatch heat-1" aria-hidden="true"></span></li><li><span class="heat-swatch heat-2" aria-hidden="true"></span></li><li><span class="heat-swatch heat-3" aria-hidden="true"></span></li><li><span class="heat-swatch heat-4" aria-hidden="true"></span></li><li>More · busiest ${formatMinutes(busiest)}</li></ul></div>`
 }
 
-function renderTrendData(trend: Trend, timezone: string, selectedDate?: string, track: Track = 'all'): string {
+function goalVerdict(period: ActivityPeriod, endDate: string, today: string): { label: string; tone: string } {
+	if (endDate > today) return { label: 'Upcoming', tone: 'pending' }
+	if (endDate === today) return { label: 'In progress', tone: 'pending' }
+	if (period.target_minutes === 0) return { label: 'No goal', tone: 'rest' }
+	return period.worked_minutes >= period.target_minutes
+		? { label: 'Goal met', tone: 'met' }
+		: { label: 'Below goal', tone: 'short' }
+}
+
+const historyViews = { calendar: 'Goal calendar', comparison: 'Goal comparison', progress: 'Weekly progress' }
+
+function weeklyVerdict(week: Trend['weeks'][number], today: string): { label: string; tone: string } {
+	return week.start_date <= today && week.end_date >= today
+		? { label: 'In progress', tone: 'pending' }
+		: goalVerdict(week.period, week.end_date, today)
+}
+
+function renderGoalComparison(trend: Trend, today: string, selection: DashboardSelection, history: HistorySelection, selectedDate: string, selectedWeek?: string): string {
+	const maximum = Math.max(2880, ...trend.weeks.flatMap((week) => [week.period.worked_minutes, week.period.target_minutes])) * 1.05
+	const week = trend.weeks.find((week) => week.start_date === selectedWeek) ?? trend.weeks.at(-1)
+	if (!week) return '<p>No weeks in this range.</p>'
+	const choices = trend.weeks.map((candidate) => {
+		const state = weeklyVerdict(candidate, today)
+		const width = candidate.period.worked_minutes / maximum * 400
+		const target = candidate.period.target_minutes / maximum * 400
+		return `<button type="button" class="history-week-choice goal-${state.tone}" data-history-week="${candidate.start_date}" data-focus-key="history-week:${candidate.start_date}" aria-pressed="${candidate === week}"><span class="history-week-heading"><strong>${formatCivilDate(candidate.start_date)} – ${formatCivilDate(candidate.end_date)}</strong><span class="goal-state">${state.label}</span></span><svg viewBox="0 0 400 30" aria-hidden="true"><rect class="history-rail" x="0" y="5" width="400" height="20" rx="4"></rect><rect class="history-fill" x="0" y="5" width="${width.toFixed(2)}" height="20" rx="4"></rect><line class="history-goal-line" x1="${target.toFixed(2)}" x2="${target.toFixed(2)}" y1="0" y2="30"></line></svg><span>${formatMinutes(candidate.period.worked_minutes)} / ${formatMinutes(candidate.period.target_minutes)} goal</span></button>`
+	}).join('')
+	const dailyMaximum = Math.max(600, ...week.days.flatMap((day) => [day.period.worked_minutes, day.period.target_minutes])) * 1.05
+	const columns = week.days.map((day) => {
+		const state = goalVerdict(day.period, day.date, today)
+		const height = day.period.worked_minutes / dailyMaximum * 150
+		const target = 175 - day.period.target_minutes / dailyMaximum * 150
+		return `<a class="history-day-column goal-${state.tone}" data-timeline-date="${day.date}" data-focus-key="timeline:${day.date}" href="${escapeHtml(activityUrl(selection, day.date, selectedDate, history))}" aria-label="${escapeHtml(`${formatCivilDay(day.date)}: ${formatMinutes(day.period.worked_minutes)}. Goal ${formatMinutes(day.period.target_minutes)}. ${state.label}. Inspect timeline.`)}"><strong>${day.date > today ? '—' : formatMinutes(day.period.worked_minutes)}</strong><svg viewBox="0 0 48 180" aria-hidden="true"><line class="chart-grid" x1="0" x2="48" y1="175" y2="175"></line>${day.date > today ? '' : `<rect class="history-fill" x="9" y="${(175 - height).toFixed(2)}" width="30" height="${height.toFixed(2)}" rx="4"></rect>`}${day.period.target_minutes === 0 ? '' : `<line class="history-goal-line" x1="0" x2="48" y1="${target.toFixed(2)}" y2="${target.toFixed(2)}"></line>`}</svg><time datetime="${day.date}">${escapeHtml(formatCivilDay(day.date))}</time><small>${day.period.target_minutes === 0 ? 'No goal' : `Goal ${formatMinutes(day.period.target_minutes)}`}</small><span class="goal-state">${state.label}</span></a>`
+	}).join('')
+	const dailyRows = week.days.map((day) => `<tr><th scope="row">${day.date}</th><td>${formatMinutes(day.period.worked_minutes)}</td><td>${formatMinutes(day.period.target_minutes)}</td><td>${goalVerdict(day.period, day.date, today).label}</td></tr>`).join('')
+	return `<p class="guidance">Compare weekly Work on one scale. Select a week to see its daily Work. Dashed marks show goals; extra Work remains visible above them.</p><div class="history-comparison"><div><h3>Weekly Work against goals</h3><div class="history-week-choices">${choices}</div></div><div class="history-daily-panel"><h3>Week of ${escapeHtml(formatCivilDate(week.start_date))}</h3><p class="guidance">Daily Work · Select a day to inspect its timeline.</p><div class="history-day-columns">${columns}</div><details><summary>View this week’s daily values</summary><div class="table-scroll"><table><caption>Daily Work for the full selected week</caption><thead><tr><th scope="col">Date</th><th scope="col">Worked</th><th scope="col">Goal</th><th scope="col">Status</th></tr></thead><tbody>${dailyRows}</tbody></table></div></details></div></div>`
+}
+
+function renderWeeklyProgress(trend: Trend, today: string): string {
+	const maximum = Math.ceil(Math.max(2880, ...trend.weeks.flatMap((week) => [week.period.worked_minutes, week.period.target_minutes])) / 60) * 60
+	const y = (minutes: number) => (158 - minutes / maximum * 140).toFixed(2)
+	const cards = trend.weeks.map((week) => {
+		const state = weeklyVerdict(week, today)
+		let goal = 0
+		const actual: string[] = week.start_date <= today ? ['38,158'] : []
+		const goals = ['38,158']
+		const rows = week.days.map((day, index) => {
+			goal += day.period.target_minutes
+			const x = 38 + (index + 1) / 7 * 230
+			goals.push(`${x.toFixed(2)},${y(goal)}`)
+			if (day.date <= today) actual.push(`${x.toFixed(2)},${y(day.cumulative_minutes)}`)
+			return `<tr><th scope="row">${day.date}</th><td>${day.date > today ? 'Upcoming' : formatMinutes(day.cumulative_minutes)}</td><td>${formatMinutes(goal)}</td></tr>`
+		}).join('')
+		const axes = [0, maximum / 2, maximum].map((value) => `<line class="chart-grid" x1="38" x2="268" y1="${y(value)}" y2="${y(value)}"></line><text x="32" y="${Number(y(value)) + 4}" text-anchor="end">${value / 60}h</text>`).join('')
+		const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((label, index) => `<text x="${(38 + (index + 1) / 7 * 230).toFixed(2)}" y="181" text-anchor="middle">${label}</text>`).join('')
+		return `<article class="history-progress-card goal-${state.tone}"><div class="history-week-heading"><h3>${formatCivilDate(week.start_date)} – ${formatCivilDate(week.end_date)}</h3><span class="goal-state">${state.label}</span></div><p>${formatMinutes(week.period.worked_minutes)} / ${formatMinutes(week.period.target_minutes)} goal</p><svg viewBox="0 0 280 194" role="img" aria-label="${escapeHtml(`Week of ${week.start_date}: cumulative Work versus cumulative goal. ${state.label}. Exact cumulative values follow.`)}">${axes}${labels}<polyline class="history-goal-line" points="${goals.join(' ')}"></polyline>${actual.length === 0 ? '' : `<polyline class="history-actual-line" points="${actual.join(' ')}"></polyline>`}</svg><button type="button" class="button" data-history-week="${week.start_date}" data-focus-key="history-week:${week.start_date}">Inspect daily values</button><details><summary>View cumulative values</summary><div class="table-scroll"><table><caption>Cumulative Work and goal from Monday</caption><thead><tr><th scope="col">Date</th><th scope="col">Worked</th><th scope="col">Goal</th></tr></thead><tbody>${rows}</tbody></table></div></details></article>`
+	}).join('')
+	return `<p class="guidance">Solid line: cumulative Work. Wide dashed line: cumulative goal. All weeks share a 0–${maximum / 60}h scale. Days off flatten the goal. Future dates have no actual line.</p><div class="history-progress-grid">${cards}</div>`
+}
+
+function renderWorkHistory(trend: Trend, today: string, history: HistorySelection, selectedDate: string, selection: DashboardSelection): string {
+	const days = new Map(trend.days.map((day) => [day.date, day]))
+	const completedDays = trend.days.filter((day) => day.date < today && day.period.target_minutes > 0)
+	const completedWeeks = trend.weeks.filter((week) => week.end_date < today && week.start_date >= trend.start_date && week.end_date <= trend.end_date && week.period.target_minutes > 0)
+	const rate = (periods: readonly { period: ActivityPeriod }[], unit: string) => {
+		const met = periods.filter(({ period }) => period.worked_minutes >= period.target_minutes).length
+		return `<strong>${periods.length === 0 ? '—' : `${Math.round(met / periods.length * 100)}%`}</strong><span>${met} of ${periods.length} completed ${unit} met</span>`
+	}
+	const rows = trend.weeks.map((week) => {
+		const partial = week.start_date < trend.start_date || week.end_date > trend.end_date
+		const verdict = weeklyVerdict(week, today)
+		const cells = Array.from({ length: 7 }, (_, index) => {
+			const date = new Date(`${week.start_date}T00:00:00Z`)
+			date.setUTCDate(date.getUTCDate() + index)
+			const key = date.toISOString().slice(0, 10)
+			const day = days.get(key)
+			if (!day) return '<div class="goal-day goal-outside"><span aria-hidden="true">·</span><span class="sr-only">Outside selected range</span></div>'
+			const state = goalVerdict(day.period, key, today)
+			const amount = formatMinutes(day.period.worked_minutes)
+			const goal = `Goal ${formatMinutes(day.period.target_minutes)}`
+			const label = `${formatCivilDay(key)}: ${amount}. ${goal}. ${state.label}. Inspect timeline.`
+			return `<a class="goal-day goal-${state.tone}" data-timeline-date="${key}" data-focus-key="timeline:${key}" data-selected="${key === selectedDate}" href="${escapeHtml(activityUrl(selection, key, selectedDate, history))}"${key === today ? ' aria-current="date"' : ''} aria-label="${escapeHtml(label)}"><time datetime="${key}">${Number(key.slice(8))} ${escapeHtml(formatCivilMonth(key).split(' ')[0]!)}</time><strong>${amount}</strong><small>${day.period.target_minutes === 0 ? 'No goal' : goal}</small><span class="goal-state">${key === today ? 'Today' : key > today ? 'Future' : state.label}</span></a>`
+		}).join('')
+		return `<li class="goal-week"><div class="goal-week-name"><strong>Week of</strong><time datetime="${week.start_date}">${escapeHtml(formatCivilDay(week.start_date))}</time></div>${cells}<div class="goal-week-total goal-${verdict.tone}"><strong>${formatMinutes(week.period.worked_minutes)}</strong><span>of ${formatMinutes(week.period.target_minutes)} goal</span><span class="goal-state">${verdict.label}</span>${partial ? '<small>Full week · outside-range days included</small>' : ''}</div></li>`
+	}).join('')
+	const weeklyRows = trend.weeks.map((week) => `<tr><th scope="row">${week.start_date} – ${week.end_date}</th><td>${formatMinutes(week.period.worked_minutes)}</td><td>${formatMinutes(week.period.target_minutes)}</td><td>${weeklyVerdict(week, today).label}</td></tr>`).join('')
+	const total = trend.days.reduce((sum, day) => sum + day.period.worked_minutes, 0)
+	const switcher = `<fieldset class="track-switch history-switch"><legend>History view</legend><div class="track-options">${Object.entries(historyViews).map(([value, label]) => `<label><input class="sr-only" type="radio" name="history_view" value="${value}" aria-controls="history-visual" data-focus-key="history:${value}"${history.view === value ? ' checked' : ''}><span><span class="track-check" aria-hidden="true">✓</span>${label}</span></label>`).join('')}</div></fieldset>`
+	const visual = history.view === 'comparison'
+		? renderGoalComparison(trend, today, selection, history, selectedDate, history.week ?? isoWeekStart(selectedDate))
+		: history.view === 'progress'
+			? renderWeeklyProgress(trend, today)
+			: `<div class="goal-heading" aria-hidden="true"><span></span>${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Full week'].map((day) => `<span>${day}</span>`).join('')}</div><ol class="goal-weeks" role="list">${rows}</ol>`
+	return `<div class="goal-calendar">${switcher}<p class="guidance">${trend.start_date} – ${trend.end_date} · Work goals use the full track, without Project or Executor filters.</p><div class="goal-scores"><div>${rate(completedDays, 'days')}</div><div>${rate(completedWeeks, 'weeks')}</div><div><strong>${formatMinutes(total)}</strong><span>Work recorded in this range</span></div></div><p class="goal-legend"><span class="goal-met">✓ Goal met</span><span class="goal-short">↓ Below goal</span><span>No goal / day off</span><span class="goal-pending">In progress / upcoming</span></p><div id="history-visual" data-history-view="${history.view}">${visual}</div><p class="guidance">Rates include only completed days and full weeks inside this range with a goal. Today and the current week stay in progress. Days off and half-days adjust goals. Weekend Work counts toward the weekly goal. Full-week charts and totals include days outside this range. No recorded activity counts as zero; record coverage is not known.</p><details><summary>View weekly values</summary><div class="table-scroll"><table><caption>Full Monday–Sunday Work totals, including days outside the selected range</caption><thead><tr><th scope="col">Week</th><th scope="col">Worked</th><th scope="col">Goal</th><th scope="col">Status</th></tr></thead><tbody>${weeklyRows}</tbody></table></div></details></div>`
+}
+
+function renderTrendData(trend: Trend, timezone: string, asOf: string, selectedDate: string, track: Track, history: HistorySelection, selection: DashboardSelection): string {
 	const plotTop = 20
 	const plotBottom = chartHeight - 60
 	const plotLeft = 62
@@ -647,16 +759,19 @@ function renderTrendData(trend: Trend, timezone: string, selectedDate?: string, 
 			return `<tr><th scope="row">${escapeHtml(date)}</th>${valuesBySeries.map((values) => `<td>${values.has(date) ? formatMinutes(values.get(date)!) : 'No data'}</td>`).join('')}${detailCells}</tr>`
 		})
 		.join('')
-	return `<ul class="chart-legend">${legend}</ul><p class="scroll-hint">Scroll the chart horizontally to see the full range.</p><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable daily activity trend"><svg class="trend-chart" viewBox="0 0 ${chartWidth} ${chartHeight}" role="img" aria-labelledby="trend-svg-title trend-svg-desc"><title id="trend-svg-title">Daily activity trend</title><desc id="trend-svg-desc">Separate, non-stacked lines. Series overlap and are not additive. Hover or focus a day to see that day’s value on every line. The labelled dot on each line is its most recent day.</desc>${axes}${dateLabels}${lines}${endpoints}${hoverTargets}</svg></div>${renderHeatmap(trend.days, timezone, selectedDate, track)}<details><summary>View daily values</summary><p class="guidance">Exact values behind the chart, provided for comparison and as a text alternative. Day details describe the selected track with overlaps merged. Work has a goal; Play and All have limits. Project and executor activity overlap and must not be added.</p><div class="table-scroll"><table><caption>Daily working time by date and series</caption><thead><tr><th scope="col">Date</th>${headings}<th scope="col">Goal or limits</th><th scope="col">Status</th><th scope="col">Intervals</th><th scope="col">First–last</th><th scope="col">Project activity</th><th scope="col">Executor activity</th></tr></thead><tbody>${rows}</tbody></table></div></details>`
+	const comparison = `<ul class="chart-legend">${legend}</ul><p class="scroll-hint">Scroll the chart horizontally to see the full range.</p><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable daily activity trend"><svg class="trend-chart" viewBox="0 0 ${chartWidth} ${chartHeight}" role="img" aria-labelledby="trend-svg-title trend-svg-desc"><title id="trend-svg-title">Daily activity trend</title><desc id="trend-svg-desc">Separate, non-stacked lines. Series overlap and are not additive. Hover or focus a day to see that day’s value on every line. The labelled dot on each line is its most recent day.</desc>${axes}${dateLabels}${lines}${endpoints}${hoverTargets}</svg></div>`
+	return `${track === 'work' ? `${renderWorkHistory(trend, zonedCivilDate(asOf, timezone), history, selectedDate, selection)}<details><summary>Compare activity series</summary>${comparison}</details>` : `${comparison}${renderHeatmap(trend.days, timezone, selectedDate, track, selection, history)}`}<details><summary>View daily values</summary><p class="guidance">Exact values behind the chart, provided for comparison and as a text alternative. Day details describe the selected track with overlaps merged. Work has a goal; Play and All have limits. Project and executor activity overlap and must not be added.</p><div class="table-scroll"><table><caption>Daily working time by date and series</caption><thead><tr><th scope="col">Date</th>${headings}<th scope="col">Goal or limits</th><th scope="col">Status</th><th scope="col">Intervals</th><th scope="col">First–last</th><th scope="col">Project activity</th><th scope="col">Executor activity</th></tr></thead><tbody>${rows}</tbody></table></div></details>`
 }
 
 function renderTrend(
 	panel: DashboardReport['trend'],
 	selection: DashboardSelection,
 	timezone: string,
-	selectedDate?: string,
+	asOf: string,
+	selectedDate: string,
+	history: HistorySelection,
 ): string {
-	return `<section aria-labelledby="trend-title"><div class="section-heading"><div><p class="eyebrow">Independent, non-stacked series</p><h2 id="trend-title">Activity trend</h2></div>${renderRange(selection)}</div>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : renderTrendData(panel.data, timezone, selectedDate, selection.track)}</section>`
+	return `<section aria-labelledby="trend-title"><div class="section-heading"><div><p class="eyebrow">${selection.track === 'work' ? 'Work · Historical goals' : 'Independent, non-stacked series'}</p><h2 id="trend-title">${selection.track === 'work' ? historyViews[history.view] : 'Activity trend'}</h2></div>${renderRange(selection)}</div>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : renderTrendData(panel.data, timezone, asOf, selectedDate, selection.track ?? 'all', history, selection)}</section>`
 }
 
 /* ---------- Executors ---------- */
@@ -680,25 +795,38 @@ export function renderDashboardContent(
 	selection: DashboardSelection,
 	refreshing = false,
 	filtersDisabled = false,
+	navigation: DashboardNavigation = { page: 'overview', history: { view: 'calendar' } },
 ): string {
-	const partial = [report.overall, report.upcoming_time_off, report.timeline, report.trend, report.executors].some(
-		(panel) => panel.state !== 'ready',
-	)
+	const { page, history } = navigation
+	const visiblePanels: Panel<unknown>[] = page === 'overview' ? [report.overall, report.upcoming_time_off]
+		: page === 'history' ? [report.trend]
+			: page === 'activity' ? [report.timeline, report.executors] : [report.upcoming_time_off]
+	const partial = visiblePanels.some((panel) => panel.state !== 'ready')
 	const selectedDate = effectiveTimelineDate(report, selection)
 	const track = selection.track ?? 'all'
-	const matchingTrack = track === (report.track ?? 'all')
-	const panels = matchingTrack
-		? `${renderTrend(report.trend, selection, report.timezone, selectedDate)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report.timeline, report.timezone, report.as_of)}${renderExecutors(report.executors, report.timezone)}`
-		: `<div class="panel-notice" role="status" aria-busy="${refreshing}">${refreshing ? 'Loading selected track…' : 'Selected track could not be loaded. <button type="button" class="button" data-action="refresh" data-focus-key="retry-track">Retry</button>'}</div>`
-	return `<header class="masthead"><div><p class="eyebrow">Personal dashboard</p><div class="wordmark"><h1>Cukup</h1><span class="wordmark-tag">${escapeHtml(report.timezone)}</span></div></div><div class="freshness ${partial ? 'freshness-partial' : ''}"><span class="freshness-mark" aria-hidden="true"></span><span>${partial ? '<strong>Partial report.</strong> ' : ''}Authoritative as of <time datetime="${escapeHtml(report.as_of)}">${formatTimestamp(report.as_of, report.timezone)}</time></span><span class="sr-only" role="status" aria-live="polite">${refreshing ? 'Refreshing dashboard' : partial ? 'Dashboard has stale or unavailable panels' : 'Dashboard up to date'}</span></div></header><main>${renderTrackSelector(track)}${matchingTrack ? renderOverall(report.overall, track) : ''}${renderTimeOff(report)}${panels}</main><footer class="page-footer"><p>Cukup reports Working Time, never prompts or content. Work and Play can overlap; their totals must not be added. Work has a weekday goal. Play is optional, including on weekends.</p></footer>`
+	let content: string
+	if (page !== 'schedule' && track !== (report.track ?? 'all')) {
+		content = `<div class="panel-notice" role="status" aria-busy="${refreshing}">${refreshing ? 'Loading selected track…' : 'Selected track could not be loaded. <button type="button" class="button" data-action="refresh" data-focus-key="retry-track">Retry</button>'}</div>`
+	} else if (page === 'overview') {
+		content = `${renderOverall(report.overall, track)}<div class="overview-actions"><a class="button" href="${escapeHtml(dashboardUrl('history', selection, history))}">Explore history</a><a class="button" href="${escapeHtml(dashboardUrl('activity', selection, history))}">Inspect activity</a></div>${renderNextTimeOff(report, selection, history)}`
+	} else if (page === 'history') {
+		content = renderTrend(report.trend, selection, report.timezone, report.as_of, selectedDate, history)
+	} else if (page === 'activity') {
+		content = `${renderActivityDate(report, selection, history)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report.timeline, report.timezone, report.as_of)}${renderExecutors(report.executors, report.timezone)}`
+	} else {
+		content = renderTimeOff(report)
+	}
+	const links = (Object.keys(dashboardPages) as DashboardPage[]).map((key) => `<a href="${escapeHtml(dashboardUrl(key, selection, history))}" data-focus-key="page:${key}"${page === key ? ' aria-current="page"' : ''}>${dashboardPages[key].label}</a>`).join('')
+	return `<a class="skip-link" href="#main-content">Skip to content</a><header class="masthead"><div><p class="eyebrow">Personal dashboard</p><div class="wordmark"><span class="wordmark-name">Cukup</span><span class="wordmark-tag">${escapeHtml(report.timezone)}</span></div></div><div class="freshness ${partial ? 'freshness-partial' : ''}"><span class="freshness-mark" aria-hidden="true"></span><span>${partial ? '<strong>Partial report.</strong> ' : ''}Authoritative as of <time datetime="${escapeHtml(report.as_of)}">${formatTimestamp(report.as_of, report.timezone)}</time></span><span class="sr-only" role="status" aria-live="polite">${refreshing ? 'Refreshing dashboard' : partial ? 'Dashboard has stale or unavailable panels' : 'Dashboard up to date'}</span></div></header><div class="app-toolbar"><nav class="app-navigation" aria-label="Primary">${links}</nav>${renderTrackSelector(track)}</div><main id="main-content" tabindex="-1"><div class="page-intro"><h1>${dashboardPages[page].label}</h1><p class="guidance">${dashboardPages[page].description}</p></div>${content}</main><footer class="page-footer"><p>Cukup reports Working Time, never prompts or content. Work and Play can overlap; their totals must not be added. Work has a weekday goal. Play is optional, including on weekends.</p></footer>`
 }
 
 export function renderDashboardDocument(
 	report: DashboardReport,
 	selection: DashboardSelection,
 	nonce?: string,
+	navigation: DashboardNavigation = { page: 'overview', history: { view: 'calendar' } },
 ): string {
-	const serialized = JSON.stringify({ report, selection }).replaceAll('<', '\\u003c')
+	const serialized = JSON.stringify({ report, selection, navigation }).replaceAll('<', '\\u003c')
 	const nonceAttribute = nonce ? ` nonce="${escapeHtml(nonce)}"` : ''
-	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Cukup dashboard</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/dashboard.css"></head><body><form class="session-actions" method="post" action="/logout"><button type="submit">Sign out</button></form><div id="dashboard-app">${renderDashboardContent(report, selection)}</div><script id="dashboard-data" type="application/json"${nonceAttribute}>${serialized}</script><script type="module" src="/assets/dashboard.js"></script></body></html>`
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${dashboardPages[navigation.page].label} · Cukup</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/dashboard.css"></head><body><form class="session-actions" method="post" action="/logout"><button type="submit">Sign out</button></form><div id="dashboard-app">${renderDashboardContent(report, selection, false, false, navigation)}</div><script id="dashboard-data" type="application/json"${nonceAttribute}>${serialized}</script><script type="module" src="/assets/dashboard.js"></script></body></html>`
 }

@@ -1,0 +1,66 @@
+import { sameIsoWeek, type DashboardSelection } from './report.ts'
+
+export const dashboardPages = {
+	overview: { path: '/app', label: 'Overview', description: 'Today and this week, at a glance.' },
+	history: { path: '/app/history', label: 'History', description: 'Daily patterns and weekly goals over time.' },
+	activity: { path: '/app/activity', label: 'Activity', description: 'Inspect a day and the activity behind its total.' },
+	schedule: { path: '/app/schedule', label: 'Schedule', description: 'Days off and half-days adjust your Work goals.' },
+} as const
+
+export type DashboardPage = keyof typeof dashboardPages
+export type HistorySelection = { view: 'calendar' | 'comparison' | 'progress'; week?: string }
+export type DashboardNavigation = { page: DashboardPage; history: HistorySelection }
+
+export function navigationFromUrl(url: URL): DashboardNavigation | undefined {
+	const page = (Object.keys(dashboardPages) as DashboardPage[]).find((page) => dashboardPages[page].path === url.pathname)
+	if (!page) return undefined
+	const view = url.searchParams.get('view')
+	const week = url.searchParams.get('week')
+	return {
+		page,
+		history: {
+			view: view === 'comparison' || view === 'progress' ? view : 'calendar',
+			...(week && /^\d{4}-\d{2}-\d{2}$/.test(week) && Number.isFinite(Date.parse(`${week}T00:00:00Z`)) ? { week } : {}),
+		},
+	}
+}
+
+/** The server validates these untrusted query values with parseDashboardSelection. */
+export function selectionFromUrl(url: URL, defaults: DashboardSelection): unknown {
+	const params = url.searchParams
+	const range = params.get('range')
+	return {
+		...defaults,
+		...(params.has('track') ? { track: params.get('track') } : {}),
+		...(params.has('date') ? { timeline_date: params.get('date') } : {}),
+		projects: params.has('project') ? params.getAll('project') : defaults.projects,
+		executors: params.has('executor') ? params.getAll('executor') : defaults.executors,
+		range: range === null ? defaults.range : range === 'custom'
+			? { preset: 'custom', start_date: params.get('start'), end_date: params.get('end') }
+			: { preset: Number(range) },
+	}
+}
+
+export function dashboardUrl(page: DashboardPage, selection: DashboardSelection, history: HistorySelection = { view: 'calendar' }): string {
+	const params = new URLSearchParams()
+	if (selection.track !== undefined) params.set('track', selection.track)
+	params.set('range', String(selection.range.preset))
+	if (selection.range.preset === 'custom') {
+		params.set('start', selection.range.start_date)
+		params.set('end', selection.range.end_date)
+	}
+	if (selection.timeline_date !== undefined) params.set('date', selection.timeline_date)
+	for (const project of selection.projects) params.append('project', project)
+	for (const executor of selection.executors) params.append('executor', executor)
+	if (history.view !== 'calendar') params.set('view', history.view)
+	if (history.week !== undefined) params.set('week', history.week)
+	return `${dashboardPages[page].path}?${params}`
+}
+
+export function activityUrl(selection: DashboardSelection, date: string, currentDate: string, history: HistorySelection): string {
+	return dashboardUrl('activity', {
+		...selection,
+		timeline_date: date,
+		...(!sameIsoWeek(currentDate, date) ? { projects: [], executors: [] } : {}),
+	}, history)
+}

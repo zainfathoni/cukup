@@ -682,6 +682,39 @@ describe('dashboard report aggregation', () => {
 		])
 	})
 
+	test('keeps full historical weeks across year boundaries, with unioned weekend activity and adjusted goals', () => {
+		const overrides = new Map([['2020-12-29', 240], ['2020-12-30', 0], ['2021-01-04', 0]])
+		const { store, events } = fixture(overrides)
+		const start = Date.parse('2020-12-28T02:00:00Z')
+		// Historical 15m grace makes each short session 15m40s. The two
+		// overlapping Monday sessions count once; Sunday adds another 15m40s.
+		for (const [index, offset, project] of [[20, 0, 'alpha'], [21, 0, 'beta'], [22, 6, 'alpha'], [23, 7, 'alpha']] as const) {
+			events.push(...session({ index, source: `historical-${index}`, project, executor: 'machine-a', start: start + offset * 86_400_000, end: start + offset * 86_400_000 + 40_000 }))
+		}
+		const selection: DashboardSelection = { track: 'work', projects: ['beta'], executors: ['machine-a'], range: { preset: 'custom', start_date: '2020-12-31', end_date: '2021-01-01' } }
+		const report = buildDashboardReport(store, selection, now, new Set(['alpha', 'beta']))
+		if (report.trend.state === 'unavailable') throw new Error('Expected trend')
+		expect(report.trend.data.days.map((day) => day.period.worked_minutes)).toEqual([0, 0])
+		expect(report.trend.data.weeks.map(({ days, ...week }) => week)).toEqual([{
+			start_date: '2020-12-28', end_date: '2021-01-03',
+			period: { status: 'UNDER', worked_minutes: 31, target_minutes: 1680, difference_minutes: 1649 },
+		}])
+		expect(report.trend.data.weeks[0]!.days.map((day) => [day.date, day.period.worked_minutes, day.period.target_minutes, day.cumulative_minutes])).toEqual([
+			['2020-12-28', 15, 480, 15],
+			['2020-12-29', 0, 240, 15],
+			['2020-12-30', 0, 0, 15],
+			['2020-12-31', 0, 480, 15],
+			['2021-01-01', 0, 480, 15],
+			['2021-01-02', 0, 0, 15],
+			['2021-01-03', 15, 0, 31],
+		])
+		const unfiltered = buildDashboardReport(store, { ...selection, projects: [], executors: [], range: { preset: 'custom', start_date: '2020-12-28', end_date: '2021-01-03' } }, now, new Set(['alpha', 'beta']))
+		if (unfiltered.trend.state === 'unavailable') throw new Error('Expected trend')
+		expect(unfiltered.trend.data.weeks).toEqual(report.trend.data.weeks)
+		// Weekly minutes round once, rather than adding two rounded 15m days.
+		expect(unfiltered.trend.data.days.reduce((sum, day) => sum + day.period.worked_minutes, 0)).toBe(30)
+	})
+
 	test('restricts lanes to the selection without changing the globally unioned day details', () => {
 		const selected = buildDashboardReport(
 			fixture().store,

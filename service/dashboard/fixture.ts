@@ -3,6 +3,7 @@ import type {
 	DashboardSelection,
 	DashboardTransport,
 	DayDetail,
+	Trend,
 	TrendSeries,
 } from './report.ts'
 
@@ -44,6 +45,20 @@ function dayDetail(
 		projects: projects.map(([label, value]) => ({ label, minutes: value })),
 		executors: executors.map(([label, value]) => ({ label, minutes: value })),
 	}
+}
+
+function weekDays(start: string, minutes: readonly number[]): Trend['weeks'][number]['days'] {
+	let cumulative = 0
+	return minutes.map((value, index) => {
+		const date = new Date(`${start}T00:00:00Z`)
+		date.setUTCDate(date.getUTCDate() + index)
+		cumulative += value
+		return {
+			date: date.toISOString().slice(0, 10),
+			period: dayDetail('', value, date.getUTCDay() % 6 === 0 ? 0 : 480, { count: 0, first: null, last: null }, [], []).period,
+			cumulative_minutes: cumulative,
+		}
+	})
 }
 
 export const mockDashboardReport: DashboardReport = {
@@ -140,6 +155,10 @@ export const mockDashboardReport: DashboardReport = {
 		data: {
 			start_date: '2026-08-25',
 			end_date: '2026-08-31',
+			weeks: [
+				{ start_date: '2026-08-24', end_date: '2026-08-30', period: { status: 'WITHIN', worked_minutes: 2319, target_minutes: 3660, upper_limit_minutes: 4080, difference_minutes: 1341 }, days: weekDays('2026-08-24', [0, 410, 505, 480, 538, 386, 0]) },
+				{ start_date: '2026-08-31', end_date: '2026-09-06', period: { status: 'WITHIN', worked_minutes: 380, target_minutes: 3660, upper_limit_minutes: 4080, difference_minutes: 3280 }, days: weekDays('2026-08-31', [380, 0, 0, 0, 0, 0, 0]) },
+			],
 			series: [
 				trendSeries('overall', 'Overall working time', [410, 505, 480, 538, 386, 0, 380]),
 				trendSeries('project', 'cukup', [120, 205, 188, 240, 90, 0, 260]),

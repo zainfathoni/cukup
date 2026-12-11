@@ -50,6 +50,7 @@
 # Generated output and portal metadata stay ignored explicitly for clarity.
 node_modules/
 dist/
+.netlify/
 .amp/portals/
 .amp/portals/**
 /media/motion-explainer/frames/

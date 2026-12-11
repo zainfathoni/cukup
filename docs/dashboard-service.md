@@ -2,6 +2,35 @@
 
 The single-owner dashboard is deployed at `cukup.dev`. Ingestion stays at `api.cukup.dev`. This document does not authorize configuration or production changes.
 
+## How does the public demo stay separate?
+
+The public demo runs at [demo.cukup.dev](https://demo.cukup.dev/). It uses a separate Netlify site, `cukup-demo` (`e44deccb-c80b-48ef-b35f-93ad76174790`), in the `zainfathoni` team. The Netlify address, `cukup-demo.netlify.app`, also serves the demo.
+
+Cloudflare hosts the DNS records. The DNS-only CNAME `demo.cukup.dev` points to `cukup-demo.netlify.app`; the TXT record at `subdomain-owner-verification.cukup.dev` verifies ownership for Netlify. Netlify serves a Let's Encrypt certificate for `demo.cukup.dev` and redirects HTTP to HTTPS. These records do not change the private dashboard or API routing.
+
+The demo uses the real dashboard renderer, report builder, and controls with invented data. It starts on Work with 30 days selected. Its frozen date is August 31, 2026, at 23:00 Asia/Jakarta. The data covers 90 days and includes met and missed goals, concurrent sessions, half-days, and days off. The dummy-data notice remains visible when controls refresh the report.
+
+The demo has no database, account credentials, OAuth routes, or ingestion routes. Its read-only report endpoint accepts selections, not event writes. No environment variables are required. Do not give this site production secrets or connect it to the private service.
+
+Run `bun run build:demo` to generate `dist/demo/`. Deploy only that directory to the existing Netlify site, with `public/` as the publish directory and `functions/` as the functions directory. The generated `netlify.toml` contains these settings. This site has no Git deployment connection; source changes need a separate, approved demo deployment. Do not use the private-service deployment workflow for it.
+
+For a local preview with the same data and handler, run `bun run service/dashboard/preview.ts`. The local preview also serves the signed-out page and explainer assets; the public demo does not.
+
+## How are the app pages split?
+
+The private app and public demo use the same four pages:
+
+| Page | Path | Content |
+| --- | --- | --- |
+| Overview | `/app` | Today, the current week, and the next day off |
+| History | `/app/history` | Goal calendar by default, Goal comparison, and Weekly progress for Work; activity trends for All and Play |
+| Activity | `/app/activity` | Selected day, Project and Executor filters, timeline, and sync details |
+| Schedule | `/app/schedule` | Read-only three-month Work calendar |
+
+Page links retain the track, date range, selected date, filters, and history view in the URL. Reload and browser Back restore that context. A day in History links to Activity. History goal rates always use the full Work track, regardless of Activity filters. Rates exclude today, the current week, days with no goal, and boundary weeks that are not fully inside the range.
+
+Signed-out visitors still see the public introduction at `/`. Signed-in visitors and successful sign-ins go to `/app`. All four private pages require the owner session. The public demo redirects `/` to `/app` without authentication.
+
 ## What external setup is required?
 
 Create a dedicated GitHub OAuth application. Register this exact callback:
