@@ -94,6 +94,13 @@ export type Trend = {
 	end_date: string
 	series: TrendSeries[]
 	days: DayDetail[]
+	/** Full Monday–Sunday totals, independent of the displayed range and filters. */
+	weeks: Array<{
+		start_date: string
+		end_date: string
+		period: ActivityPeriod
+		days: Array<{ date: string; period: ActivityPeriod; cumulative_minutes: number }>
+	}>
 }
 
 export type ExecutorSummary = {

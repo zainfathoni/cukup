@@ -1,0 +1,14 @@
+/* Kept outside dashboard-app so client refreshes cannot remove the notice.
+   In normal flow, it never obscures focused controls or chart tooltips. */
+.demo-notice {
+	padding: 1rem;
+	margin-block-end: 1rem;
+	border: var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--sun);
+	color: var(--on-sun);
+}
+
+.demo-notice p {
+	margin: 0.25rem 0;
+}

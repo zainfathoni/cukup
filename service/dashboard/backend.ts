@@ -12,6 +12,7 @@ import { renderLandingPage } from './landing.ts'
 import { SOCIAL_IMAGE_ROUTE } from './social-image.ts'
 import { renderDashboardDocument } from './render.ts'
 import type { DashboardSelection } from './report.ts'
+import { navigationFromUrl, selectionFromUrl } from './navigation.ts'
 
 const MAX_REPORT_REQUEST_BYTES = 32 * 1024
 const initialSelection: DashboardSelection = {
@@ -115,7 +116,7 @@ export class DashboardBackend {
 					[this.#auth.clearOAuthCookie()],
 				)
 			}
-			return redirect('/', [completion.sessionCookie, completion.clearedOAuthCookie])
+			return redirect('/app', [completion.sessionCookie, completion.clearedOAuthCookie])
 		}
 		if (url.pathname === '/logout') {
 			if (request.method !== 'POST') return methodNotAllowed('POST')
@@ -140,9 +141,23 @@ export class DashboardBackend {
 					'content-security-policy': contentSecurityPolicy(undefined, { media: Boolean(this.#explainer) }),
 				})
 			}
+			return redirect('/app', [])
+		}
+		const navigation = navigationFromUrl(url)
+		if (navigation) {
+			if (request.method !== 'GET') return methodNotAllowed('GET')
+			if (!this.#auth.hasValidSession(request.headers.get('cookie'))) return redirect('/', [])
+			let labels
+			try {
+				labels = availableDashboardLabels(this.#store)
+			} catch {
+				return json({ error: 'report_unavailable' }, 503)
+			}
+			const selection = parseDashboardSelection(selectionFromUrl(url, initialSelection), labels)
+			if (!selection) return json({ error: 'invalid_request' }, 400)
 			const nonce = randomBytes(18).toString('base64url')
-			const report = buildDashboardReport(this.#store, initialSelection, this.#now(), this.#workProjects)
-			return html(renderDashboardDocument(report, initialSelection, nonce), 200, [], nonce)
+			const report = buildDashboardReport(this.#store, selection, this.#now(), this.#workProjects)
+			return html(renderDashboardDocument(report, selection, nonce, navigation), 200, [], nonce)
 		}
 		return json({ error: 'not_found' }, 404)
 	}

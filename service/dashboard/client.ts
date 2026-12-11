@@ -1,8 +1,9 @@
 import { DashboardController, type DashboardView } from './controller.ts'
 import { renderDashboardContent } from './render.ts'
+import { dashboardUrl, type DashboardNavigation, type HistorySelection } from './navigation.ts'
 import type { DashboardReport, DashboardSelection, DashboardTransport } from './report.ts'
 
-type InitialData = { report: DashboardReport; selection: DashboardSelection }
+type InitialData = { report: DashboardReport; selection: DashboardSelection; navigation: DashboardNavigation }
 
 export class HttpDashboardTransport implements DashboardTransport {
 	constructor(private readonly endpoint = '/dashboard/report') {}
@@ -22,8 +23,12 @@ export class HttpDashboardTransport implements DashboardTransport {
 class DomDashboardView implements DashboardView {
 	private readonly announcements: HTMLElement
 	private lastFocused: string | undefined
+	private navigation: DashboardNavigation
+	private lastRender: Parameters<DashboardView['render']>
 
-	constructor(private readonly root: HTMLElement) {
+	constructor(private readonly root: HTMLElement, initial: InitialData) {
+		this.navigation = initial.navigation
+		this.lastRender = [initial.report, initial.selection, false, false]
 		this.announcements = document.createElement('div')
 		this.announcements.className = 'sr-only'
 		this.announcements.setAttribute('role', 'status')
@@ -37,12 +42,12 @@ class DomDashboardView implements DashboardView {
 		refreshing: boolean,
 		filtersDisabled: boolean,
 	): void {
+		this.lastRender = [report, selection, refreshing, filtersDisabled]
 		if (document.activeElement instanceof HTMLElement && this.root.contains(document.activeElement)) {
 			this.lastFocused = document.activeElement.dataset.focusKey
 		}
-		const timeOffOpen = this.root.querySelector<HTMLDetailsElement>('#time-off')?.open ?? false
-		this.root.innerHTML = renderDashboardContent(report, selection, refreshing, filtersDisabled)
-		this.root.querySelector<HTMLDetailsElement>('#time-off')!.open = timeOffOpen
+		window.history.replaceState(null, '', dashboardUrl(this.navigation.page, selection, this.navigation.history))
+		this.root.innerHTML = renderDashboardContent(report, selection, refreshing, filtersDisabled, this.navigation)
 		if (this.lastFocused && (!refreshing || this.lastFocused.startsWith('track:') || this.lastFocused === 'time-off')) {
 			for (const element of this.root.querySelectorAll<HTMLElement>('[data-focus-key]')) {
 				if (element.dataset.focusKey === this.lastFocused) {
@@ -51,6 +56,12 @@ class DomDashboardView implements DashboardView {
 				}
 			}
 		}
+	}
+
+	showHistory(view: HistorySelection['view'], week = this.navigation.history.week): void {
+		this.navigation.history = { view, ...(week === undefined ? {} : { week }) }
+		this.render(...this.lastRender)
+		this.announce(`${view === 'calendar' ? 'Goal calendar' : view === 'comparison' ? 'Goal comparison' : 'Weekly progress'} shown${week ? `, week of ${week}` : ''}.`)
 	}
 
 	announce(message: string): void {
@@ -66,7 +77,7 @@ export function startDashboard(
 	initial: InitialData,
 	transport: DashboardTransport = new HttpDashboardTransport(),
 ): DashboardController {
-	const view = new DomDashboardView(root)
+	const view = new DomDashboardView(root, initial)
 	const controller = new DashboardController(
 		initial.report,
 		initial.selection,
@@ -85,6 +96,10 @@ export function startDashboard(
 	root.addEventListener('change', (event) => {
 		const input = event.target
 		if (!(input instanceof HTMLInputElement)) return
+		if (input.name === 'history_view' && (input.value === 'calendar' || input.value === 'comparison' || input.value === 'progress')) {
+			view.showHistory(input.value)
+			return
+		}
 		if (input.name === 'track' && (input.value === 'work' || input.value === 'play' || input.value === 'all')) {
 			void controller.setTrack(input.value)
 			return
@@ -98,14 +113,8 @@ export function startDashboard(
 	root.addEventListener('click', (event) => {
 		const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null
 		if (!button) return
+		if (button.dataset.historyWeek) view.showHistory('comparison', button.dataset.historyWeek)
 		if (button.dataset.action === 'refresh') void controller.refresh()
-		if (button.dataset.timelineDate) {
-			void controller.setTimelineDate(button.dataset.timelineDate).then(() => {
-				const title = root.querySelector<HTMLElement>('#timeline-title')
-				title?.scrollIntoView({ block: 'start' })
-				title?.focus()
-			})
-		}
 		if (button.dataset.action === 'apply-range') {
 			const start = root.querySelector<HTMLInputElement>('input[name="start_date"]')?.value ?? ''
 			const end = root.querySelector<HTMLInputElement>('input[name="end_date"]')?.value ?? ''

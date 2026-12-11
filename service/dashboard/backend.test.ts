@@ -102,6 +102,7 @@ async function dashboardSession(app: ReturnType<typeof createApp>): Promise<stri
 		),
 	)
 	expect(callback.status).toBe(303)
+	expect(callback.headers.get('location')).toBe('/app')
 	return cookiePair(callback.headers.get('set-cookie')!, SESSION_COOKIE_NAME)
 }
 
@@ -182,6 +183,87 @@ describe('host and authentication boundaries', () => {
 })
 
 describe('dashboard HTTP contract', () => {
+	test('routes four owner-only pages, redirects the signed-in root, and leaves unknown paths closed', async () => {
+		const value = fixture()
+		try {
+			const session = await dashboardSession(value.app)
+			const root = await value.app.fetch(request('cukup.dev', '/', { headers: { cookie: session } }))
+			expect(root.status).toBe(303)
+			expect(root.headers.get('location')).toBe('/app')
+			for (const [path, page] of [['/app', 'overview'], ['/app/history', 'history'], ['/app/activity', 'activity'], ['/app/schedule', 'schedule']] as const) {
+				for (const headers of [new Headers(), new Headers({ cookie: `${SESSION_COOKIE_NAME}=invalid` }), new Headers({ authorization: `Bearer ${value.token}` })]) {
+					const signedOut = await value.app.fetch(request('cukup.dev', path, { headers }))
+					expect(signedOut.status).toBe(303)
+					expect(signedOut.headers.get('location')).toBe('/')
+				}
+				const response = await value.app.fetch(request('cukup.dev', path, { headers: { cookie: session } }))
+				expect(response.status).toBe(200)
+				const html = await response.text()
+				const initial = JSON.parse(html.match(/<script id="dashboard-data"[^>]*>(.*?)<\/script>/)![1]!)
+				expect(initial.navigation).toEqual({ page, history: { view: 'calendar' } })
+				expect(initial.selection).toEqual({ projects: [], executors: [], range: { preset: 30 } })
+				expect(initial.report.track).toBe('all')
+				for (const method of ['POST', 'PUT', 'DELETE', 'HEAD', 'OPTIONS']) {
+					const rejected = await value.app.fetch(request('cukup.dev', path, { method, headers: { cookie: session } }))
+					expect(rejected.status).toBe(405)
+					expect(rejected.headers.get('allow')).toBe('GET')
+				}
+				expect((await value.app.fetch(request('api.cukup.dev', path, { headers: { cookie: session } }))).status).toBe(404)
+			}
+			for (const path of ['/app/unknown', '/app/history/extra', '/app/', '/application']) {
+				for (const headers of [new Headers(), new Headers({ cookie: session })]) {
+					const response = await value.app.fetch(request('cukup.dev', path, { headers }))
+					expect(response.status).toBe(404)
+					expect(response.headers.get('location')).toBeNull()
+				}
+			}
+		} finally {
+			value.store.close()
+		}
+	})
+
+	test('restores URL selections and history navigation', async () => {
+		const value = fixture()
+		try {
+			const cookie = await dashboardSession(value.app)
+			for (const track of ['all', 'work', 'play']) {
+				for (const view of ['calendar', 'comparison', 'progress']) {
+					const response = await value.app.fetch(request('cukup.dev', `/app/history?track=${track}&range=7&date=2026-08-30&view=${view}&week=2026-08-24&project=Unassigned&executor=unassigned-executor`, { headers: { cookie } }))
+					expect(response.status).toBe(200)
+					const initial = JSON.parse((await response.text()).match(/<script id="dashboard-data"[^>]*>(.*?)<\/script>/)![1]!)
+					expect(initial.selection).toEqual({ track, projects: ['Unassigned'], executors: ['unassigned-executor'], timeline_date: '2026-08-30', range: { preset: 7 } })
+					expect(initial.navigation).toEqual({ page: 'history', history: { view, week: '2026-08-24' } })
+					expect(initial.report.track).toBe(track)
+					expect(initial.report.timeline_date).toBe('2026-08-30')
+					expect(initial.report.trend.data.days).toHaveLength(7)
+				}
+			}
+			const custom = await value.app.fetch(request('cukup.dev', '/app/activity?range=custom&start=2026-08-24&end=2026-08-30&date=2026-08-28', { headers: { cookie } }))
+			expect(custom.status).toBe(200)
+			const initial = JSON.parse((await custom.text()).match(/<script id="dashboard-data"[^>]*>(.*?)<\/script>/)![1]!)
+			expect(initial.selection.range).toEqual({ preset: 'custom', start_date: '2026-08-24', end_date: '2026-08-30' })
+			expect(initial.report.timeline.data.date).toBe('2026-08-28')
+		} finally {
+			value.store.close()
+		}
+	})
+
+	test('rejects invalid URL selections instead of substituting defaults', async () => {
+		const value = fixture()
+		try {
+			const cookie = await dashboardSession(value.app)
+			for (const query of ['track=secret', 'track=', 'range=365', 'range=garbage', 'range=', 'range=custom', 'range=custom&start=2026-08-30&end=2026-08-24', 'range=custom&start=2026-02-30&end=2026-03-01', 'date=2026-02-30', 'date=', 'project=unknown', 'executor=unknown']) {
+				for (const path of ['/app', '/app/history', '/app/activity', '/app/schedule']) {
+					const invalid = await value.app.fetch(request('cukup.dev', `${path}?${query}`, { headers: { cookie } }))
+					expect(invalid.status).toBe(400)
+					expect(await invalid.json()).toEqual({ error: 'invalid_request' })
+				}
+			}
+		} finally {
+			value.store.close()
+		}
+	})
+
 	test('allows standalone MP4 media only on media-bearing responses and preserves range headers', async () => {
 		const value = fixture({ explainer: {
 			video: new Blob(['0123456789']),
@@ -226,7 +308,7 @@ describe('dashboard HTTP contract', () => {
 				[EXPLAINER_ROUTES.captions, {}],
 				[EXPLAINER_ROUTES.transcript, {}],
 				['/assets/dashboard.css', {}],
-				['/', { headers: { cookie: session } }],
+				['/app', { headers: { cookie: session } }],
 				[EXPLAINER_ROUTES.video, { method: 'POST' }],
 			] as const) {
 				const response = await value.app.fetch(request('cukup.dev', path, init))
@@ -306,9 +388,10 @@ describe('dashboard HTTP contract', () => {
 			expect(await landing.text()).not.toContain('2026-10-02')
 
 			const session = await dashboardSession(app)
-			const dashboard = await app.fetch(request('cukup.dev', '/', { headers: { cookie: session } }))
+			const dashboard = await app.fetch(request('cukup.dev', '/app/schedule', { headers: { cookie: session } }))
 			const html = await dashboard.text()
-			expect(html).toContain('<details id="time-off" class="time-off-panel"><summary data-focus-key="time-off">Upcoming time off</summary>')
+			expect(html).toContain('<section id="time-off"')
+			expect(html).toMatch(/<h2\b[^>]*>Work schedule<\/h2>/)
 			const header = '<thead><tr><th scope="col">Mon</th><th scope="col">Tue</th><th scope="col">Wed</th><th scope="col">Thu</th><th scope="col">Fri</th></tr></thead>'
 			expect(html).toContain(`<caption>August 2026 <span>1 full · 0 half</span></caption>${header}<tbody><tr><td class="time-off-past"><time datetime="2026-08-03">3</time>`)
 			expect(html).toContain(`<caption>October 2026 <span>0 full · 1 half</span></caption>${header}<tbody><tr><td></td><td></td><td></td><td><time datetime="2026-10-01">1</time></td><td class="time-off-half"><time datetime="2026-10-02">2</time><small>Half</small></td></tr>`)
@@ -357,7 +440,7 @@ describe('dashboard HTTP contract', () => {
 		expect(await javascript.text()).toBe('export {}')
 
 		const session = await dashboardSession(value.app)
-		const dashboard = await value.app.fetch(request('cukup.dev', '/', { headers: { cookie: session } }))
+		const dashboard = await value.app.fetch(request('cukup.dev', '/app', { headers: { cookie: session } }))
 		const dashboardHtml = await dashboard.text()
 		expect(dashboardHtml).toContain('action="/logout"')
 		expect(dashboardHtml).toContain('src="/assets/dashboard.js"')
@@ -507,7 +590,7 @@ describe('dashboard HTTP contract', () => {
 
 		const session = await dashboardSession(value.app)
 		const signIn = await value.app.fetch(request('cukup.dev', '/'))
-		const dashboard = await value.app.fetch(request('cukup.dev', '/', { headers: { cookie: session } }))
+		const dashboard = await value.app.fetch(request('cukup.dev', '/app', { headers: { cookie: session } }))
 		for (const page of [await signIn.text(), await dashboard.text()]) {
 			expect(page).toContain('<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">')
 		}
@@ -517,7 +600,7 @@ describe('dashboard HTTP contract', () => {
 	test('paints the authenticated dashboard on the 30-day trend range', async () => {
 		const value = fixture()
 		const session = await dashboardSession(value.app)
-		const dashboard = await value.app.fetch(request('cukup.dev', '/', { headers: { cookie: session } }))
+		const dashboard = await value.app.fetch(request('cukup.dev', '/app/history', { headers: { cookie: session } }))
 		const html = await dashboard.text()
 		expect(html).toContain('data-range="30" data-focus-key="range:30" aria-pressed="true"')
 		expect(html).toContain('"preset":30')
@@ -553,7 +636,7 @@ describe('dashboard HTTP contract', () => {
 		firstStore.close()
 		const reopened = new ServiceStore(path)
 		const app = create(reopened)
-		const page = await app.fetch(request('cukup.dev', '/', { headers: { cookie: session } }))
+		const page = await app.fetch(request('cukup.dev', '/app', { headers: { cookie: session } }))
 		expect(page.status).toBe(200)
 		expect(await page.text()).toContain('Authoritative as of')
 		const report = await app.fetch(

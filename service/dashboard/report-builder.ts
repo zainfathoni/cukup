@@ -478,11 +478,40 @@ function buildTrend(
 			),
 		)
 	}
+	const weekStarts: CivilDate[] = []
+	for (let date = addDays(range.start, -mondayOffset(range.start)); civilDayNumber(date) <= civilDayNumber(range.end); date = addDays(date, 7)) {
+		weekStarts.push(date)
+	}
+	const weekBounds = weekStarts.map((date) => ({
+		startMs: startOfZonedDay(date, SERVICE_TIMEZONE),
+		endMs: startOfZonedDay(addDays(date, 7), SERVICE_TIMEZONE),
+	}))
+	const union = unionIntervals(intervals)
+	const weeks = dayStatistics(union, weekBounds)
+	const weekDates = weekStarts.flatMap((date) => Array.from({ length: 7 }, (_, index) => addDays(date, index)))
+	const weekDays = dayStatistics(union, dayBounds(weekDates))
 	return {
 		start_date: civilDateString(range.start),
 		end_date: civilDateString(range.end),
 		series,
 		days: buildDayDetails(intervals, dates, days, targetOverrides, selection.track),
+		weeks: weekStarts.map((date, index) => {
+			let cumulativeMs = 0
+			return {
+				start_date: civilDateString(date),
+				end_date: civilDateString(addDays(date, 6)),
+				period: trackPeriod(selection.track ?? 'all', weeks[index]!.minutes, date, targetOverrides, 7),
+				days: weekDates.slice(index * 7, index * 7 + 7).map((day, offset) => {
+					const statistics = weekDays[index * 7 + offset]!
+					cumulativeMs += statistics.milliseconds
+					return {
+						date: civilDateString(day),
+						period: trackPeriod(selection.track ?? 'all', statistics.minutes, day, targetOverrides),
+						cumulative_minutes: Math.floor(cumulativeMs / 60_000),
+					}
+				}),
+			}
+		}),
 	}
 }
 
@@ -567,6 +596,7 @@ function breakdownAt(statistics: Map<string, DayStatistics[]>, index: number): D
 
 type DayStatistics = {
 	minutes: number
+	milliseconds: number
 	count: number
 	firstMs: number | null
 	lastMs: number | null
@@ -595,7 +625,7 @@ function dayStatistics(union: readonly Interval[], days: readonly Interval[]): D
 			lastMs = end
 			scan += 1
 		}
-		statistics.push({ minutes: Math.floor(overlapMs / 60_000), count, firstMs, lastMs })
+		statistics.push({ minutes: Math.floor(overlapMs / 60_000), milliseconds: overlapMs, count, firstMs, lastMs })
 	}
 	return statistics
 }

@@ -4,6 +4,8 @@ Cukup helps its owner understand time spent on AI-assisted work without collecti
 
 **Cukup is open source.** It supports Amp only and one owner per installation. Zain has verified self-hosting only on his own installation. Other harnesses, a stable SDK, and multi-user support are paused indefinitely. Experimental code is not a support promise. See the [roadmap](ROADMAP.md).
 
+Try the [public demo](https://demo.cukup.dev/) with 90 days of dummy data. It needs no sign-in and has no connection to a live account. See the [demo setup](docs/dashboard-service.md#how-does-the-public-demo-stay-separate).
+
 ## Who owns this project?
 
 Zain Fathoni owns product, privacy, and production decisions. This repository is the development source. The Amp Global User Plugins repository is a publication target, not a second development source.

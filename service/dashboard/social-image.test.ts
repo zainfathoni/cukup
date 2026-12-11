@@ -242,7 +242,7 @@ describe('signed-out share metadata', () => {
 		const { image } = await socialImage()
 		const { app, store } = fixture(image)
 		const session = await signIn(app)
-		const dashboard = await get(app, '/', { headers: { cookie: session } })
+		const dashboard = await get(app, '/app', { headers: { cookie: session } })
 		expect(dashboard.status).toBe(200)
 		expect(await dashboard.text()).not.toMatch(/og:|twitter:|rel="canonical"/)
 		store.close()

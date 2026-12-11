@@ -3,8 +3,12 @@ import { mockDashboardReport } from './fixture.ts'
 import { renderDashboardContent, renderDashboardDocument } from './render.ts'
 import { trackPeriod } from './report-builder.ts'
 import type { DashboardSelection } from './report.ts'
+import type { DashboardNavigation } from './navigation.ts'
 
 const selection: DashboardSelection = { projects: [], executors: [], range: { preset: 7 } }
+const history: DashboardNavigation = { page: 'history', history: { view: 'calendar' } }
+const activity: DashboardNavigation = { page: 'activity', history: { view: 'calendar' } }
+const schedule: DashboardNavigation = { page: 'schedule', history: { view: 'calendar' } }
 
 describe('dashboard rendering', () => {
 	test('renders one native radio selection, with All as the default', () => {
@@ -23,7 +27,7 @@ describe('dashboard rendering', () => {
 			{ date: '2027-01-29', target_minutes: 240 },
 			{ date: '2027-03-01', target_minutes: 0 },
 		] }
-		const html = renderDashboardContent(report, { ...selection, timeline_date: '2026-08-05' })
+		const html = renderDashboardContent(report, { ...selection, timeline_date: '2026-08-05' }, false, false, schedule)
 		expect([...html.matchAll(/<caption>(\w+ \d{4}) <span>([^<]+)<\/span><\/caption>/g)].map((match) => [match[1], match[2]])).toEqual([
 			['December 2026', '0 full · 0 half'],
 			['January 2027', '0 full · 1 half'],
@@ -41,7 +45,7 @@ describe('dashboard rendering', () => {
 			last_successful_at: '2026-12-01T16:55:00Z',
 			data: [{ date: '2026-12-01', target_minutes: 0 }],
 		}
-		const html = renderDashboardContent(report, selection)
+		const html = renderDashboardContent(report, selection, false, false, schedule)
 		expect(html).toContain('<strong>Today:</strong> <time datetime="2026-12-02">Wed, Dec 2, 2026</time>')
 		expect(html).toContain('<caption>December 2026 <span>0 full · 0 half</span></caption>')
 		expect(html).toContain('<td class="time-off-past time-off-full"><time datetime="2026-12-01">1</time><span class="sr-only"> (past)</span><small>Full</small></td>')
@@ -61,9 +65,13 @@ describe('dashboard rendering', () => {
 			for (const day of report.trend.data.days) {
 				day.period = trackPeriod(track, day.period.worked_minutes, { year: 2026, month: 8, day: Number(day.date.slice(-2)) }, new Map())
 			}
-			const html = renderDashboardContent(report, { ...selection, track })
+			for (const week of report.trend.data.weeks) {
+				week.period = trackPeriod(track, week.period.worked_minutes, { year: 2026, month: 8, day: Number(week.start_date.slice(-2)) }, new Map(), 7)
+			}
+			const selected = { ...selection, track }
+			const html = renderDashboardContent(report, selected) + renderDashboardContent(report, selected, false, false, history) + renderDashboardContent(report, selected, false, false, activity)
 			expect(html).toContain(`data-focus-key="track:${track}" checked`)
-			expect(html).toContain(track === 'work' ? 'Work day-by-day' : 'Play day-by-day')
+			expect(html).toContain(track === 'work' ? 'Goal calendar' : 'Play day-by-day')
 			expect(html).toContain(track === 'work' ? 'Goal 8h 0m' : 'Soft limit 3h 0m · upper limit 4h 0m')
 			expect(html).toContain(track === 'work' ? '6h 48m remaining' : '1h 48m before the soft limit')
 			expect(html).toContain(track === 'work' ? 'NO GOAL' : 'WITHIN LIMIT')
@@ -71,6 +79,42 @@ describe('dashboard rendering', () => {
 			expect(html).toContain('verdict-meter')
 			expect(html).not.toContain('undefined')
 		}
+	})
+
+	test('defaults Work history to goals and excludes current, future, off, and boundary periods from rates', () => {
+		const report = structuredClone(mockDashboardReport)
+		report.track = 'work'
+		if (report.trend.state === 'unavailable') throw new Error('Expected trend')
+		const overrides = new Map([['2026-08-25', 240], ['2026-08-26', 0]])
+		const minutes = [480, 240, 0, 480, 479, 60, 0, 480, 0, 0, 0, 0, 0, 0]
+		const trend = report.trend.data
+		const template = trend.days[0]!
+		trend.start_date = '2026-08-24'
+		trend.end_date = '2026-09-06'
+		trend.days = minutes.map((value, index) => {
+			const date = new Date(Date.UTC(2026, 7, 24 + index))
+			return { ...template, date: date.toISOString().slice(0, 10), period: trackPeriod('work', value, { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() }, overrides) }
+		})
+		trend.weeks = [
+			{ start_date: '2026-08-24', end_date: '2026-08-30', period: trackPeriod('work', 1739, { year: 2026, month: 8, day: 24 }, overrides, 7), days: trend.days.slice(0, 7).map(({ date, period }, index) => ({ date, period, cumulative_minutes: minutes.slice(0, index + 1).reduce((sum, value) => sum + value, 0) })) },
+			{ start_date: '2026-08-31', end_date: '2026-09-06', period: trackPeriod('work', 480, { year: 2026, month: 8, day: 31 }, overrides, 7), days: trend.days.slice(7).map(({ date, period }, index) => ({ date, period, cumulative_minutes: minutes.slice(7, 8 + index).reduce((sum, value) => sum + value, 0) })) },
+		]
+		const html = renderDashboardContent(report, { ...selection, track: 'work' }, false, false, history)
+		expect(html).toContain('<strong>75%</strong><span>3 of 4 completed days met</span>')
+		expect(html).toContain('<strong>100%</strong><span>1 of 1 completed weeks met</span>')
+		expect(html).toContain('<details><summary>Compare activity series</summary>')
+		expect(html.indexOf('class="goal-calendar"')).toBeLessThan(html.indexOf('Compare activity series'))
+		expect(html).not.toContain('Work day-by-day')
+		expect(html).toContain('8h 0m. Goal 8h 0m. In progress. Inspect timeline.')
+		expect(html).toContain('0m. Goal 8h 0m. Upcoming. Inspect timeline.')
+		expect(html).toContain('aria-current="date"')
+		expect(html).toContain('data-timeline-date="2026-08-28"')
+		expect(html).toContain('<caption>Full Monday–Sunday Work totals')
+		trend.start_date = '2026-08-25'
+		trend.days.shift()
+		const partial = renderDashboardContent(report, { ...selection, track: 'work' }, false, false, history)
+		expect(partial).toContain('<strong>—</strong><span>0 of 0 completed weeks met</span>')
+		expect(partial).toContain('Full week · outside-range days included')
 	})
 
 	test('treats Work beyond its goal as met, and distinguishes unplanned weekend work', () => {
@@ -97,9 +141,9 @@ describe('dashboard rendering', () => {
 	})
 
 	test('renders the semantic hierarchy, accessible chart equivalents, and non-additive guidance', () => {
-		const html = renderDashboardDocument(mockDashboardReport, selection)
+		const html = renderDashboardDocument(mockDashboardReport, selection) + renderDashboardContent(mockDashboardReport, selection, false, false, history) + renderDashboardContent(mockDashboardReport, selection, false, false, activity)
 		expect(html).toStartWith('<!doctype html><html lang="en">')
-		expect(html).toContain('<main>')
+		expect(html).toContain('<main id="main-content" tabindex="-1">')
 		expect(html).toContain('Today')
 		expect(html).toContain('Current week')
 		expect(html).toContain('Authoritative as of')
@@ -134,7 +178,7 @@ describe('dashboard rendering', () => {
 	})
 
 	test('draws the timeline as lanes that name their dimension and keep overlap non-additive', () => {
-		const html = renderDashboardContent(mockDashboardReport, selection)
+		const html = renderDashboardContent(mockDashboardReport, selection, false, false, activity)
 		expect(html).toContain('class="gantt-chart"')
 		expect(html).toContain('All selected')
 		expect(html).toContain('class="gantt-group" x="0"')
@@ -163,7 +207,7 @@ describe('dashboard rendering', () => {
 	})
 
 	test('opens a hover detail card per heatmap day and repeats it in the keyboard-reachable table', () => {
-		const html = renderDashboardContent(mockDashboardReport, selection)
+		const html = renderDashboardContent(mockDashboardReport, selection, false, false, history)
 		expect(html).toContain('class="heat-board heat-roomy"')
 		expect(html).toContain('<ol class="heat-grid" aria-label="Calendar heatmap')
 		expect(html).toContain('data-timeline-date="2026-08-31"')
@@ -208,7 +252,8 @@ describe('dashboard rendering', () => {
 		}
 		report.timeline.data.intervals = []
 		report.timeline.data.lanes = []
-		const html = renderDashboardContent(report, { ...selection, timeline_date: '2026-08-29' })
+		const selected = { ...selection, timeline_date: '2026-08-29' }
+		const html = renderDashboardContent(report, selected, false, false, history) + renderDashboardContent(report, selected, false, false, activity)
 		expect(html).toContain('class="heat-cell heat-3 heat-selected-week heat-selected" data-timeline-date="2026-08-29"')
 		expect(html.match(/heat-selected-week/g)).toHaveLength(6)
 		expect(html).toContain('<span>Selected day</span>')
@@ -230,7 +275,7 @@ describe('dashboard rendering', () => {
 		const html = renderDashboardContent(report, {
 			...selection,
 			timeline_date: '2026-08-28',
-		})
+		}, false, false, activity)
 		expect(html).toContain('<span class="verdict-figure">71h 4m</span>')
 		expect(html).toContain('Selected ISO week: 71h 4m recorded; Soft limit 61h 0m · upper limit 68h 0m')
 		expect(html).toContain('<p class="verdict-caption">3h 4m over the upper limit</p>')
@@ -242,7 +287,7 @@ describe('dashboard rendering', () => {
 			executors: ['amp-orb'],
 			range: { preset: 'custom', start_date: '2026-08-01', end_date: '2026-08-31' },
 		}
-		const html = renderDashboardDocument(mockDashboardReport, selected)
+		const html = renderDashboardDocument(mockDashboardReport, selected, undefined, activity) + renderDashboardContent(mockDashboardReport, selected, false, false, history)
 		expect(html).toContain('name="projects" value="cukup" checked')
 		expect(html).toContain('name="executors" value="amp-orb" checked')
 		expect(html).toContain('type="date" name="start_date" value="2026-08-01"')
@@ -256,7 +301,7 @@ describe('dashboard rendering', () => {
 	test('preserves stale values, identifies partial state in text, and does not invent unavailable zeroes', () => {
 		const partial = structuredClone(mockDashboardReport)
 		partial.timeline = { state: 'unavailable', message: 'Timeline query failed.' }
-		const html = renderDashboardContent(partial, selection)
+		const html = renderDashboardContent(partial, selection, false, false, activity)
 		expect(html).toContain('<strong>Stale data.</strong>')
 		expect(html).toContain('<strong>Partial report.</strong>')
 		expect(html).toContain('Last successful update')
@@ -270,7 +315,7 @@ describe('dashboard rendering', () => {
 		partial.as_of = '2026-08-30T17:30:00.000Z'
 		partial.timeline_date = '2026-08-31'
 		partial.timeline = { state: 'unavailable', message: 'Timeline query failed.' }
-		const html = renderDashboardContent(partial, selection)
+		const html = renderDashboardContent(partial, selection, false, false, history)
 		expect(html).toContain('class="heat-cell heat-3 heat-selected-week heat-selected" data-timeline-date="2026-08-31"')
 	})
 
@@ -282,7 +327,7 @@ describe('dashboard rendering', () => {
 		const html = renderDashboardContent(partial, {
 			...selection,
 			timeline_date: '2026-08-30',
-		})
+		}, false, false, activity)
 		expect(html).toContain('<fieldset><legend>Projects</legend>')
 		expect(html).not.toContain('<fieldset disabled>')
 	})
@@ -291,13 +336,13 @@ describe('dashboard rendering', () => {
 		const html = renderDashboardContent(mockDashboardReport, {
 			...selection,
 			timeline_date: '2026-08-30',
-		}, true)
+		}, true, false, activity)
 		expect(html).toContain('<fieldset disabled><legend>Projects</legend>')
 		expect(html).toContain('<fieldset disabled><legend>Executors</legend>')
 	})
 
 	test('allows the controller to disable filters during an implicit week rollover', () => {
-		const html = renderDashboardContent(mockDashboardReport, selection, true, true)
+		const html = renderDashboardContent(mockDashboardReport, selection, true, true, activity)
 		expect(html).toContain('<fieldset disabled><legend>Projects</legend>')
 		expect(html).toContain('<fieldset disabled><legend>Executors</legend>')
 	})
@@ -305,9 +350,39 @@ describe('dashboard rendering', () => {
 	test('escapes labels in markup and embedded initial state', () => {
 		const report = structuredClone(mockDashboardReport)
 		report.available_projects = ['<script>alert(1)</script>']
-		const html = renderDashboardDocument(report, selection)
+		const html = renderDashboardDocument(report, selection, undefined, activity)
 		expect(html).not.toContain('<script>alert(1)</script>')
 		expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
 		expect(html).toContain('\\u003cscript>')
+	})
+
+	test('keeps each page focused and marks its current navigation link', () => {
+		const sections = { overview: 'summary-title', history: 'trend-title', activity: 'timeline-title', schedule: 'schedule-title' } as const
+		for (const page of ['overview', 'history', 'activity', 'schedule'] as const) {
+			const html = renderDashboardContent(mockDashboardReport, selection, false, false, { page, history: { view: 'calendar' } })
+			expect(html.match(/aria-current="page"/g)).toHaveLength(1)
+			expect(html.match(/<h1>/g)).toHaveLength(1)
+			for (const [owner, id] of Object.entries(sections)) {
+				if (owner === page) expect(html).toContain(`id="${id}"`)
+				else expect(html).not.toContain(`id="${id}"`)
+			}
+			if (page !== 'activity') expect(html).not.toContain('name="projects"')
+		}
+	})
+
+	test('keeps all three Work history views with the same unfiltered goal rates', () => {
+		const report = structuredClone(mockDashboardReport)
+		report.track = 'work'
+		const rates: string[] = []
+		for (const view of ['calendar', 'comparison', 'progress'] as const) {
+			const html = renderDashboardContent(report, { ...selection, track: 'work', projects: ['cukup'] }, false, false, { page: 'history', history: { view, week: '2026-08-25' } })
+			expect(html).toContain(`data-focus-key="history:${view}" checked`)
+			expect(html).toContain(`data-history-view="${view}"`)
+			expect(html.match(/name="history_view"/g)).toHaveLength(3)
+			rates.push(html.match(/<div class="goal-scores">([\s\S]*?)<p class="goal-legend">/)![1]!)
+			if (view === 'comparison') expect(html).toContain('Daily Work for the full selected week')
+			if (view === 'progress') expect(html).toContain('Cumulative Work and goal from Monday')
+		}
+		expect(new Set(rates).size).toBe(1)
 	})
 })
