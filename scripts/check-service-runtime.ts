@@ -4,7 +4,8 @@ import { closeSync, openSync, readSync } from 'node:fs'
 
 // The only alternate identity is the retained October 22 security baseline.
 const baseline = process.argv[2] === '--legacy-trust-baseline'
-if (process.argv.length > 2 && (!baseline || process.argv.length > 3)) {
+const live = process.argv[2] === '--live' || baseline
+if (process.argv.length > 2 && (!live || process.argv.length > 3)) {
 	throw new Error('Unsupported runtime check mode.')
 }
 const expectedRevision = baseline
@@ -41,7 +42,6 @@ try {
 }
 
 async function verifyRevokedChain(host: string) {
-	// Remote deployment forwards stdout only. Log fixed messages, never raw network errors.
 	for (const timeoutMs of [10_000, 25_000, 45_000]) {
 		console.log(`Checking revoked chain for ${host} (${timeoutMs} ms limit)`)
 		const deadline = AbortSignal.timeout(timeoutMs)
@@ -62,10 +62,16 @@ async function verifyRevokedChain(host: string) {
 	throw new Error('All revoked-chain attempts timed out.')
 }
 
-for (const host of ['dv-g3b-emudhra.we-have-a-problem.com', 'dv-g3b-aaa-emudhra.we-have-a-problem.com']) {
-	await verifyRevokedChain(host)
+const identity = { revision: Bun.revision, sha256: hash, sqlite: true }
+if (live) {
+	console.log(JSON.stringify(identity))
+} else {
+	// Publication and preflight test the candidate image on the runner, before any live change.
+	for (const host of ['dv-g3b-emudhra.we-have-a-problem.com', 'dv-g3b-aaa-emudhra.we-have-a-problem.com']) {
+		await verifyRevokedChain(host)
+	}
+	console.log('Checking valid TLS control')
+	const control = await fetch('https://example.com', { redirect: 'error', signal: AbortSignal.timeout(15_000) })
+	if (control.status !== 200) throw new Error('Valid TLS control check failed.')
+	console.log(JSON.stringify({ ...identity, revokedChainsRejected: 2, controlStatus: 200 }))
 }
-console.log('Checking valid TLS control')
-const control = await fetch('https://example.com', { redirect: 'error', signal: AbortSignal.timeout(15_000) })
-if (control.status !== 200) throw new Error('Valid TLS control check failed.')
-console.log(JSON.stringify({ revision: Bun.revision, sha256: hash, sqlite: true, revokedChainsRejected: 2, controlStatus: 200 }))
