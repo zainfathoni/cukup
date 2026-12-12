@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -405,7 +405,12 @@ describe('dashboard HTTP contract', () => {
 				headers: { cookie: session, 'content-type': 'application/json', origin: 'https://cukup.dev' },
 				body: JSON.stringify({ track: 'play', projects: [], executors: [], timeline_date: '2026-11-01', range: { preset: 7 } }),
 			}))
-			expect(await (await report()).json()).toMatchObject({
+			const reads = spyOn(store, 'attributedEvents')
+			const initial = await report()
+			expect(reads).toHaveBeenCalledTimes(1)
+			expect(initial.headers.get('cache-control')).toBe('no-store')
+			expect(initial.headers.has('etag')).toBe(false)
+			expect(await initial.json()).toMatchObject({
 				upcoming_time_off: { state: 'ready', data: [
 					{ date: '2026-08-06', target_minutes: 0 },
 					{ date: '2026-08-12', target_minutes: 240 },
@@ -438,9 +443,22 @@ describe('dashboard HTTP contract', () => {
 		expect(javascript.headers.get('content-type')).toBe('text/javascript; charset=utf-8')
 		expect(await css.text()).toBe('body { color: CanvasText; }')
 		expect(await javascript.text()).toBe('export {}')
+		expect(css.headers.get('cache-control')).toBe('public, no-cache')
+		const tag = css.headers.get('etag')!
+		expect(tag).toMatch(/^W\//)
+		const headers = { 'if-none-match': `"old", ${tag}` }
+		const unchanged = await value.app.fetch(request('cukup.dev', '/assets/dashboard.css', { headers }))
+		expect(unchanged.status).toBe(304)
+		expect(unchanged.headers.get('etag')).toBe(tag)
+		expect(await unchanged.text()).toBe('')
+		expect((await value.app.fetch(request('cukup.dev', '/assets/dashboard.js', { headers }))).status).toBe(200)
 
 		const session = await dashboardSession(value.app)
+		const reads = spyOn(value.store, 'attributedEvents')
 		const dashboard = await value.app.fetch(request('cukup.dev', '/app', { headers: { cookie: session } }))
+		expect(reads).toHaveBeenCalledTimes(1)
+		expect(dashboard.headers.get('cache-control')).toBe('no-store')
+		expect(dashboard.headers.has('etag')).toBe(false)
 		const dashboardHtml = await dashboard.text()
 		expect(dashboardHtml).toContain('action="/logout"')
 		expect(dashboardHtml).toContain('src="/assets/dashboard.js"')

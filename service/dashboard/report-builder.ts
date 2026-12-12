@@ -42,6 +42,20 @@ export type DashboardReportStore = {
 
 export type DashboardLabels = { projects: string[]; executors: string[] }
 
+/** Share validation reads with the panels, never with a later request. */
+export function dashboardRequestStore(store: DashboardReportStore): DashboardReportStore {
+	const events = store.attributedEvents()
+	const credentials = store.listBearerMetadata()
+	let overrides: ReadonlyMap<string, number> | undefined
+	return {
+		attributedEvents: () => events,
+		listBearerMetadata: () => credentials,
+		targetOverrides: () => overrides ??= store.targetOverrides(),
+		// The All summary has an independent source, even without attribution.
+		events: () => store.events(),
+	}
+}
+
 type AttributedInterval = SessionInterval<AttributedStoredWorkEvent> & {
 	project: string
 	executor: string
@@ -127,9 +141,11 @@ export function buildDashboardReport(
 	const asOf = new Date(nowMs).toISOString()
 	const track = selection.track ?? 'all'
 	const today = civilDateString(localDateAt(nowMs, SERVICE_TIMEZONE))
+	let computed: AttributedInterval[] | undefined
+	const intervals = () => computed ??= attributedIntervals(store.attributedEvents(), nowMs, track, workProjects)
 	let labels: DashboardLabels = { projects: [], executors: [] }
 	try {
-		labels = availableDashboardLabelsForWeek(store.attributedEvents(), selection, nowMs, workProjects)
+		labels = availableDashboardLabelsForWeek(intervals(), selection, nowMs)
 	} catch {
 		// Label discovery is not allowed to make otherwise independent panels look healthy.
 	}
@@ -141,7 +157,11 @@ export function buildDashboardReport(
 		timeline_date: selection.timeline_date ?? today,
 		available_projects: labels.projects,
 		available_executors: labels.executors,
-		overall: buildPanel('Working-time summary is unavailable.', () => buildTrackSummary(store, track, nowMs, workProjects)),
+		overall: buildPanel('Working-time summary is unavailable.', () =>
+			track === 'all'
+				? buildTrackSummary(store, track, nowMs)
+				: summarizeIntervals(unionIntervals(intervals()), track, nowMs, store.targetOverrides(), false),
+		),
 		upcoming_time_off: buildPanel('Upcoming time off could not be loaded.', () =>
 			[...store.targetOverrides()]
 				.filter(([date]) => date >= `${today.slice(0, 7)}-01` && mondayOffset(parseCivilDate(date)!) < 5)
@@ -149,20 +169,10 @@ export function buildDashboardReport(
 				.map(([date, target_minutes]) => ({ date, target_minutes })),
 		),
 		timeline: buildPanel('Activity timeline is unavailable.', () =>
-			buildTimeline(
-				attributedIntervals(store.attributedEvents(), nowMs, track, workProjects),
-				selection,
-				nowMs,
-				store.targetOverrides(),
-			),
+			buildTimeline(intervals(), selection, nowMs, store.targetOverrides()),
 		),
 		trend: buildPanel('Activity trend is unavailable.', () =>
-			buildTrend(
-				attributedIntervals(store.attributedEvents(), nowMs, track, workProjects),
-				selection,
-				nowMs,
-				store.targetOverrides(),
-			),
+			buildTrend(intervals(), selection, nowMs, store.targetOverrides()),
 		),
 		executors: buildPanel('Executor details are unavailable.', () =>
 			buildExecutors(store.attributedEvents(), store.listBearerMetadata()),
@@ -177,12 +187,21 @@ export function buildTrackSummary(
 	workProjects?: ReadonlySet<string>,
 	includeTimeline = false,
 ): OverallSummary & { daily_activity?: string; workweek?: string } {
-	const today = localDateAt(nowMs, SERVICE_TIMEZONE)
-	const weekStart = addDays(today, -mondayOffset(today))
-	const overrides = store.targetOverrides()
 	const intervals = track === 'all'
 		? buildGlobalIntervals(store.events(), nowMs)
 		: unionIntervals(attributedIntervals(store.attributedEvents(), nowMs, track, workProjects))
+	return summarizeIntervals(intervals, track, nowMs, store.targetOverrides(), includeTimeline)
+}
+
+function summarizeIntervals(
+	intervals: readonly Interval[],
+	track: Track,
+	nowMs: number,
+	overrides: ReadonlyMap<string, number>,
+	includeTimeline: boolean,
+) {
+	const today = localDateAt(nowMs, SERVICE_TIMEZONE)
+	const weekStart = addDays(today, -mondayOffset(today))
 	const minutesSince = (date: CivilDate) => {
 		const startMs = startOfZonedDay(date, SERVICE_TIMEZONE)
 		return totalMinutes(intervals.map((interval) => ({
@@ -268,17 +287,16 @@ export function trackPeriod(
 }
 
 function availableDashboardLabelsForWeek(
-	events: readonly AttributedStoredWorkEvent[],
+	allIntervals: readonly AttributedInterval[],
 	selection: DashboardSelection,
 	nowMs: number,
-	workProjects: ReadonlySet<string> | undefined,
 ): DashboardLabels {
 	const today = localDateAt(nowMs, SERVICE_TIMEZONE)
 	const date = selection.timeline_date === undefined ? today : parseCivilDate(selection.timeline_date)!
 	const weekStart = addDays(date, -mondayOffset(date))
 	const startMs = startOfZonedDay(weekStart, SERVICE_TIMEZONE)
 	const endMs = Math.min(startOfZonedDay(addDays(weekStart, 7), SERVICE_TIMEZONE), nowMs)
-	const intervals = clipAttributedIntervals(attributedIntervals(events, nowMs, selection.track ?? 'all', workProjects), startMs, endMs)
+	const intervals = clipAttributedIntervals(allIntervals, startMs, endMs)
 	return {
 		projects: [...new Set(intervals.map((interval) => interval.project))].sort(labelOrder),
 		executors: [...new Set(intervals.map((interval) => interval.executor))].sort(labelOrder),

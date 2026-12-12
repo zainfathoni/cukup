@@ -30,6 +30,8 @@ class FakeView implements DashboardView {
 }
 
 class FakeClock implements DashboardClock {
+	time = 0
+	now(): number { return this.time }
 	callbacks = new Map<number, () => void>()
 	delays: number[] = []
 	next = 1
@@ -392,6 +394,26 @@ describe('dashboard interactions', () => {
 		await switching
 	})
 
+	test('navigation can reuse only the loaded selection until the original poll deadline', async () => {
+		const { controller, transport, clock, visibility } = setup()
+		controller.start()
+		visibility.set(false)
+		clock.time = 29_999
+		visibility.set(true)
+		expect(clock.delays.at(-1)).toBe(1)
+		expect(controller.canReuseReport()).toBe(true)
+		visibility.set(false)
+		clock.time++
+		expect(controller.canReuseReport()).toBe(false)
+		visibility.set(true)
+		expect(transport.requests).toHaveLength(1)
+		expect(controller.canReuseReport()).toBe(false)
+		await Bun.sleep(0)
+		expect(controller.canReuseReport()).toBe(true)
+		controller.showCustomRange()
+		expect(controller.canReuseReport()).toBe(false)
+	})
+
 	test('polls every 30 seconds only while visible and resumes without an immediate request', async () => {
 		const { controller, transport, clock, visibility } = setup()
 		controller.start()
@@ -412,6 +434,7 @@ describe('dashboard interactions', () => {
 		const failing = { load: async () => { throw new Error('network') } }
 		const { controller, view } = setup(failing)
 		await controller.refresh()
+		expect(controller.canReuseReport()).toBe(false)
 		const latest = view.renders.at(-1)
 		expect(latest?.report.overall.state).toBe('stale')
 		expect(latest?.report.upcoming_time_off.state).toBe('stale')

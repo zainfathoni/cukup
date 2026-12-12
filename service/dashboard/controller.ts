@@ -20,6 +20,7 @@ export interface DashboardView {
 }
 
 export interface DashboardClock {
+	now(): number
 	setTimeout(callback: () => void, delayMs: number): unknown
 	clearTimeout(handle: unknown): void
 }
@@ -55,6 +56,8 @@ export function preserveReportAsStale(report: DashboardReport): DashboardReport 
 export class DashboardController {
 	private report: DashboardReport
 	private selection: DashboardSelection
+	private loadedSelection: DashboardSelection | undefined
+	private nextPollAt: number
 	private timer: unknown | undefined
 	private refreshing = false
 	private refreshQueued = false
@@ -71,6 +74,12 @@ export class DashboardController {
 	) {
 		this.report = report
 		this.selection = structuredClone(selection)
+		this.loadedSelection = this.selection
+		this.nextPollAt = this.clock.now() + pollingIntervalMs
+	}
+
+	canReuseReport(): boolean {
+		return !this.refreshing && this.loadedSelection === this.selection && this.clock.now() < this.nextPollAt
 	}
 
 	start(): void {
@@ -112,6 +121,7 @@ export class DashboardController {
 				return
 			}
 			this.report = report
+			this.loadedSelection = this.selection
 			this.filtersBlocked = false
 			this.view.announce('Dashboard updated')
 		} catch {
@@ -119,12 +129,14 @@ export class DashboardController {
 				this.refreshQueued = true
 				return
 			}
+			this.loadedSelection = undefined
 			this.report = preserveReportAsStale(this.report)
 			this.view.announce((this.report.track ?? 'all') === (this.selection.track ?? 'all')
 				? 'Dashboard refresh failed; last successful values remain visible'
 				: 'Selected track could not be loaded. Retry or select another track.')
 		} finally {
 			this.refreshing = false
+			this.nextPollAt = this.clock.now() + pollingIntervalMs
 			this.view.render(this.report, this.selection, false, this.filtersBlocked)
 			if (this.refreshQueued) {
 				this.refreshQueued = false
@@ -206,10 +218,15 @@ export class DashboardController {
 
 	private schedulePoll(): void {
 		if (this.timer !== undefined || this.refreshing || !this.visibility.isVisible()) return
+		const remaining = this.nextPollAt - this.clock.now()
+		if (remaining <= 0) {
+			void this.refresh()
+			return
+		}
 		this.timer = this.clock.setTimeout(() => {
 			this.timer = undefined
 			void this.refresh()
-		}, pollingIntervalMs)
+		}, remaining)
 	}
 
 	private clearPoll(): void {
