@@ -267,9 +267,9 @@ describe('foreground receiver subprocess', () => {
 		expect(submission.status).toBe(200)
 		expect(await submission.json()).toEqual({ outcomes: [{ evidence_id: EVIDENCE, status: 'accepted' }] })
 
+		// The OS can deliver different signals out of order. The lifecycle test above
+		// checks late rotation during shutdown with explicit handler ordering.
 		first.kill('SIGTERM')
-		first.kill('SIGINT')
-		first.kill('SIGHUP')
 		expect(await boundedExit(first)).toBe(0)
 		expect(await new Response(first.stderr).text()).toBe('')
 		expect(await new Response(first.stdout).text()).toBe('')
@@ -278,7 +278,7 @@ describe('foreground receiver subprocess', () => {
 		const second = spawnCommand(['--state-directory', stateDirectory])
 		await eventually(() => discoverLocalHarnessEvidenceEndpoint(stateDirectory), () => true)
 		expect(readFileSync(join(stateDirectory, 'execution-site-id'), 'utf8')).toBe(site)
-		expect(readFileSync(join(stateDirectory, 'receiver-token'), 'utf8')).toBe(token)
+		expect(readFileSync(join(stateDirectory, 'receiver-token'), 'utf8') === token).toBeTrue()
 		const database = new Database(join(stateDirectory, 'receiver.sqlite'), { readonly: true })
 		try {
 			expect(database.query<{ count: number }, []>('SELECT count(*) AS count FROM accepted_evidence').get()!.count).toBe(1)
