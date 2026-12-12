@@ -2,9 +2,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { DashboardConfiguration } from '../config.ts'
 import { DashboardAuth } from './auth.ts'
 import {
-	availableDashboardLabels,
 	buildDashboardReport,
-	dashboardRequestStore,
+	dashboardSnapshotReader,
 	parseDashboardSelection,
 	type DashboardReportStore,
 } from './report-builder.ts'
@@ -36,6 +35,7 @@ const FAVICON =
 export class DashboardBackend {
 	readonly #config: DashboardConfiguration
 	readonly #store: DashboardReportStore
+	readonly #readSnapshot: ReturnType<typeof dashboardSnapshotReader>
 	readonly #assets: Map<string, (request: Request) => Response>
 	readonly #auth: DashboardAuth
 	readonly #now: () => number
@@ -57,6 +57,7 @@ export class DashboardBackend {
 	}) {
 		this.#config = options.config
 		this.#store = options.store
+		this.#readSnapshot = dashboardSnapshotReader(options.store)
 		this.#assets = new Map([
 			['/assets/dashboard.css', asset(options.assets.css, 'text/css; charset=utf-8')],
 			['/assets/dashboard.js', asset(options.assets.javascript, 'text/javascript; charset=utf-8')],
@@ -162,17 +163,15 @@ export class DashboardBackend {
 	}
 
 	#renderReport(input: unknown, navigation?: DashboardNavigation): Response {
-		let store
-		let labels
+		let snapshot
 		try {
-			store = dashboardRequestStore(this.#store)
-			labels = availableDashboardLabels(store)
+			snapshot = this.#readSnapshot()
 		} catch {
 			return json({ error: 'report_unavailable' }, 503)
 		}
-		const selection = parseDashboardSelection(input, labels)
+		const selection = parseDashboardSelection(input, snapshot.labels)
 		if (!selection) return json({ error: 'invalid_request' }, 400)
-		const report = buildDashboardReport(store, selection, this.#now(), this.#workProjects)
+		const report = buildDashboardReport(this.#store, selection, this.#now(), this.#workProjects, snapshot)
 		if (!navigation) return json(report)
 		const nonce = randomBytes(18).toString('base64url')
 		return html(renderDashboardDocument(report, selection, nonce, navigation), 200, [], nonce)

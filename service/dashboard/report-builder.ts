@@ -9,7 +9,6 @@ import {
 	unionIntervals,
 	type CivilDate,
 	type Interval,
-	type SessionInterval,
 } from '../aggregation.ts'
 import { SERVICE_TIMEZONE } from '../config.ts'
 import type { AttributedStoredWorkEvent, StoredWorkEvent } from '../types.ts'
@@ -31,6 +30,7 @@ import type {
 } from './report.ts'
 
 export type DashboardReportStore = {
+	dashboardRevision?(): string
 	events(): StoredWorkEvent[]
 	attributedEvents(): AttributedStoredWorkEvent[]
 	targetOverrides(): ReadonlyMap<string, number>
@@ -42,33 +42,45 @@ export type DashboardReportStore = {
 
 export type DashboardLabels = { projects: string[]; executors: string[] }
 
-/** Share validation reads with the panels, never with a later request. */
-export function dashboardRequestStore(store: DashboardReportStore): DashboardReportStore {
-	const events = store.attributedEvents()
-	const credentials = store.listBearerMetadata()
-	let overrides: ReadonlyMap<string, number> | undefined
-	return {
-		attributedEvents: () => events,
-		listBearerMetadata: () => credentials,
-		targetOverrides: () => overrides ??= store.targetOverrides(),
-		// The All summary has an independent source, even without attribution.
-		events: () => store.events(),
-	}
+type AttributedInterval = Interval & { project: string; executor: string }
+
+type DashboardSnapshot = {
+	labels: DashboardLabels
+	intervals: ReturnType<typeof sessionHistory>
+	executors: ExecutorSummary[]
 }
 
-type AttributedInterval = SessionInterval<AttributedStoredWorkEvent> & {
-	project: string
-	executor: string
+/** One snapshot per owner backend. Never retain event records or rendered responses. */
+export function dashboardSnapshotReader(store: DashboardReportStore) {
+	let cached: { revision: string; snapshot: DashboardSnapshot } | undefined
+	return () => {
+		const revision = store.dashboardRevision?.()
+		if (cached && cached.revision === revision) return cached.snapshot
+		cached = undefined
+		const events = store.attributedEvents()
+		const credentials = store.listBearerMetadata()
+		const snapshot = {
+			labels: dashboardLabels(events, credentials),
+			intervals: sessionHistory(events),
+			executors: buildExecutors(events, credentials),
+		}
+		if (revision !== undefined && revision === store.dashboardRevision?.()) cached = { revision, snapshot }
+		return snapshot
+	}
 }
 
 export function availableDashboardLabels(store: DashboardReportStore): DashboardLabels {
+	return dashboardLabels(store.attributedEvents(), store.listBearerMetadata())
+}
+
+function dashboardLabels(events: readonly AttributedStoredWorkEvent[], credentials: ReturnType<DashboardReportStore['listBearerMetadata']>): DashboardLabels {
 	const projects = new Set<string>(['Unassigned'])
 	const executors = new Set<string>()
-	for (const event of store.attributedEvents()) {
+	for (const event of events) {
 		if (event.kind === 'agent.start') projects.add(event.projectSlug ?? 'Unassigned')
 		executors.add(event.executorLabel)
 	}
-	for (const credential of store.listBearerMetadata()) {
+	for (const credential of credentials) {
 		executors.add(credential.executorLabel ?? 'unassigned-executor')
 	}
 	return {
@@ -137,12 +149,17 @@ export function buildDashboardReport(
 	selection: DashboardSelection,
 	nowMs: number,
 	workProjects?: ReadonlySet<string>,
+	snapshot?: DashboardSnapshot,
 ): DashboardReport {
 	const asOf = new Date(nowMs).toISOString()
 	const track = selection.track ?? 'all'
 	const today = civilDateString(localDateAt(nowMs, SERVICE_TIMEZONE))
 	let computed: AttributedInterval[] | undefined
-	const intervals = () => computed ??= attributedIntervals(store.attributedEvents(), nowMs, track, workProjects)
+	let overrides: ReadonlyMap<string, number> | undefined
+	const targets = () => overrides ??= store.targetOverrides()
+	const intervals = () => computed ??= currentIntervals(
+		snapshot?.intervals ?? sessionHistory(store.attributedEvents()), nowMs, track, workProjects,
+	)
 	let labels: DashboardLabels = { projects: [], executors: [] }
 	try {
 		labels = availableDashboardLabelsForWeek(intervals(), selection, nowMs)
@@ -158,24 +175,25 @@ export function buildDashboardReport(
 		available_projects: labels.projects,
 		available_executors: labels.executors,
 		overall: buildPanel('Working-time summary is unavailable.', () =>
-			track === 'all'
+			// SQLite attributes every event through its source owner. Standalone stores can have a separate summary source.
+			track === 'all' && !snapshot
 				? buildTrackSummary(store, track, nowMs)
-				: summarizeIntervals(unionIntervals(intervals()), track, nowMs, store.targetOverrides(), false),
+				: summarizeIntervals(unionIntervals(intervals()), track, nowMs, targets(), false),
 		),
 		upcoming_time_off: buildPanel('Upcoming time off could not be loaded.', () =>
-			[...store.targetOverrides()]
+			[...targets()]
 				.filter(([date]) => date >= `${today.slice(0, 7)}-01` && mondayOffset(parseCivilDate(date)!) < 5)
 				.sort(([left], [right]) => left.localeCompare(right, 'en'))
 				.map(([date, target_minutes]) => ({ date, target_minutes })),
 		),
 		timeline: buildPanel('Activity timeline is unavailable.', () =>
-			buildTimeline(intervals(), selection, nowMs, store.targetOverrides()),
+			buildTimeline(intervals(), selection, nowMs, targets()),
 		),
 		trend: buildPanel('Activity trend is unavailable.', () =>
-			buildTrend(intervals(), selection, nowMs, store.targetOverrides()),
+			buildTrend(intervals(), selection, nowMs, targets()),
 		),
 		executors: buildPanel('Executor details are unavailable.', () =>
-			buildExecutors(store.attributedEvents(), store.listBearerMetadata()),
+			snapshot?.executors ?? buildExecutors(store.attributedEvents(), store.listBearerMetadata()),
 		),
 	}
 }
@@ -189,7 +207,7 @@ export function buildTrackSummary(
 ): OverallSummary & { daily_activity?: string; workweek?: string } {
 	const intervals = track === 'all'
 		? buildGlobalIntervals(store.events(), nowMs)
-		: unionIntervals(attributedIntervals(store.attributedEvents(), nowMs, track, workProjects))
+		: unionIntervals(currentIntervals(sessionHistory(store.attributedEvents()), nowMs, track, workProjects))
 	return summarizeIntervals(intervals, track, nowMs, store.targetOverrides(), includeTimeline)
 }
 
@@ -303,24 +321,28 @@ function availableDashboardLabelsForWeek(
 	}
 }
 
-function attributedIntervals(
-	events: readonly AttributedStoredWorkEvent[],
+function sessionHistory(events: readonly AttributedStoredWorkEvent[]) {
+	// Keep future starts and full grace periods. Each request clips them to its own clock.
+	return buildSessionIntervals(events, Infinity).map(({ startMs, endMs, start }) => ({
+		startMs, endMs, slug: start.projectSlug, executor: start.executorLabel,
+	}))
+}
+
+function currentIntervals(
+	intervals: ReturnType<typeof sessionHistory>,
 	nowMs: number,
 	track: Track,
 	workProjects: ReadonlySet<string> | undefined,
 ): AttributedInterval[] {
-	return buildSessionIntervals(events, nowMs).filter((interval) => {
-		const slug = interval.start.projectSlug
+	const result: AttributedInterval[] = []
+	for (const { startMs, endMs, slug, executor } of intervals) {
+		if (startMs >= nowMs) continue
 		const work = slug != null && workProjects?.has(slug) === true
-		return track === 'all' || (track === 'work' ? work : !work)
-	}).map((interval) => ({
-		...interval,
-		project: interval.start.projectSlug ?? 'Unassigned',
-		executor: interval.start.executorLabel,
-	}))
+		if (track !== 'all' && (track === 'work') !== work) continue
+		result.push({ startMs, endMs: Math.min(endMs, nowMs), project: slug ?? 'Unassigned', executor })
+	}
+	return result
 }
-
-type ClippedInterval = Interval & { project: string; executor: string }
 
 function buildTimeline(
 	intervals: readonly AttributedInterval[],
@@ -361,8 +383,9 @@ function clipAttributedIntervals(
 	intervals: readonly AttributedInterval[],
 	startMs: number,
 	endMs: number,
-): ClippedInterval[] {
+): AttributedInterval[] {
 	return intervals
+		.filter((interval) => interval.endMs > startMs && interval.startMs < endMs)
 		.map((interval) => ({
 			startMs: Math.max(interval.startMs, startMs),
 			endMs: Math.min(interval.endMs, endMs),
@@ -378,10 +401,10 @@ function clipAttributedIntervals(
  */
 function timelineLanes(
 	kind: TimelineLane['kind'],
-	intervals: readonly ClippedInterval[],
-	labelOf: (interval: ClippedInterval) => string,
+	intervals: readonly AttributedInterval[],
+	labelOf: (interval: AttributedInterval) => string,
 ): TimelineLane[] {
-	const grouped = new Map<string, ClippedInterval[]>()
+	const grouped = new Map<string, AttributedInterval[]>()
 	for (const interval of intervals) {
 		const label = labelOf(interval)
 		const lane = grouped.get(label) ?? []
@@ -441,12 +464,17 @@ function concurrencyIntervals(intervals: readonly Interval[]): ActivityInterval[
 }
 
 function buildTrend(
-	intervals: readonly AttributedInterval[],
+	history: readonly AttributedInterval[],
 	selection: DashboardSelection,
 	nowMs: number,
 	targetOverrides: ReadonlyMap<string, number>,
 ): Trend {
 	const range = trendRange(selection, nowMs)
+	// Weekly totals include the full first and last weeks, even for a partial date range.
+	const firstMonday = addDays(range.start, -mondayOffset(range.start))
+	const startMs = startOfZonedDay(firstMonday, SERVICE_TIMEZONE)
+	const endMs = startOfZonedDay(addDays(range.end, 7 - mondayOffset(range.end)), SERVICE_TIMEZONE)
+	const intervals = history.filter((interval) => interval.endMs > startMs && interval.startMs < endMs)
 	const dates: CivilDate[] = []
 	for (let date = range.start; civilDayNumber(date) <= civilDayNumber(range.end); date = addDays(date, 1)) {
 		dates.push(date)
@@ -497,7 +525,7 @@ function buildTrend(
 		)
 	}
 	const weekStarts: CivilDate[] = []
-	for (let date = addDays(range.start, -mondayOffset(range.start)); civilDayNumber(date) <= civilDayNumber(range.end); date = addDays(date, 7)) {
+	for (let date = firstMonday; civilDayNumber(date) <= civilDayNumber(range.end); date = addDays(date, 7)) {
 		weekStarts.push(date)
 	}
 	const weekBounds = weekStarts.map((date) => ({
@@ -666,19 +694,27 @@ function buildExecutors(
 	events: readonly AttributedStoredWorkEvent[],
 	credentials: ReturnType<DashboardReportStore['listBearerMetadata']>,
 ): ExecutorSummary[] {
-	const labels = new Set(events.map((event) => event.executorLabel))
+	const latest = new Map<string, { activity: number; sync: number }>()
+	for (const event of events) {
+		const previous = latest.get(event.executorLabel)
+		latest.set(event.executorLabel, {
+			activity: Math.max(previous?.activity ?? -Infinity, event.occurredAtMs),
+			sync: Math.max(previous?.sync ?? -Infinity, event.receivedAtMs),
+		})
+	}
+	const labels = new Set(latest.keys())
 	for (const credential of credentials) {
 		labels.add(credential.executorLabel ?? 'unassigned-executor')
 	}
 	return [...labels].sort(labelOrder).map((label) => {
-		const matchingEvents = events.filter((event) => event.executorLabel === label)
+		const times = latest.get(label)
 		const matchingCredentials = credentials.filter(
 			(credential) => (credential.executorLabel ?? 'unassigned-executor') === label,
 		)
 		return {
 			label,
-			last_activity_at: latestTimestamp(matchingEvents.map((event) => event.occurredAtMs)),
-			last_synchronized_at: latestTimestamp(matchingEvents.map((event) => event.receivedAtMs)),
+			last_activity_at: times ? new Date(times.activity).toISOString() : null,
+			last_synchronized_at: times ? new Date(times.sync).toISOString() : null,
 			credential_state:
 				label === 'amp-orb'
 					? 'not-applicable'
@@ -741,10 +777,6 @@ function isoWeek(date: CivilDate): string {
 	}))
 	const week = 1 + Math.round((civilDayNumber(thursday) - civilDayNumber(firstThursday)) / 7)
 	return `${String(thursday.year).padStart(4, '0')}-W${String(week).padStart(2, '0')}`
-}
-
-function latestTimestamp(values: readonly number[]): string | null {
-	return values.length === 0 ? null : new Date(Math.max(...values)).toISOString()
 }
 
 function buildPanel<T>(message: string, build: () => T): Panel<T> {

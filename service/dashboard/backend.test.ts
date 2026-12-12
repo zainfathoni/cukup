@@ -19,10 +19,10 @@ afterEach(() => {
 	}
 })
 
-function store(): ServiceStore {
+function databasePath(): string {
 	const directory = mkdtempSync(join(tmpdir(), 'cukup-dashboard-backend-'))
 	temporaryDirectories.push(directory)
-	return new ServiceStore(join(directory, 'service.sqlite'))
+	return join(directory, 'service.sqlite')
 }
 
 function configuration(): DashboardConfiguration {
@@ -48,9 +48,10 @@ function githubFetch(): typeof fetch {
 }
 
 function fixture(options: { dashboard?: boolean; trustTlsProxy?: boolean; explainer?: ExplainerAssets; nowMs?: number } = {}) {
-	const serviceStore = store()
-	const nowMs = options.nowMs ?? now
-	const issued = serviceStore.issueBearer(nowMs)
+	const path = databasePath()
+	const serviceStore = new ServiceStore(path)
+	const clock = () => options.nowMs ?? now
+	const issued = serviceStore.issueBearer(clock())
 	const logs: string[] = []
 	const dashboard = options.dashboard === false
 		? undefined
@@ -60,19 +61,19 @@ function fixture(options: { dashboard?: boolean; trustTlsProxy?: boolean; explai
 				assets: { css: 'body { color: CanvasText; }', javascript: 'export {}' },
 				explainer: options.explainer,
 				githubFetch: githubFetch(),
-				now: () => nowMs,
+				now: clock,
 			})
 	const app = createApp({
 		store: serviceStore,
 		oidcVerifier: { verify: async () => false },
-		now: () => nowMs,
+		now: clock,
 		logger: new ServiceLogger((line) => logs.push(line)),
 		apiHostname: 'api.cukup.dev',
 		dashboardHostname: 'cukup.dev',
 		dashboard,
 		trustTlsProxy: options.trustTlsProxy,
 	})
-	return { app, store: serviceStore, token: issued.token, logs }
+	return { app, store: serviceStore, path, token: issued.token, logs }
 }
 
 function request(
@@ -183,6 +184,50 @@ describe('host and authentication boundaries', () => {
 })
 
 describe('dashboard HTTP contract', () => {
+	test('reuses session history across midnight and refreshes it after local and external writes', async () => {
+		const clock = { nowMs: Date.parse('2026-08-30T16:58:00Z') }
+		const { app, store, path } = fixture(clock)
+		const other = new ServiceStore(path)
+		try {
+			const cookie = await dashboardSession(app)
+			const reads = spyOn(store, 'attributedEvents')
+			const raw = spyOn(store, 'events')
+			const load = async (query = '') => {
+				const response = await app.fetch(request('cukup.dev', `/app${query}`, { headers: { cookie } }))
+				expect(response.status).toBe(200)
+				const html = await response.text()
+				return JSON.parse(html.match(/<script id="dashboard-data"[^>]*>(.*?)<\/script>/)![1]!).report
+			}
+			expect((await load()).overall.data.today.worked_minutes).toBe(0)
+			const sourceInstance = crypto.randomUUID()
+			const sessionId = crypto.randomUUID()
+			const start = clock.nowMs - 60_000
+			store.ingest({ kind: 'oidc' }, {
+				schemaVersion: 2, projectSlug: 'alpha', eventId: crypto.randomUUID(), sourceInstance,
+				sourceSequence: 1, sessionId, kind: 'agent.start', occurredAt: new Date(start).toISOString(), occurredAtMs: start,
+			}, clock.nowMs)
+			expect((await load('?project=alpha')).overall.data.today.worked_minutes).toBe(1)
+			clock.nowMs += 6 * 60_000
+			const monday = await load('?track=play')
+			expect(monday.timeline_date).toBe('2026-08-31')
+			expect(monday.overall.data.week.worked_minutes).toBe(4)
+			expect((await load('?track=work')).overall.data.today.worked_minutes).toBe(0)
+			expect(reads).toHaveBeenCalledTimes(2)
+			expect(raw).not.toHaveBeenCalled()
+			const threadKey = 'a'.repeat(64)
+			other.linkThreadSessions({ kind: 'oidc' }, [{ source_instance_id: sourceInstance, session_id: sessionId, thread_key: threadKey }])
+			other.setCountingMode(threadKey, 'excluded')
+			expect((await load()).overall.data.today.worked_minutes).toBe(0)
+			const issued = other.issueBearer(clock.nowMs)
+			other.bindExecutorLabel(issued.tokenId, 'new-machine')
+			expect((await load('?executor=new-machine')).executors.data).toContainEqual(expect.objectContaining({ label: 'new-machine' }))
+			expect(reads).toHaveBeenCalledTimes(4)
+		} finally {
+			other.close()
+			store.close()
+		}
+	})
+
 	test('routes four owner-only pages, redirects the signed-in root, and leaves unknown paths closed', async () => {
 		const value = fixture()
 		try {
@@ -407,7 +452,7 @@ describe('dashboard HTTP contract', () => {
 			}))
 			const reads = spyOn(store, 'attributedEvents')
 			const initial = await report()
-			expect(reads).toHaveBeenCalledTimes(1)
+			expect(reads).not.toHaveBeenCalled()
 			expect(initial.headers.get('cache-control')).toBe('no-store')
 			expect(initial.headers.has('etag')).toBe(false)
 			expect(await initial.json()).toMatchObject({
@@ -424,6 +469,7 @@ describe('dashboard HTTP contract', () => {
 				{ date: '2026-08-06', target_minutes: 0 },
 				{ date: '2026-08-12', target_minutes: 240 },
 			] } })
+			expect(reads).toHaveBeenCalledTimes(1)
 		} finally {
 			store.close()
 		}
@@ -465,6 +511,10 @@ describe('dashboard HTTP contract', () => {
 		expect(dashboardHtml).not.toMatch(/https?:\/\/(?!cukup\.dev)/)
 		const csp = dashboard.headers.get('content-security-policy')!
 		expect(csp).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9_-]+'/)
+		const reload = await value.app.fetch(request('cukup.dev', '/app', { headers: { cookie: session } }))
+		expect(reload.status).toBe(200)
+		expect(reload.headers.get('content-security-policy')).not.toBe(csp)
+		expect(reads).toHaveBeenCalledTimes(1)
 		expect(dashboard.headers.get('x-frame-options')).toBe('DENY')
 		expect(dashboard.headers.get('referrer-policy')).toBe('no-referrer')
 
