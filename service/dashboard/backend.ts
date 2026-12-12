@@ -1,9 +1,10 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import type { DashboardConfiguration } from '../config.ts'
 import { DashboardAuth } from './auth.ts'
 import {
 	availableDashboardLabels,
 	buildDashboardReport,
+	dashboardRequestStore,
 	parseDashboardSelection,
 	type DashboardReportStore,
 } from './report-builder.ts'
@@ -12,7 +13,7 @@ import { renderLandingPage } from './landing.ts'
 import { SOCIAL_IMAGE_ROUTE } from './social-image.ts'
 import { renderDashboardDocument } from './render.ts'
 import type { DashboardSelection } from './report.ts'
-import { navigationFromUrl, selectionFromUrl } from './navigation.ts'
+import { navigationFromUrl, selectionFromUrl, type DashboardNavigation } from './navigation.ts'
 
 const MAX_REPORT_REQUEST_BYTES = 32 * 1024
 const initialSelection: DashboardSelection = {
@@ -35,7 +36,7 @@ const FAVICON =
 export class DashboardBackend {
 	readonly #config: DashboardConfiguration
 	readonly #store: DashboardReportStore
-	readonly #assets: DashboardAssets
+	readonly #assets: Map<string, (request: Request) => Response>
 	readonly #auth: DashboardAuth
 	readonly #now: () => number
 	readonly #explainer: ExplainerAssets | undefined
@@ -56,7 +57,11 @@ export class DashboardBackend {
 	}) {
 		this.#config = options.config
 		this.#store = options.store
-		this.#assets = options.assets
+		this.#assets = new Map([
+			['/assets/dashboard.css', asset(options.assets.css, 'text/css; charset=utf-8')],
+			['/assets/dashboard.js', asset(options.assets.javascript, 'text/javascript; charset=utf-8')],
+			['/assets/favicon.svg', asset(FAVICON, 'image/svg+xml; charset=utf-8')],
+		])
 		this.#now = options.now ?? Date.now
 		this.#explainer = options.explainer
 		this.#socialImage = options.socialImage
@@ -68,21 +73,8 @@ export class DashboardBackend {
 	}
 
 	async fetch(request: Request, url: URL): Promise<Response> {
-		if (url.pathname === '/assets/dashboard.css') {
-			return request.method === 'GET'
-				? response(this.#assets.css, 200, 'text/css; charset=utf-8')
-				: methodNotAllowed('GET')
-		}
-		if (url.pathname === '/assets/dashboard.js') {
-			return request.method === 'GET'
-				? response(this.#assets.javascript, 200, 'text/javascript; charset=utf-8')
-				: methodNotAllowed('GET')
-		}
-		if (url.pathname === '/assets/favicon.svg') {
-			return request.method === 'GET'
-				? response(FAVICON, 200, 'image/svg+xml; charset=utf-8')
-				: methodNotAllowed('GET')
-		}
+		const serveAsset = this.#assets.get(url.pathname)
+		if (serveAsset) return serveAsset(request)
 		if (url.pathname === SOCIAL_IMAGE_ROUTE && this.#socialImage) {
 			// Other sites embed this image in their link previews, so it alone allows cross-origin loads.
 			return media(request, this.#socialImage, 'image/png', { 'cross-origin-resource-policy': 'cross-origin' })
@@ -147,17 +139,7 @@ export class DashboardBackend {
 		if (navigation) {
 			if (request.method !== 'GET') return methodNotAllowed('GET')
 			if (!this.#auth.hasValidSession(request.headers.get('cookie'))) return redirect('/', [])
-			let labels
-			try {
-				labels = availableDashboardLabels(this.#store)
-			} catch {
-				return json({ error: 'report_unavailable' }, 503)
-			}
-			const selection = parseDashboardSelection(selectionFromUrl(url, initialSelection), labels)
-			if (!selection) return json({ error: 'invalid_request' }, 400)
-			const nonce = randomBytes(18).toString('base64url')
-			const report = buildDashboardReport(this.#store, selection, this.#now(), this.#workProjects)
-			return html(renderDashboardDocument(report, selection, nonce, navigation), 200, [], nonce)
+			return this.#renderReport(selectionFromUrl(url, initialSelection), navigation)
 		}
 		return json({ error: 'not_found' }, 404)
 	}
@@ -176,15 +158,36 @@ export class DashboardBackend {
 		const body = await readJson(request)
 		if (body.outcome === 'too_large') return json({ error: 'payload_too_large' }, 413)
 		if (body.outcome === 'invalid') return json({ error: 'invalid_request' }, 400)
+		return this.#renderReport(body.value)
+	}
+
+	#renderReport(input: unknown, navigation?: DashboardNavigation): Response {
+		let store
 		let labels
 		try {
-			labels = availableDashboardLabels(this.#store)
+			store = dashboardRequestStore(this.#store)
+			labels = availableDashboardLabels(store)
 		} catch {
 			return json({ error: 'report_unavailable' }, 503)
 		}
-		const selection = parseDashboardSelection(body.value, labels)
+		const selection = parseDashboardSelection(input, labels)
 		if (!selection) return json({ error: 'invalid_request' }, 400)
-		return json(buildDashboardReport(this.#store, selection, this.#now(), this.#workProjects))
+		const report = buildDashboardReport(store, selection, this.#now(), this.#workProjects)
+		if (!navigation) return json(report)
+		const nonce = randomBytes(18).toString('base64url')
+		return html(renderDashboardDocument(report, selection, nonce, navigation), 200, [], nonce)
+	}
+}
+
+function asset(body: string, contentType: string) {
+	const etag = `W/"${createHash('sha256').update(body).digest('base64url')}"`
+	const headers = { etag, 'cache-control': 'public, no-cache' }
+	return (request: Request) => {
+		if (request.method !== 'GET') return methodNotAllowed('GET')
+		const matches = request.headers.get('if-none-match')?.split(',').some((tag) =>
+			tag.trim() === '*' || tag.trim().replace(/^W\//, '') === etag.slice(2),
+		)
+		return response(matches ? null : body, matches ? 304 : 200, contentType, [], undefined, headers)
 	}
 }
 
@@ -294,7 +297,7 @@ function methodNotAllowed(allow: string): Response {
 }
 
 function response(
-	body: BodyInit,
+	body: BodyInit | null,
 	status: number,
 	contentType: string,
 	cookies: readonly string[] = [],

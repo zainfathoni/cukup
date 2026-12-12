@@ -1,6 +1,6 @@
 import { DashboardController, type DashboardView } from './controller.ts'
 import { renderDashboardContent } from './render.ts'
-import { dashboardUrl, type DashboardNavigation, type HistorySelection } from './navigation.ts'
+import { dashboardPages, dashboardUrl, navigationFromUrl, type DashboardNavigation, type HistorySelection } from './navigation.ts'
 import type { DashboardReport, DashboardSelection, DashboardTransport } from './report.ts'
 
 type InitialData = { report: DashboardReport; selection: DashboardSelection; navigation: DashboardNavigation }
@@ -15,6 +15,10 @@ export class HttpDashboardTransport implements DashboardTransport {
 			headers: { 'content-type': 'application/json', accept: 'application/json' },
 			body: JSON.stringify(selection),
 		})
+		if (response.status === 401) {
+			document.body.replaceChildren()
+			window.location.replace('/')
+		}
 		if (!response.ok) throw new Error('Dashboard report request failed')
 		return (await response.json()) as DashboardReport
 	}
@@ -58,6 +62,28 @@ class DomDashboardView implements DashboardView {
 		}
 	}
 
+	showPage(url: URL, push: boolean): boolean {
+		const next = navigationFromUrl(url)
+		const [, selection] = this.lastRender
+		if (!next || url.origin !== location.origin) return false
+		// A day link or an older history entry can require different report data.
+		const target = url.pathname + url.search
+		if (target !== dashboardUrl(next.page, selection, next.history)) return false
+		if (push) {
+			if (next.page === this.navigation.page) return false
+			// Direct loads can omit default query parameters. Normalize before Back.
+			history.replaceState(null, '', dashboardUrl(this.navigation.page, selection, this.navigation.history))
+			history.pushState(null, '', target)
+		}
+		this.navigation = next
+		document.title = document.title.replace(/^[^·]+/, `${dashboardPages[next.page].label} `)
+		this.lastFocused = undefined
+		this.root.innerHTML = renderDashboardContent(...this.lastRender, next)
+		this.root.querySelector<HTMLElement>('main')?.focus({ preventScroll: true })
+		if (push) window.scrollTo(0, 0)
+		return true
+	}
+
 	showHistory(view: HistorySelection['view'], week = this.navigation.history.week): void {
 		this.navigation.history = { view, ...(week === undefined ? {} : { week }) }
 		this.render(...this.lastRender)
@@ -90,7 +116,11 @@ export function startDashboard(
 				return () => document.removeEventListener('visibilitychange', callback)
 			},
 		},
-		{ setTimeout: (callback, delay) => window.setTimeout(callback, delay), clearTimeout: (handle) => window.clearTimeout(handle as number) },
+		{
+			now: Date.now,
+			setTimeout: (callback, delay) => window.setTimeout(callback, delay),
+			clearTimeout: (handle) => window.clearTimeout(handle as number),
+		},
 	)
 
 	root.addEventListener('change', (event) => {
@@ -110,7 +140,38 @@ export function startDashboard(
 		}
 	})
 
+	const logout = document.querySelector('form[action="/logout"]')
+	if (logout) {
+		if ('BroadcastChannel' in window) {
+			const channel = new BroadcastChannel('cukup-session')
+			logout.addEventListener('submit', () => {
+				// Wait for the logout response to clear the cookie before other tabs reload.
+				window.addEventListener('pagehide', () => channel.postMessage('logout'), { once: true })
+			})
+			channel.onmessage = () => {
+				document.body.replaceChildren()
+				location.replace('/')
+			}
+		}
+		window.addEventListener('pagehide', (event) => {
+			if (event.persisted) document.body.replaceChildren()
+		})
+		window.addEventListener('pageshow', (event) => {
+			if (event.persisted) location.reload()
+		})
+	}
+	window.addEventListener('popstate', () => {
+		if (location.hash) return
+		if (!controller.canReuseReport() || !view.showPage(new URL(location.href), false)) location.reload()
+	})
 	root.addEventListener('click', (event) => {
+		const link = event.target instanceof Element ? event.target.closest('a') : null
+		if (link instanceof HTMLAnchorElement) {
+			if (link.target || link.hash || link.hasAttribute('download') || event.defaultPrevented) return
+			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+			if (controller.canReuseReport() && view.showPage(new URL(link.href), true)) event.preventDefault()
+			return
+		}
 		const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null
 		if (!button) return
 		if (button.dataset.historyWeek) view.showHistory('comparison', button.dataset.historyWeek)
