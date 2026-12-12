@@ -90,6 +90,7 @@ if [[ "$1" == pull ]]; then
 	exit 0
 fi
 if [[ "$1" == run ]]; then
+	[[ "$*" == *' --entrypoint bun '*" run -" ]]
 	if [[ "${TEST_BAD_CANDIDATE_RUNTIME:-0}" == 1 ]]; then
 		printf 'raw transport diagnostic on stdout\n'
 		printf 'raw transport diagnostic on stderr\n' >&2
@@ -214,6 +215,7 @@ case "$command" in
 		else printf 'sha256:%s\n' "$(printf 'a%.0s' {1..64})"; fi
 		;;
 	*"bun run -"*)
+		[[ "$command" == *'bun run - --live' || "$command" == *'bun run - --legacy-trust-baseline' ]]
 		[[ "${TEST_BAD_RUNTIME:-0}" != 1 ]]
 		if [[ "$state" == candidate && "${TEST_POST_RUNTIME_FAILURE:-0}" == 1 ]]; then exit 1; fi
 		;;

@@ -204,7 +204,7 @@ running_version() {
 }
 
 verify_live_runtime() {
-	local container="$1" version="$2" check_mode=""
+	local container="$1" version="$2" check_mode="--live"
 	[[ "$container" =~ ^[0-9a-f]{64}$ ]] || return 1
 	if [[ "$version" == "$TRUST_BASE_VERSION" ]]; then
 		check_mode="--legacy-trust-baseline"
