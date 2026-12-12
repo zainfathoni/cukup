@@ -40,17 +40,30 @@ try {
 	database.close()
 }
 
-for (const host of ['dv-g3b-emudhra.we-have-a-problem.com', 'dv-g3b-aaa-emudhra.we-have-a-problem.com']) {
-	console.log(`Checking revoked chain for ${host}`)
-	const deadline = AbortSignal.timeout(45_000)
-	try {
-		await fetch(`https://${host}`, { redirect: 'error', signal: deadline })
-	} catch (error) {
-		if (error instanceof Error && 'code' in error && error.code === 'CERT_REVOKED') continue
-		console.error(deadline.aborted ? 'Revoked-chain check timed out.' : 'Unexpected error during revoked-chain check.')
-		throw error
+async function verifyRevokedChain(host: string) {
+	// Remote deployment forwards stdout only. Log fixed messages, never raw network errors.
+	for (const timeoutMs of [10_000, 25_000, 45_000]) {
+		console.log(`Checking revoked chain for ${host} (${timeoutMs} ms limit)`)
+		const deadline = AbortSignal.timeout(timeoutMs)
+		try {
+			await fetch(`https://${host}`, { redirect: 'error', signal: deadline })
+		} catch (error) {
+			if (error instanceof Error && 'code' in error && error.code === 'CERT_REVOKED') return
+			if (deadline.aborted && error === deadline.reason) {
+				console.log('Revoked-chain check timed out.')
+				continue
+			}
+			console.log('Revoked-chain check failed without CERT_REVOKED.')
+			throw new Error('Unexpected error during revoked-chain check.')
+		}
+		console.log('Runtime accepted a revoked chain.')
+		throw new Error('Runtime accepted a revoked chain.')
 	}
-	throw new Error('Runtime accepted a revoked chain.')
+	throw new Error('All revoked-chain attempts timed out.')
+}
+
+for (const host of ['dv-g3b-emudhra.we-have-a-problem.com', 'dv-g3b-aaa-emudhra.we-have-a-problem.com']) {
+	await verifyRevokedChain(host)
 }
 console.log('Checking valid TLS control')
 const control = await fetch('https://example.com', { redirect: 'error', signal: AbortSignal.timeout(15_000) })
