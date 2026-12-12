@@ -42,13 +42,15 @@ try {
 
 for (const host of ['dv-g3b-emudhra.we-have-a-problem.com', 'dv-g3b-aaa-emudhra.we-have-a-problem.com']) {
 	console.log(`Checking revoked chain for ${host}`)
-	let rejected = false
+	const deadline = AbortSignal.timeout(45_000)
 	try {
-		await fetch(`https://${host}`, { redirect: 'error', signal: AbortSignal.timeout(15_000) })
+		await fetch(`https://${host}`, { redirect: 'error', signal: deadline })
 	} catch (error) {
-		rejected = error instanceof Error && 'code' in error && error.code === 'CERT_REVOKED'
+		if (error instanceof Error && 'code' in error && error.code === 'CERT_REVOKED') continue
+		console.error(deadline.aborted ? 'Revoked-chain check timed out.' : 'Unexpected error during revoked-chain check.')
+		throw error
 	}
-	if (!rejected) throw new Error('Revoked-chain rejection check failed.')
+	throw new Error('Runtime accepted a revoked chain.')
 }
 console.log('Checking valid TLS control')
 const control = await fetch('https://example.com', { redirect: 'error', signal: AbortSignal.timeout(15_000) })
