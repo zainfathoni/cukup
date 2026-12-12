@@ -626,15 +626,15 @@ describe('dashboard HTTP contract', () => {
 		value.store.close()
 	})
 
-	test('keeps encrypted sessions and dashboard reads compatible across a store restart', async () => {
+	test('keeps sessions and serves updated JavaScript after a dashboard release', async () => {
 		const directory = mkdtempSync(join(tmpdir(), 'cukup-dashboard-restart-'))
 		temporaryDirectories.push(directory)
 		const path = join(directory, 'service.sqlite')
-		const create = (serviceStore: ServiceStore) => {
+		const create = (serviceStore: ServiceStore, javascript: string) => {
 			const dashboard = new DashboardBackend({
 				config: configuration(),
 				store: serviceStore,
-				assets: { css: 'body {}', javascript: 'export {}' },
+				assets: { css: 'body {}', javascript },
 				githubFetch: githubFetch(),
 				now: () => now,
 			})
@@ -650,10 +650,18 @@ describe('dashboard HTTP contract', () => {
 		}
 
 		const firstStore = new ServiceStore(path)
-		const session = await dashboardSession(create(firstStore))
+		const first = create(firstStore, 'export default 1')
+		const session = await dashboardSession(first)
+		const script = await first.fetch(request('cukup.dev', '/assets/dashboard.js'))
+		const tag = script.headers.get('etag')!
+		expect(tag).toBeTruthy()
 		firstStore.close()
 		const reopened = new ServiceStore(path)
-		const app = create(reopened)
+		const app = create(reopened, 'export default 2')
+		const updated = await app.fetch(request('cukup.dev', '/assets/dashboard.js', { headers: { 'if-none-match': tag } }))
+		expect(updated.status).toBe(200)
+		expect(updated.headers.get('etag')).not.toBe(tag)
+		expect(await updated.text()).toBe('export default 2')
 		const page = await app.fetch(request('cukup.dev', '/app', { headers: { cookie: session } }))
 		expect(page.status).toBe(200)
 		expect(await page.text()).toContain('Authoritative as of')
