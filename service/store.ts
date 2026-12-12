@@ -454,6 +454,13 @@ export class ServiceStore {
 			.map(storedEvent))
 	}
 
+	dashboardRevision(): string {
+		// SQLite counts writes on this connection and external commits separately.
+		const local = this.#database.query<{ writes: number }, []>('SELECT total_changes() AS writes').get()!
+		const external = this.#database.query<{ data_version: number }, []>('PRAGMA data_version').get()!
+		return `${local.writes}:${external.data_version}`
+	}
+
 	attributedEvents(): AttributedStoredWorkEvent[] {
 		return this.#withCountingModes(this.#database
 			.query<AttributedEventRow, []>(
