@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
+import { closeSync, openSync, readSync } from 'node:fs'
 
 // The only alternate identity is the retained October 22 security baseline.
 const baseline = process.argv[2] === '--legacy-trust-baseline'
@@ -12,7 +13,20 @@ const expectedRevision = baseline
 const expectedHash = baseline
 	? 'b31e380ada17d202c5779a486376a350377480ef338410f25973512e30f69c37'
 	: '10702245766b225e70bbf6235fd6b47214fd94b4760d00ffaed8ab0df57ac235'
-const hash = createHash('sha256').update(new Uint8Array(await Bun.file(process.execPath).arrayBuffer())).digest('hex')
+// The live check shares the service's 256 MiB limit. Reuse one buffer for the entire executable.
+const digest = createHash('sha256')
+const buffer = Buffer.alloc(64 * 1024)
+const fd = openSync(process.execPath, 'r')
+try {
+	for (;;) {
+		const bytes = readSync(fd, buffer)
+		if (bytes === 0) break
+		digest.update(buffer.subarray(0, bytes))
+	}
+} finally {
+	closeSync(fd)
+}
+const hash = digest.digest('hex')
 if (Bun.revision !== expectedRevision || hash !== expectedHash) {
 	throw new Error('Runtime identity does not match the fixed pin.')
 }
