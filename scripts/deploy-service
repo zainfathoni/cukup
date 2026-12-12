@@ -623,9 +623,11 @@ else
 	[[ "$prior_image" == "$expected_image:$prior_version" ]]
 fi
 if [[ -z "$cutover" ]]; then
+	phase="prior-source"
 	git -C "$release_root" merge-base --is-ancestor "$prior_revision" "$candidate"
-	git -C "$release_root" show "$prior_revision:service/store.ts" | grep -Eq '^const DATABASE_VERSION = 4$'
+	git -C "$release_root" grep -Eq '^const DATABASE_VERSION = 4$' "$prior_revision" -- service/store.ts
 fi
+phase="prior-runtime-hash"
 prior_runtime_hash="$(runtime_hash "$prior_container")"
 [[ "$prior_runtime_hash" =~ ^[0-9a-f]{64}$ ]]
 phase="runtime-configuration"
@@ -637,9 +639,11 @@ if [[ "$prior_version" == "$candidate" ]]; then
 	verify_webhook_configuration "$prior_container"
 fi
 remote "set -o pipefail; docker inspect '$prior_container' | jq -e --arg source '$CUKUP_DATA_DIRECTORY' '.[0].Mounts | map(select(.Destination == \"/var/lib/cukup\")) | length == 1 and .[0].Type == \"bind\" and .[0].Source == \$source'" >/dev/null
-phase="current-service"
+phase="current-runtime"
 verify_live_runtime "$prior_container" "$prior_version"
+phase="current-database"
 verify_database
+phase="current-service"
 verify_service
 
 if [[ "$mode" == "preflight" ]]; then

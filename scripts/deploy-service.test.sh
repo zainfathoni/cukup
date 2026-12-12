@@ -14,6 +14,8 @@ real_git="$(command -v git)"
 real_bun="$(command -v bun)"
 mkdir -p "$release/service" "$release/config" "$release/scripts" "$release/.kamal" "$fake_bin"
 printf 'const DATABASE_VERSION = 4\n' > "$release/service/store.ts"
+# Leave more than a pipe buffer after the match to exercise early reader exit.
+printf '// %262144s\n' '' >> "$release/service/store.ts"
 cp "$project_root/config/deploy.service.yml" "$release/config/deploy.service.yml"
 cp "$project_root/scripts/check-service-runtime.ts" "$release/scripts/check-service-runtime.ts"
 git -C "$release" init -q

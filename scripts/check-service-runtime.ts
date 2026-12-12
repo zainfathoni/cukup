@@ -27,6 +27,7 @@ try {
 }
 
 for (const host of ['dv-g3b-emudhra.we-have-a-problem.com', 'dv-g3b-aaa-emudhra.we-have-a-problem.com']) {
+	console.log(`Checking revoked chain for ${host}`)
 	let rejected = false
 	try {
 		await fetch(`https://${host}`, { redirect: 'error', signal: AbortSignal.timeout(15_000) })
@@ -35,6 +36,7 @@ for (const host of ['dv-g3b-emudhra.we-have-a-problem.com', 'dv-g3b-aaa-emudhra.
 	}
 	if (!rejected) throw new Error('Revoked-chain rejection check failed.')
 }
+console.log('Checking valid TLS control')
 const control = await fetch('https://example.com', { redirect: 'error', signal: AbortSignal.timeout(15_000) })
 if (control.status !== 200) throw new Error('Valid TLS control check failed.')
 console.log(JSON.stringify({ revision: Bun.revision, sha256: hash, sqlite: true, revokedChainsRejected: 2, controlStatus: 200 }))
