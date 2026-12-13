@@ -14,7 +14,6 @@ import { DashboardBackend, type DashboardAssets } from './dashboard/backend.ts'
 import { loadExplainerAssets } from './dashboard/explainer.ts'
 import { loadSocialImage } from './dashboard/social-image.ts'
 import { ServiceLogger } from './logger.ts'
-import { SideviewWebhook } from './sideview-webhook.ts'
 import { ServiceStore } from './store.ts'
 
 const hostname = process.env.CUKUP_HOST?.trim() || '127.0.0.1'
@@ -43,8 +42,6 @@ const workProjects = configuredWorkProjects()
 const databasePath = defaultServiceDatabasePath()
 const store = new ServiceStore(databasePath)
 const logger = new ServiceLogger()
-const webhookSetting = process.env.CUKUP_SIDEVIEW_WEBHOOK
-const sideviewWebhook = webhookSetting ? new SideviewWebhook({ setting: webhookSetting, databasePath, logger }) : undefined
 let dashboard: DashboardBackend | undefined
 if (dashboardConfiguration) {
 	try {
@@ -79,7 +76,6 @@ const app = createApp({
 	apiHostname,
 	dashboardHostname,
 	dashboard,
-	sideviewWebhook,
 })
 
 const server = Bun.serve({
@@ -95,7 +91,6 @@ logger.info('service_started', { port: server.port, tls: directTls ? 'direct' : 
 
 function shutdown(): void {
 	server.stop()
-	sideviewWebhook?.close()
 	store.close()
 }
 

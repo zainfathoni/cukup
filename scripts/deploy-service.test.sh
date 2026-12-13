@@ -150,11 +150,6 @@ elif [[ "$1" == rollback ]]; then
 	else
 		: > "$TEST_RUNNING_STATE.rollback-env"
 	fi
-	if [[ -n "${CUKUP_SIDEVIEW_WEBHOOK:-}" ]]; then
-		printf 'CUKUP_SIDEVIEW_WEBHOOK=%s' "$CUKUP_SIDEVIEW_WEBHOOK" > "$TEST_RUNNING_STATE.rollback-webhook"
-	else
-		: > "$TEST_RUNNING_STATE.rollback-webhook"
-	fi
 	printf rolled-back > "$TEST_RUNNING_STATE"
 elif [[ "$1 $2" == 'app start' ]]; then
 	[[ "$VERSION" == '1111111111111111111111111111111111111111-trust-test' || "$VERSION" == "$TEST_PRIOR" ]]
@@ -221,21 +216,21 @@ case "$command" in
 		;;
 	*"--arg name 'CUKUP_API_HOSTNAME'"*) printf '%s' "${TEST_RUNNING_API_HOST:-api.example.test}" | sha256sum | cut -d' ' -f1 ;;
 	*"--arg name 'CUKUP_DASHBOARD_HOSTNAME'"*) printf '%s' dashboard.example.test | sha256sum | cut -d' ' -f1 ;;
-	*"--arg name 'CUKUP_WORK_PROJECTS'"*|*"--arg name 'CUKUP_SIDEVIEW_WEBHOOK'"*|*"--arg ignore "*)
+	*"--arg name 'CUKUP_SIDEVIEW_WEBHOOK'"*) printf '%s\n' "${TEST_PRIOR_WEBHOOK_ENTRY:-}" ;;
+	*"--arg name 'CUKUP_WORK_PROJECTS'"*|*"--arg ignore "*)
 		environment='["KAMAL_VERSION=fixture","PORT=3000"]'
 		if [[ "$state" == candidate ]]; then
 			environment="$(jq -c --arg setting "CUKUP_WORK_PROJECTS=${TEST_RUNNING_WORK_PROJECTS-client-portal,docs}" '. + [$setting]' <<< "$environment")"
-			webhook="${TEST_RUNNING_WEBHOOK-${CUKUP_SIDEVIEW_WEBHOOK:-}}"
-			if [[ -n "$webhook" ]]; then webhook="CUKUP_SIDEVIEW_WEBHOOK=$webhook"; fi
+			webhook="${TEST_RUNNING_WEBHOOK:-}"
+			if [[ -n "$webhook" ]]; then environment="$(jq -c --arg webhook "CUKUP_SIDEVIEW_WEBHOOK=$webhook" '. + [$webhook]' <<< "$environment")"; fi
 			if [[ "${TEST_POST_ENV_DRIFT:-0}" == 1 ]]; then environment="$(jq -c '. + ["OTHER_SETTING=changed"]' <<< "$environment")"; fi
 		else
 			setting="${TEST_PRIOR_WORK_PROJECTS_ENTRY:-}"
-			webhook="${TEST_PRIOR_WEBHOOK_ENTRY:-}"
 			if [[ "$state" == rolled-back ]]; then setting="$(cat "$TEST_RUNNING_STATE.rollback-env")"; fi
-			if [[ "$state" == rolled-back ]]; then webhook="$(cat "$TEST_RUNNING_STATE.rollback-webhook")"; fi
 			if [[ -n "$setting" ]]; then environment="$(jq -c --arg setting "$setting" '. + [$setting]' <<< "$environment")"; fi
+			webhook="${TEST_PRIOR_WEBHOOK_ENTRY:-}"
+			if [[ -n "$webhook" ]]; then environment="$(jq -c --arg webhook "$webhook" '. + [$webhook]' <<< "$environment")"; fi
 		fi
-		if [[ -n "$webhook" ]]; then environment="$(jq -c --arg setting "$webhook" '. + [$setting]' <<< "$environment")"; fi
 		jq -nc --argjson env "$environment" '[{Config:{Env:$env},HostConfig:{Binds:[]}}]' |
 			bash -o pipefail -c "${command#* | }"
 		;;
@@ -385,17 +380,18 @@ chmod 0600 "$key"
 
 run_operator() {
 	local summary="$1"
+	local revision="${3:-$candidate}"
 	PATH="$fake_bin:$PATH" \
 		TEST_REAL_GIT="$real_git" \
 		TEST_REAL_BUN="$real_bun" \
 		TEST_RUNNING_STATE="$root/running-state" \
-		TEST_CANDIDATE="$candidate" \
+		TEST_CANDIDATE="$revision" \
 		TEST_PRIOR="$prior" \
 		TEST_KAMAL_LOG="$root/kamal.log" \
 		TEST_SSH_LOG="$root/ssh.log" \
 		TEST_REMOTE_BIN="$remote_bin" \
 		TEST_REMOTE_STATE="$root/remote" \
-		CUKUP_REVISION="$candidate" \
+		CUKUP_REVISION="$revision" \
 		CUKUP_RELEASE_ROOT="$release" \
 		GITHUB_REPOSITORY=Example-Owner/Cukup \
 		CUKUP_DEPLOY_HOST=example.test \
@@ -438,6 +434,17 @@ TEST_CONFIG_BASE_VERSION= TEST_CONFIG_BASE_IMAGE= TEST_CONFIG_BASE_IMAGE_ID= TES
 grep -Fq '`preflight` `success-no-mutation`' "$root/success-summary"
 assert_absent '(^| )(deploy|rollback)( |$)' "$root/kamal.log"
 assert_absent 'systemctl start cukup-backup.service' "$root/ssh.log"
+
+for mode in preflight deploy; do
+	: > "$root/kamal.log"
+	: > "$root/ssh.log"
+	TEST_PRIOR_WORK_PROJECTS_ENTRY=CUKUP_WORK_PROJECTS=client-portal,docs \
+	TEST_PRIOR_WEBHOOK_ENTRY=CUKUP_SIDEVIEW_WEBHOOK=legacy-fixture \
+		run_operator "$root/same-sha-$mode-summary" "$mode" "$prior"
+	grep -Fq 'success-no-mutation' "$root/same-sha-$mode-summary"
+	assert_absent '(^| )(deploy|redeploy|rollback|app boot|app start|build pull)( |$)' "$root/kamal.log"
+	assert_absent 'systemctl start cukup-backup.service' "$root/ssh.log"
+done
 
 : > "$root/kamal.log"
 : > "$root/ssh.log"
@@ -542,17 +549,42 @@ for prior_entry in '' 'CUKUP_WORK_PROJECTS=previous-client'; do
 	test "$(cat "$root/running-state.rollback-env")" = "$prior_entry"
 done
 
-rm -f "$root/running-state"
-if CUKUP_SIDEVIEW_WEBHOOK=expected-fixture TEST_RUNNING_WEBHOOK=wrong-fixture \
-	TEST_PRIOR_WEBHOOK_ENTRY=CUKUP_SIDEVIEW_WEBHOOK=prior-fixture \
-	run_operator "$root/webhook-recovery-summary" deploy 2> "$root/webhook-recovery-stderr"; then
-	printf 'deployment with the wrong webhook credential unexpectedly passed\n' >&2
+: > "$root/kamal.log"
+: > "$root/ssh.log"
+rm -f "$root/running-state" "$root/running-state.recreated"
+TEST_PRIOR_WEBHOOK_ENTRY=CUKUP_SIDEVIEW_WEBHOOK=legacy-fixture \
+	run_operator "$root/legacy-webhook-upgrade-summary" deploy
+grep -Fq '`deploy` `success`' "$root/legacy-webhook-upgrade-summary"
+test "$(cat "$root/running-state")" = candidate
+grep -Fq "$candidate app boot --version $candidate" "$root/kamal.log"
+
+: > "$root/kamal.log"
+: > "$root/ssh.log"
+rm -f "$root/running-state" "$root/running-state.recreated"
+if TEST_RUNNING_WEBHOOK=candidate-fixture run_operator "$root/candidate-webhook-drift-summary" deploy \
+	2> "$root/candidate-webhook-drift-stderr"; then
+	printf 'candidate with the retired webhook unexpectedly passed verification\n' >&2
 	exit 1
 fi
-grep -Fq 'runtime setting does not match protected environment: CUKUP_SIDEVIEW_WEBHOOK' "$root/webhook-recovery-stderr"
-grep -Fq 'failed-and-rolled-back' "$root/webhook-recovery-summary"
-test "$(cat "$root/running-state.rollback-webhook")" = 'CUKUP_SIDEVIEW_WEBHOOK=prior-fixture'
-assert_absent 'expected-fixture|wrong-fixture|prior-fixture' "$root/webhook-recovery-stderr"
+grep -Fq 'failed-and-rolled-back' "$root/candidate-webhook-drift-summary"
+grep -Fq 'deployment failed at phase: post-deploy' "$root/candidate-webhook-drift-stderr"
+grep -Fq 'rollback verified' "$root/candidate-webhook-drift-stderr"
+assert_absent 'candidate-fixture' "$root/candidate-webhook-drift-stderr"
+test "$(cat "$root/running-state")" = rolled-back
+
+: > "$root/kamal.log"
+: > "$root/ssh.log"
+rm -f "$root/running-state" "$root/running-state.recreated"
+if TEST_PRIOR_WEBHOOK_ENTRY=CUKUP_SIDEVIEW_WEBHOOK=legacy-fixture TEST_POST_RUNTIME_FAILURE=1 \
+	run_operator "$root/legacy-webhook-recovery-summary" deploy 2> "$root/legacy-webhook-recovery-stderr"; then
+	printf 'failed legacy-webhook upgrade unexpectedly returned success\n' >&2
+	exit 1
+fi
+grep -Fq 'failed-and-rolled-back' "$root/legacy-webhook-recovery-summary"
+grep -Fq 'rollback verified' "$root/legacy-webhook-recovery-stderr"
+grep -Fq "$prior app start" "$root/kamal.log"
+assert_absent 'legacy-fixture' "$root/kamal.log"
+test "$(cat "$root/running-state")" = prior
 
 for failure in TEST_STOP_FAILURE TEST_START_FAILURE TEST_RECREATED_RECOVERY; do
 	rm -f "$root/running-state" "$root/running-state.recreated"

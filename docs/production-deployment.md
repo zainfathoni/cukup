@@ -53,34 +53,6 @@ Use manual `preflight` for one exact full SHA when you need a non-mutating check
 
 The workflow requires protected SSH, registry, OIDC, Fleet, OAuth, and session secrets. `CUKUP_API_TOKEN` is optional and enables authenticated read-only probes.
 
-### Proactive Cukup Sideview refresh
-
-The sender is off unless `CUKUP_SIDEVIEW_WEBHOOK` is set in the protected `production` environment. Set the secret before merging the release that enables the sender. A repeat deployment of the same SHA does not update runtime settings.
-
-In the Amp Cukup project, set `CUKUP_SIDEVIEW_WEBHOOK_THREAD_ID` to the receiving orb thread ID. Set the Amp project secret `CUKUP_SIDEVIEW_WEBHOOK_SECRET` to a random 32-byte value encoded as 64 lowercase hex characters. Keep the receiving thread unarchived. The plugin in `.amp/plugins/cukup-sideview.ts` registers only in that thread. It saves its webhook URL in `/run/user/<uid>/cukup-sideview-webhook-url` with mode `0600`.
-
-Set `CUKUP_SIDEVIEW_WEBHOOK` to the URL followed by `|` and the same hex secret. Do not print either part. The sender posts only a change signal; the receiving orb reads the totals and signs the snapshot update.
-
-Amp does not transfer an existing registration to a different thread. The plugin uses the receiving thread ID in its registration key so that a new thread gets a new URL. When moving the receiver, keep the old thread unarchived and keep scheduled reconciliation enabled. Register and test the new endpoint, then update `CUKUP_SIDEVIEW_WEBHOOK` and deploy a new service revision. Verify delivery to the new thread before retiring the old endpoint.
-
-The sender reserves a slot before each POST. It can make at most eight attempts per Jakarta calendar day, including failed or ambiguous attempts. Routine activity can use six of those slots and starts with a ten-minute grouping window. It waits at least two hours after a prior attempt that day. Day-off changes can use any remaining slot without that wait. The SQLite budget file is next to the service database on the same bind mount. Do not remove it while the sender is enabled.
-
-Keep scheduled reconciliation enabled during rollout. It recovers missed signals, changes made after the cap, and date rollover without new activity. A successful POST means Amp queued the signal; verify the receiving orb and the signed Sideview commit before reducing the reconciliation frequency. To stop delivery immediately, pause the webhook in Amp trigger settings. To stop production sends, remove the GitHub environment secret and release a new revision.
-
-Deploy the service with `timeline=1` support on `GET /v1/summary?track=...` before loading the new publisher with the timeline-enabled Sideview. Run the new publisher after you publish the Sideview, and move scheduled reconciliation to the new publisher before the next Jakarta day. The old fallback refreshes only totals.
-
-The publisher writes five-minute activity blocks for Work, Play, and All to a separate timeline line. These blocks stay in the personal plugins repository's Git history. They do not contain project or executor details.
-
-Before rolling back to a service without `timeline=1` support, restore the totals-only Sideview HTML. This removes both opt-in markers. If the service rolls back first, leave totals-only reconciliation enabled while you restore the totals-only HTML.
-
-For the working-week row, deploy the service that includes `workweek` in `GET /v1/summary?track=work&timeline=1`. Verify the field before publishing the Sideview with the workweek marker. Then run the updated publisher and use it for scheduled reconciliation. The marker records full and half days off for this Monday through Friday in Jakarta. These values stay in the personal plugins repository's Git history.
-
-To roll back the working-week row, restore the Sideview without the workweek marker. If the service rolls back to a release that supports `timeline=1` but omits `workweek`, the publisher can still refresh totals and timelines. It does not replace the last known schedule with zeros.
-
-An older publication does not run automatically after the workflow trigger reaches `main`. Use manual exact-SHA deployment or wait for a later qualifying push.
-
-Do not republish manually to bypass the push-event gate.
-
 ## Release verification
 
 Check source verification, publication, and public liveness without exposing identity-bearing responses:
