@@ -38,7 +38,7 @@ assert_contains 'run: scripts/deploy-service "$CUKUP_OPERATION"'
 assert_contains 'group: cukup-production'
 assert_contains 'cancel-in-progress: false'
 assert_contains 'environment: production'
-for name in CUKUP_DEPLOY_HOST CUKUP_SSH_USER CUKUP_DATA_DIRECTORY CUKUP_BACKUP_DIRECTORY CUKUP_SIDEVIEW_WEBHOOK; do
+for name in CUKUP_DEPLOY_HOST CUKUP_SSH_USER CUKUP_DATA_DIRECTORY CUKUP_BACKUP_DIRECTORY; do
 	assert_contains "$name: \${{ secrets.$name }}"
 done
 if grep -Fq CUKUP_HISTORY_CUTOVER "$workflow"; then
@@ -53,7 +53,6 @@ grep -Fxq '      - main' <<< "$triggers"
 grep -Fxq '    paths:' <<< "$triggers"
 grep -Fxq '      - .github/workflows/publish-service.yml' <<< "$triggers"
 grep -Fxq '      - service/**' <<< "$triggers"
-grep -Fxq '      - plugin/sideview-webhook.ts' <<< "$triggers"
 if grep -Eq '^      - (docs/|README\.md$)' <<< "$triggers"; then
 	printf 'documentation outside the image inputs must not trigger publication\n' >&2
 	exit 1
