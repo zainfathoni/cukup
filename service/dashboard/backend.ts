@@ -1,5 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { DashboardConfiguration } from '../config.ts'
+import type { ProjectRules } from '../groups.ts'
+import type { ServiceStore } from '../store.ts'
+import { groupChange, renderGroupEditor } from './group-editor.ts'
 import { DashboardAuth } from './auth.ts'
 import {
 	buildDashboardReport,
@@ -34,14 +37,14 @@ const FAVICON =
 
 export class DashboardBackend {
 	readonly #config: DashboardConfiguration
-	readonly #store: DashboardReportStore
+	readonly #store: DashboardReportStore & Partial<Pick<ServiceStore, 'groupSettings' | 'saveGroup'>>
 	readonly #readSnapshot: ReturnType<typeof dashboardSnapshotReader>
 	readonly #assets: Map<string, (request: Request) => Response>
 	readonly #auth: DashboardAuth
 	readonly #now: () => number
 	readonly #explainer: ExplainerAssets | undefined
 	readonly #socialImage: Blob | undefined
-	readonly #workProjects: ReadonlySet<string> | undefined
+	readonly #workProjects: ProjectRules | undefined
 
 	constructor(options: {
 		config: DashboardConfiguration
@@ -53,7 +56,7 @@ export class DashboardBackend {
 		socialImage?: Blob
 		githubFetch?: typeof globalThis.fetch
 		now?: () => number
-		workProjects?: ReadonlySet<string>
+		workProjects?: ProjectRules
 	}) {
 		this.#config = options.config
 		this.#store = options.store
@@ -136,6 +139,24 @@ export class DashboardBackend {
 			}
 			return redirect('/app', [])
 		}
+		if (url.pathname === '/app/groups') {
+			if (!this.#auth.hasValidSession(request.headers.get('cookie'))) return redirect('/', [])
+			const settings = this.#store.groupSettings?.()
+			if (!settings || !this.#store.saveGroup) return json({ error: 'not_found' }, 404)
+			if (request.method === 'GET') return html(renderGroupEditor(settings, url))
+			if (request.method !== 'POST') return methodNotAllowed('GET, POST')
+			if (!isSameOriginBrowserRequest(request, this.#config.hostname) ||
+				(!request.headers.has('origin') && !request.headers.has('sec-fetch-site'))) return json({ error: 'invalid_request' }, 400)
+			if (mediaType(request.headers.get('content-type')) !== 'application/x-www-form-urlencoded') return json({ error: 'unsupported_media_type' }, 415)
+			const text = await request.text()
+			if (Buffer.byteLength(text) > MAX_REPORT_REQUEST_BYTES) return json({ error: 'payload_too_large' }, 413)
+			const form = new URLSearchParams(text)
+			const change = groupChange(form)
+			if (!change) return html(renderGroupEditor(settings, url, form, 'Enter each date once, followed by minutes.'), 400)
+			const result = this.#store.saveGroup(change)
+			if (result.status !== 200) return html(renderGroupEditor(settings, url, form, result.error), result.status)
+			return redirect(`/app/groups?index=${change.index}&saved=1`, [])
+		}
 		const navigation = navigationFromUrl(url)
 		if (navigation) {
 			if (request.method !== 'GET') return methodNotAllowed('GET')
@@ -171,7 +192,7 @@ export class DashboardBackend {
 		}
 		const selection = parseDashboardSelection(input, snapshot.labels)
 		if (!selection) return json({ error: 'invalid_request' }, 400)
-		const report = buildDashboardReport(this.#store, selection, this.#now(), this.#workProjects, snapshot)
+		const report = buildDashboardReport(this.#store, selection, this.#now(), this.#store.groupSettings?.() ?? this.#workProjects, snapshot)
 		if (!navigation) return json(report)
 		const nonce = randomBytes(18).toString('base64url')
 		return html(renderDashboardDocument(report, selection, nonce, navigation), 200, [], nonce)

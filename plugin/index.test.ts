@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startLocalHarnessEvidenceRuntime } from '../experimental/local-harness-evidence-runtime.ts'
 import { createApp } from '../service/app.ts'
+import { parseGroups } from '../service/groups.ts'
 import { ServiceLogger } from '../service/logger.ts'
 import { ServiceStore } from '../service/store.ts'
 import workHoursPlugin, { executorProfileFor } from './index.ts'
@@ -128,6 +129,16 @@ describe('work-hours plugin', () => {
 			expect(service.countingMode(threadCountingKey(otherId))).toBe('excluded')
 			expect(service.countingMode(threadCountingKey(threadId))).toBe('no-grace')
 			await expect(tool.execute({ thread_id: 'https://example.com/T-private', mode: 'excluded' }, context as never)).rejects.toThrow('Amp thread')
+			service.seedGroups(parseGroups([]))
+			const editor = tools.get('work_hours_groups')!
+			const edit = { revision: 1, index: 0, group: { name: 'Studio', track: 'play' as const, projects: ['studio'] } }
+			expect(await editor.execute({}, context as never)).toContain('"groups":[]')
+			responder = 'contributor'
+			expect(await editor.execute(edit, context as never)).toContain('No group changed')
+			responder = 'owner'
+			expect(await editor.execute(edit, context as never)).toContain('revision 2')
+			expect(previews.at(-1)).toMatchObject({ requireHuman: true, message: expect.stringContaining('Studio') })
+			expect(service.groupSettings()?.groups).toEqual([edit.group])
 			const local = new Database(join(stateHome, 'amp-work-hours', 'state.sqlite'), { readonly: true })
 			try {
 				expect(local.query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?').get(`thread-counting:${threadId}`)?.value).toBe('no-grace')
@@ -255,7 +266,7 @@ describe('work-hours plugin', () => {
 
 		try {
 			workHoursPlugin(amp as never)
-			expect(tools.map((tool) => tool.name)).toEqual(['work_hours_thread_counting', 'work_hours_status', 'work_hours_plan', 'work_hours_update_days_off'])
+			expect(tools.map((tool) => tool.name)).toEqual(['work_hours_thread_counting', 'work_hours_status', 'work_hours_plan', 'work_hours_update_days_off', 'work_hours_groups'])
 			const statusTool = tools.find((tool) => tool.name === 'work_hours_status')!
 			expect(statusTool.inputSchema).toEqual({ type: 'object', properties: { track: { type: 'string', enum: ['work', 'play', 'all'], default: 'work' } }, additionalProperties: false })
 			const toolResult = await statusTool.execute({}, {} as never)

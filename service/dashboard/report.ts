@@ -20,7 +20,11 @@ export type LimitPeriod = {
 	difference_minutes: number
 }
 
-export type ActivityPeriod = TargetPeriod | LimitPeriod
+export type ActivityPeriod = TargetPeriod | LimitPeriod | {
+	status: 'ACTIVITY'
+	worked_minutes: number
+	target_minutes: 0
+}
 
 export type Track = 'work' | 'play' | 'all'
 
@@ -110,7 +114,24 @@ export type ExecutorSummary = {
 	credential_state: 'active' | 'revoked' | 'not-applicable'
 }
 
+export type GroupReport = {
+	name: string
+	projects: string[]
+	track: 'work' | 'play'
+	archived: boolean
+	limit?: 'hard' | 'soft'
+	today: number
+	week: number
+	range: number
+	start_date: string
+	end_date: string
+	today_limit?: number
+	week_limit?: number
+	schedule: Array<{ date: string; minutes: number }>
+}
+
 export type DashboardReport = {
+	groups?: Panel<GroupReport[]>
 	schema_version: 1
 	track?: Track
 	as_of: string

@@ -36,10 +36,12 @@ Before merging a change that publishes a service image, set these variables in t
 | `CUKUP_SSH_USER` | Current deployment SSH account. |
 | `CUKUP_API_HOSTNAME` | Current public API hostname, with no scheme or port. |
 | `CUKUP_DASHBOARD_HOSTNAME` | Current public dashboard hostname, with no scheme or port. |
-| `CUKUP_WORK_PROJECTS` | Exact Amp project slugs, separated by commas with no spaces. Set this to `bta,bta-notes` to keep the current production reports. |
+| `CUKUP_WORK_PROJECTS` | Keep the current comma-separated list for deployment checks and rollback. The service ignores this list when groups are active. |
 | `CUKUP_DATA_DIRECTORY` | Current SQLite bind mount source on the host. |
 | `CUKUP_BACKUP_DIRECTORY` | Directory where the existing backup service writes verified pairs. |
 | `CUKUP_DNS_ZONE` | Active Cloudflare zone. Required only for the manual DNS workflow. |
+
+Kamal starts the service with `--groups`. On first use, the service requires the image's [initial groups](../config/groups.json). An invalid, empty or missing file stops startup. BTA and BTA Notes start archived. Nakhoda starts with a hard limit of two hours each day. Later releases use the settings in SQLite. A database backup includes those settings. See [group setup](self-hosting.md#project-groups).
 
 The workflows derive the source repository and GHCR image from the GitHub repository. Kamal uses its owner as the registry username. Keep the existing credentials. Do not rotate runtime secrets or change owner IDs as part of this migration: preflight checks the two hostnames, the database bind mount, and the runtime secrets against the running container before any deploy.
 

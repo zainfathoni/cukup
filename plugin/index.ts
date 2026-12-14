@@ -156,7 +156,7 @@ export default function (amp: PluginAPI) {
 
 	amp.registerTool({
 		name: 'work_hours_status',
-		description: 'Read Cukup daily and Monday–Sunday weekly status in Asia/Jakarta. Defaults to Work (projects on the service Work list); Play includes all other projects and Unassigned; All is the global union. Work has goals; Play/All have limits. Uses only GET /v1/summary?track=... and local diagnostics, without sync, uploads, state changes, or UI. Reports as_of and coverage limits. Legacy turn-based estimates are not measured attention. Do not add overlapping totals. A legacy global cache cannot establish track status. It covers the current week only; use work_hours_plan for the target of each day in any week.',
+		description: 'Read Cukup daily and Monday–Sunday weekly status and group warnings in Asia/Jakarta. Defaults to active Work. Play includes active Play groups, unlisted projects and Unassigned. All includes archives. Uses only GET /v1/summary?track=... and local diagnostics, without sync or uploads. Do not add overlapping totals. Use work_hours_plan for another week.',
 		inputSchema: {
 			type: 'object',
 			properties: { track: { type: 'string', enum: ['work', 'play', 'all'], default: 'work' } },
@@ -172,7 +172,7 @@ export default function (amp: PluginAPI) {
 	amp.registerTool({
 		name: 'work_hours_plan',
 		title: 'Read Cukup Work plan',
-		description: 'Read the authoritative Work target for each day of one Monday–Sunday week in Asia/Jakarta, including full days off (0h), half days (4h), and default targets. Use it for past, current, or future weeks before you describe a day-by-day plan; a weekly total does not show which days are off. Read-only: it changes no targets and shows no recorded Working Time.',
+		description: 'Read daily Work limits and days off for each group in one Monday–Sunday week in Asia/Jakarta. Services without groups return daily Work targets. This does not change settings or show recorded time.',
 		inputSchema: {
 			type: 'object',
 			properties: {
@@ -192,7 +192,7 @@ export default function (amp: PluginAPI) {
 	amp.registerTool({
 		name: 'work_hours_update_days_off',
 		title: 'Update Cukup days off',
-		description: 'Set or clear Cukup work targets for dates the user specifies. Send exact Asia/Jakarta dates from the request or its source. The tool previews all dates for one human approval and reports which updates the service confirmed. Use work_hours_plan to read the current target of each day without changes.',
+		description: 'Only for services without groups. Set or clear legacy Work targets for exact Asia/Jakarta dates with human approval. For group days off use work_hours_groups.',
 		inputSchema: {
 			type: 'object',
 			properties: {
@@ -310,6 +310,46 @@ export default function (amp: PluginAPI) {
 			if (action === 'Acknowledge tracking gap') await acknowledgeTrackingGap(ctx)
 		},
 	)
+
+	amp.registerTool({
+		name: 'work_hours_groups', title: 'Cukup project groups',
+		description: 'Read with no arguments first. To edit, send the revision, zero-based index and complete replacement group. Use the array length as index to add. Preserve unchanged fields. Archive instead of deleting. Hard warns firmly and soft gives a reminder. Both keep counting. Changes require human approval and apply to all dates.',
+		inputSchema: {
+			type: 'object', additionalProperties: false, properties: {
+				revision: { type: 'integer' }, index: { type: 'integer' },
+				group: { type: 'object', additionalProperties: false, required: ['name', 'track', 'projects'], properties: {
+					name: { type: 'string' }, track: { type: 'string', enum: ['work', 'play'] }, archived: { type: 'boolean' },
+					projects: { type: 'array', items: { type: 'string' }, description: 'Exact project slugs without the owner.' },
+					limit: { type: 'string', enum: ['hard', 'soft'] },
+					minutes: { type: 'array', items: { type: 'integer' }, description: 'Required with limit. Seven daily limits, Monday through Sunday. Zero means off.' },
+					dates: { type: 'object', additionalProperties: { type: 'integer' }, description: 'Map of YYYY-MM-DD dates in Asia/Jakarta to replacement minutes.' },
+				} },
+			},
+		},
+		execute: async ({ revision, index, group }, { ui, signal }) => {
+			if (!client) throw new Error('Set CUKUP_SERVICE_URL to your Cukup API origin.')
+			const settings = await client.groupSettings(await tokenProvider.getToken())
+			if (!settings) return 'This service has no group settings. Enable project groups on the service first.'
+			if (group === undefined) return JSON.stringify(settings)
+			if (revision !== settings.revision || typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > settings.groups.length) {
+				throw new Error('Read groups again. Use the current revision and group index.')
+			}
+			const userID = amp.system.user?.id
+			if (!userID) throw new Error('Sign in to Amp to approve group changes.')
+			let approvedBy: string | undefined
+			const approved = await ui.confirm({
+				title: 'Save Cukup group?', confirmButtonText: 'Save group', requireHuman: true,
+				message: `Before: ${JSON.stringify(settings.groups[index] ?? 'New group')}\n\nAfter: ${JSON.stringify(group)}\n\nMinutes run Monday through Sunday. Changes apply to all dates. Recorded turns stay intact.`,
+				onAnswered: ({ responder }) => { approvedBy = responder?.userID },
+			})
+			if (!approved || approvedBy !== userID) return 'No group changed. The signed-in Amp user must approve.'
+			signal?.throwIfAborted()
+			const token = await tokenProvider.getToken()
+			signal?.throwIfAborted()
+			const saved = await client.saveGroup(token, { revision, index, group })
+			return `Cukup saved group ${index} at revision ${saved}.`
+		},
+	})
 
 	amp.registerCommand(
 		'tracking-gap-acknowledge',

@@ -136,6 +136,7 @@ function verdictMeter(period: ActivityPeriod, label: string): string {
 }
 
 function periodPresentation(period: ActivityPeriod): { tone: string; label: string; caption: string; policy: string } {
+	if (period.status === 'ACTIVITY') return { tone: 'neutral', label: 'RECORDED', caption: '', policy: 'No track target' }
 	if ('upper_limit_minutes' in period) {
 		const exceeded = period.status === 'EXCEEDED'
 		const tolerance = period.status === 'TOLERANCE'
@@ -185,12 +186,12 @@ function panelNotice<T>(panel: Panel<T>): string {
 	return `<div class="panel-notice stale" role="status"><strong>Stale data.</strong> ${escapeHtml(panel.message)} Last successful update <time datetime="${escapeHtml(panel.last_successful_at)}">${escapeHtml(panel.last_successful_at)}</time>.</div>`
 }
 
-function renderOverall(panel: DashboardReport['overall'], track: Track): string {
+function renderOverall(panel: DashboardReport['overall'], track: Track, grouped: boolean): string {
 	return `<section class="hero" aria-labelledby="summary-title">
 		<div class="section-heading"><div><p class="eyebrow">${track === 'all' ? 'Authoritative, globally unioned' : 'Overlaps merged within this track'}</p><h2 id="summary-title">${track === 'all' ? 'Working time' : track === 'work' ? 'Work activity' : 'Play activity'}</h2></div></div>
 		${panelNotice(panel)}
 		${panel.state === 'unavailable' ? '' : `<div class="verdict-grid">${verdictCard('Today', panel.data.today)}${verdictCard('Current week', panel.data.week)}</div>`}
-		<p class="guidance">${track === 'work' ? 'Work goal: 8 hours Monday–Friday, none on weekends. Date overrides adjust the goal.' : track === 'play' ? 'Play is optional: a soft limit of 3 hours each day, with tolerance up to 4 hours, including weekends.' : 'All has limits, not a goal to reach. Its limits add the Play allowance to the Work goal. Play cannot fill a Work shortfall.'} Weekly totals do not carry unused daily allowance forward.</p>
+		${grouped ? '' : `<p class="guidance">${track === 'work' ? 'Work goal: 8 hours Monday–Friday, none on weekends. Date overrides adjust the goal.' : track === 'play' ? 'Play is optional: a soft limit of 3 hours each day, with tolerance up to 4 hours, including weekends.' : 'All has limits, not a goal to reach. Its limits add the Play allowance to the Work goal. Play cannot fill a Work shortfall.'} Weekly totals do not carry unused daily allowance forward.</p>`}
 	</section>`
 }
 
@@ -265,7 +266,7 @@ function renderTrackSelector(track: Track): string {
 	const options = (['work', 'play', 'all'] as const).map((value) =>
 		`<label><input class="sr-only" type="radio" name="track" value="${value}" data-focus-key="track:${value}"${track === value ? ' checked' : ''}><span>${value === 'work' ? 'Work' : value === 'play' ? 'Play' : 'All'}<span class="track-check" aria-hidden="true">✓</span></span></label>`,
 	).join('')
-	const description = track === 'work' ? 'Work includes projects on the Work list for this installation.' : track === 'play' ? 'Play includes every other project and Unassigned activity.' : 'All includes Work and Play. Overlapping time counts once.'
+	const description = track === 'work' ? 'Work includes active Work projects.' : track === 'play' ? 'Play includes active Play projects, unlisted projects and Unassigned activity.' : 'All includes Work, Play and archived activity. Overlapping time counts once.'
 	return `<div class="track-selector"><fieldset class="track-switch" aria-describedby="track-description"><legend>Track</legend><div class="track-options">${options}</div></fieldset><p id="track-description" class="guidance">${description}</p></div>`
 }
 
@@ -276,9 +277,10 @@ function filterGroup(
 	selected: string[],
 	disabled: boolean,
 ): string {
-	return `<fieldset${disabled ? ' disabled' : ''}><legend>${legend}</legend><div class="filter-options">${values
+	const unavailable = selected.filter(value => !values.includes(value))
+	return `<fieldset${disabled ? ' disabled' : ''}><legend>${legend}</legend><div class="filter-options">${[...values, ...unavailable]
 		.map(
-			(value) => `<label><input type="checkbox" name="${name}" value="${escapeHtml(value)}" ${selected.includes(value) ? 'checked' : ''} data-focus-key="${name}:${escapeHtml(value)}"> <span>${escapeHtml(value)}</span></label>`,
+			(value) => `<label><input type="checkbox" name="${name}" value="${escapeHtml(value)}" ${selected.includes(value) ? 'checked' : ''} data-focus-key="${name}:${escapeHtml(value)}"> <span>${escapeHtml(value)}${unavailable.includes(value) ? ' · Unavailable here. Uncheck to remove.' : ''}</span></label>`,
 		)
 		.join('')}</div></fieldset>`
 }
@@ -465,7 +467,7 @@ function renderTimelineData(timeline: Timeline, timezone: string, asOf: string):
 	const equivalents = timeline.intervals.length
 		? `<ol class="text-equivalent">${timeline.intervals.map((interval) => `<li>${formatTimestamp(interval.start, timezone)}–${formatTimestamp(interval.end, timezone)}; concurrency ${interval.concurrency}</li>`).join('')}</ol>`
 		: '<p>No activity intervals recorded today.</p>'
-	const guidance = `Goals and limits apply to the selected track for ${escapeHtml(timeline.date)} and its full Monday–Sunday ${escapeHtml(timeline.week)} week, not separate project or executor quotas.`
+	const guidance = timeline.day_period.status === 'ACTIVITY' ? 'Limits apply to groups only.' : `Goals and limits apply to the selected track for ${escapeHtml(timeline.date)} and its full Monday–Sunday ${escapeHtml(timeline.week)} week, not separate project or executor quotas.`
 	return `<div class="verdict-grid activity-period-grid">${verdictCard('Selected day', timeline.day_period)}${verdictCard('Selected ISO week', timeline.week_period)}</div><p class="guidance">Timeline worked totals follow the Project and Executor filters. ${guidance}</p><ul class="chart-legend"><li><span class="block-swatch" aria-hidden="true"></span>Single-source evidence</li><li><span class="block-swatch concurrent" aria-hidden="true"></span>Concurrent evidence</li><li><span class="block-swatch project" aria-hidden="true"></span>Project lane</li><li><span class="block-swatch executor" aria-hidden="true"></span>Executor lane</li></ul><p class="guidance">Lanes share one clock. Bars are unioned inside a lane, so a project lane and an executor lane that line up vertically describe the same minutes and must not be added.</p><p class="scroll-hint">Scroll the chart horizontally to see the full day.</p><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable current-day timeline">${renderGantt(timeline, timezone, asOf)}</div><details><summary>Timeline text equivalent</summary><h4>All selected activity</h4>${equivalents}${laneEquivalent(timeline.lanes, 'project', timezone)}${laneEquivalent(timeline.lanes, 'executor', timezone)}</details>`
 }
 
@@ -760,7 +762,7 @@ function renderTrendData(trend: Trend, timezone: string, asOf: string, selectedD
 		})
 		.join('')
 	const comparison = `<ul class="chart-legend">${legend}</ul><p class="scroll-hint">Scroll the chart horizontally to see the full range.</p><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable daily activity trend"><svg class="trend-chart" viewBox="0 0 ${chartWidth} ${chartHeight}" role="img" aria-labelledby="trend-svg-title trend-svg-desc"><title id="trend-svg-title">Daily activity trend</title><desc id="trend-svg-desc">Separate, non-stacked lines. Series overlap and are not additive. Hover or focus a day to see that day’s value on every line. The labelled dot on each line is its most recent day.</desc>${axes}${dateLabels}${lines}${endpoints}${hoverTargets}</svg></div>`
-	return `${track === 'work' ? `${renderWorkHistory(trend, zonedCivilDate(asOf, timezone), history, selectedDate, selection)}<details><summary>Compare activity series</summary>${comparison}</details>` : `${comparison}${renderHeatmap(trend.days, timezone, selectedDate, track, selection, history)}`}<details><summary>View daily values</summary><p class="guidance">Exact values behind the chart, provided for comparison and as a text alternative. Day details describe the selected track with overlaps merged. Work has a goal; Play and All have limits. Project and executor activity overlap and must not be added.</p><div class="table-scroll"><table><caption>Daily working time by date and series</caption><thead><tr><th scope="col">Date</th>${headings}<th scope="col">Goal or limits</th><th scope="col">Status</th><th scope="col">Intervals</th><th scope="col">First–last</th><th scope="col">Project activity</th><th scope="col">Executor activity</th></tr></thead><tbody>${rows}</tbody></table></div></details>`
+	return `${track === 'work' && trend.days[0]?.period.status !== 'ACTIVITY' ? `${renderWorkHistory(trend, zonedCivilDate(asOf, timezone), history, selectedDate, selection)}<details><summary>Compare activity series</summary>${comparison}</details>` : `${comparison}${renderHeatmap(trend.days, timezone, selectedDate, track, selection, history)}`}<details><summary>View daily values</summary><p class="guidance">Exact values behind the chart, provided for comparison and as a text alternative. Day details describe the selected track with overlaps merged. Project and executor activity overlap and must not be added.</p><div class="table-scroll"><table><caption>Daily working time by date and series</caption><thead><tr><th scope="col">Date</th>${headings}<th scope="col">Goal or limits</th><th scope="col">Status</th><th scope="col">Intervals</th><th scope="col">First–last</th><th scope="col">Project activity</th><th scope="col">Executor activity</th></tr></thead><tbody>${rows}</tbody></table></div></details>`
 }
 
 function renderTrend(
@@ -771,7 +773,8 @@ function renderTrend(
 	selectedDate: string,
 	history: HistorySelection,
 ): string {
-	return `<section aria-labelledby="trend-title"><div class="section-heading"><div><p class="eyebrow">${selection.track === 'work' ? 'Work · Historical goals' : 'Independent, non-stacked series'}</p><h2 id="trend-title">${selection.track === 'work' ? historyViews[history.view] : 'Activity trend'}</h2></div>${renderRange(selection)}</div>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : renderTrendData(panel.data, timezone, asOf, selectedDate, selection.track ?? 'all', history, selection)}</section>`
+	const goals = selection.track === 'work' && panel.state !== 'unavailable' && panel.data.days[0]?.period.status !== 'ACTIVITY'
+	return `<section aria-labelledby="trend-title"><div class="section-heading"><div><p class="eyebrow">${goals ? 'Work · Historical goals' : 'Independent, non-stacked series'}</p><h2 id="trend-title">${goals ? historyViews[history.view] : 'Activity trend'}</h2></div>${renderRange(selection)}</div>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : renderTrendData(panel.data, timezone, asOf, selectedDate, selection.track ?? 'all', history, selection)}</section>`
 }
 
 /* ---------- Executors ---------- */
@@ -788,6 +791,41 @@ function renderExecutors(panel: DashboardReport['executors'], timezone: string):
 	return `<section aria-labelledby="executors-title"><div class="section-heading"><div><p class="eyebrow">Operational context, not presence</p><h2 id="executors-title">Executors</h2></div></div><p class="guidance">Last activity is evidence, not an online/offline health signal. Last synchronized records when evidence reached Cukup.</p>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : `<div class="executor-grid">${panel.data.map((executor) => executorCard(executor, timezone)).join('')}</div>`}</section>`
 }
 
+function renderGroups(report: DashboardReport, page: DashboardPage): string {
+	const panel = report.groups
+	if (!panel || page === 'activity') return ''
+	if (panel.state === 'unavailable') return panelNotice(panel)
+	const track = report.track ?? 'all'
+	const groups = panel.data.filter(group => group.archived
+		? page === 'history' && track === 'all'
+		: track === 'all' || group.track === track)
+	const heading = page === 'schedule' ? 'Group schedules' : 'Project groups'
+	const row = (label: string, value: string) => `<div><dt>${label}</dt><dd>${value}</dd></div>`
+	const cards = groups.map(group => {
+		const kind = group.archived ? 'Archived' : group.limit === 'hard' ? 'Hard limit' : group.limit === 'soft' ? 'Soft limit' : 'No limit'
+		function usage(minutes: number, limit?: number): string {
+			if (limit === undefined) return formatMinutes(minutes)
+			const allowance = limit === 0 ? 'Off' : `Limit ${formatMinutes(limit)}`
+			const text = `${formatMinutes(minutes)} · ${allowance}`
+			if (minutes <= limit) return text
+			const excess = formatMinutes(minutes - limit)
+			return group.limit === 'hard'
+				? `${text}<strong class="group-warning">Warning: ${excess} over the limit</strong>`
+				: `${text}<span class="group-reminder">Reminder: ${excess} over the limit</span>`
+		}
+		const projects = group.projects.length ? escapeHtml(group.projects.join(', ')) : 'No projects assigned yet'
+		const rows = !group.projects.length && page !== 'schedule' ? ''
+			: page === 'history' ? row(`${escapeHtml(group.start_date)}<span class="group-range">to ${escapeHtml(group.end_date)}</span>`, formatMinutes(group.range))
+			: page === 'schedule' ? group.schedule.map(day => row(formatCivilDay(day.date), day.minutes ? formatMinutes(day.minutes) : 'Off')).join('')
+			: row('Today', usage(group.today, group.today_limit)) + row('This week', usage(group.week, group.week_limit))
+		return `<article class="executor-card"><h3>${escapeHtml(group.name)} · ${kind}</h3><dl>${row(group.track === 'work' ? 'Work' : 'Play', projects)}${rows}</dl></article>`
+	}).join('')
+	const note = page === 'history' ? 'All includes archived groups. Work and Play exclude them.'
+		: page === 'schedule' ? 'This week in Jakarta. Each group has its own days off.'
+		: 'Each group counts overlapping time once. Time continues to count after a warning or reminder.'
+	return `<section aria-labelledby="groups-title"><div class="section-heading"><h2 id="groups-title">${heading}</h2><a class="button" href="/app/groups">Edit groups</a></div>${panelNotice(panel)}<p class="guidance">${note}</p>${cards ? `<div class="executor-grid">${cards}</div>` : '<p>No active groups in this track.</p>'}</section>`
+}
+
 /* ---------- Document ---------- */
 
 export function renderDashboardContent(
@@ -801,23 +839,25 @@ export function renderDashboardContent(
 	const visiblePanels: Panel<unknown>[] = page === 'overview' ? [report.overall, report.upcoming_time_off]
 		: page === 'history' ? [report.trend]
 			: page === 'activity' ? [report.timeline, report.executors] : [report.upcoming_time_off]
+	if (report.groups && page !== 'activity') visiblePanels.push(report.groups)
 	const partial = visiblePanels.some((panel) => panel.state !== 'ready')
 	const selectedDate = effectiveTimelineDate(report, selection)
 	const track = selection.track ?? 'all'
 	let content: string
-	if (page !== 'schedule' && track !== (report.track ?? 'all')) {
+	if ((page !== 'schedule' || report.groups) && track !== (report.track ?? 'all')) {
 		content = `<div class="panel-notice" role="status" aria-busy="${refreshing}">${refreshing ? 'Loading selected track…' : 'Selected track could not be loaded. <button type="button" class="button" data-action="refresh" data-focus-key="retry-track">Retry</button>'}</div>`
 	} else if (page === 'overview') {
-		content = `${renderOverall(report.overall, track)}<div class="overview-actions"><a class="button" href="${escapeHtml(dashboardUrl('history', selection, history))}">Explore history</a><a class="button" href="${escapeHtml(dashboardUrl('activity', selection, history))}">Inspect activity</a></div>${renderNextTimeOff(report, selection, history)}`
+		content = `${renderOverall(report.overall, track, !!report.groups)}<div class="overview-actions"><a class="button" href="${escapeHtml(dashboardUrl('history', selection, history))}">Explore history</a><a class="button" href="${escapeHtml(dashboardUrl('activity', selection, history))}">Inspect activity</a></div>${report.groups ? '' : renderNextTimeOff(report, selection, history)}`
+		content = renderGroups(report, page) + content
 	} else if (page === 'history') {
-		content = renderTrend(report.trend, selection, report.timezone, report.as_of, selectedDate, history)
+		content = renderGroups(report, page) + renderTrend(report.trend, selection, report.timezone, report.as_of, selectedDate, history)
 	} else if (page === 'activity') {
 		content = `${renderActivityDate(report, selection, history)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report.timeline, report.timezone, report.as_of)}${renderExecutors(report.executors, report.timezone)}`
 	} else {
-		content = renderTimeOff(report)
+		content = report.groups ? renderGroups(report, page) : renderTimeOff(report)
 	}
 	const links = (Object.keys(dashboardPages) as DashboardPage[]).map((key) => `<a href="${escapeHtml(dashboardUrl(key, selection, history))}" data-focus-key="page:${key}"${page === key ? ' aria-current="page"' : ''}>${dashboardPages[key].label}</a>`).join('')
-	return `<a class="skip-link" href="#main-content">Skip to content</a><header class="masthead"><div><p class="eyebrow">Personal dashboard</p><div class="wordmark"><span class="wordmark-name">Cukup</span><span class="wordmark-tag">${escapeHtml(report.timezone)}</span></div></div><div class="freshness ${partial ? 'freshness-partial' : ''}"><span class="freshness-mark" aria-hidden="true"></span><span>${partial ? '<strong>Partial report.</strong> ' : ''}Authoritative as of <time datetime="${escapeHtml(report.as_of)}">${formatTimestamp(report.as_of, report.timezone)}</time></span><span class="sr-only" role="status" aria-live="polite">${refreshing ? 'Refreshing dashboard' : partial ? 'Dashboard has stale or unavailable panels' : 'Dashboard up to date'}</span></div></header><div class="app-toolbar"><nav class="app-navigation" aria-label="Primary">${links}</nav>${renderTrackSelector(track)}</div><main id="main-content" tabindex="-1"><div class="page-intro"><h1>${dashboardPages[page].label}</h1><p class="guidance">${dashboardPages[page].description}</p></div>${content}</main><footer class="page-footer"><p>Cukup reports Working Time, never prompts or content. Work and Play can overlap; their totals must not be added. Work has a weekday goal. Play is optional, including on weekends.</p></footer>`
+	return `<a class="skip-link" href="#main-content">Skip to content</a><header class="masthead"><div><p class="eyebrow">Personal dashboard</p><div class="wordmark"><span class="wordmark-name">Cukup</span><span class="wordmark-tag">${escapeHtml(report.timezone)}</span></div></div><div class="freshness ${partial ? 'freshness-partial' : ''}"><span class="freshness-mark" aria-hidden="true"></span><span>${partial ? '<strong>Partial report.</strong> ' : ''}Authoritative as of <time datetime="${escapeHtml(report.as_of)}">${formatTimestamp(report.as_of, report.timezone)}</time></span><span class="sr-only" role="status" aria-live="polite">${refreshing ? 'Refreshing dashboard' : partial ? 'Dashboard has stale or unavailable panels' : 'Dashboard up to date'}</span></div></header><div class="app-toolbar"><nav class="app-navigation" aria-label="Primary">${links}</nav>${renderTrackSelector(track)}</div><main id="main-content" tabindex="-1"><div class="page-intro"><h1>${dashboardPages[page].label}</h1><p class="guidance">${dashboardPages[page].description}</p></div>${content}</main><footer class="page-footer"><p>Cukup reports Working Time, never prompts or content. Work and Play can overlap; their totals must not be added.</p></footer>`
 }
 
 export function renderDashboardDocument(

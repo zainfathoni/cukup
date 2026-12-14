@@ -18,7 +18,9 @@ For a local preview with the same data and handler, run `bun run service/dashboa
 
 ## How are the app pages split?
 
-The private app and public demo use the same four pages:
+With [project groups](self-hosting.md#project-groups), the owner can open **Edit groups** at `/app/groups`. Overview shows group limits, History shows activity and date ranges, and Schedule shows seven days per group. Only History → All shows archived group cards. The public demo has no editor.
+
+Without groups, the private app and public demo use the same four pages:
 
 | Page | Path | Content |
 | --- | --- | --- |

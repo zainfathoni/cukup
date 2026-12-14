@@ -7,9 +7,9 @@ import {
 	configuredDashboardHostname,
 	configuredFleetHostnames,
 	configuredNewTurnEventSchemaVersion,
-	configuredWorkProjects,
 	defaultServiceDatabasePath,
 } from './config.ts'
+import { configuredProjectRules } from './groups.ts'
 import { DashboardBackend, type DashboardAssets } from './dashboard/backend.ts'
 import { loadExplainerAssets } from './dashboard/explainer.ts'
 import { loadSocialImage } from './dashboard/social-image.ts'
@@ -38,9 +38,10 @@ if (apiHostname === dashboardHostname) throw new Error('API and dashboard hostna
 const dashboardConfiguration = configuredDashboard(process.env, dashboardHostname)
 const fleetHostnames = configuredFleetHostnames()
 const preferredNewEventSchemaVersion = configuredNewTurnEventSchemaVersion()
-const workProjects = configuredWorkProjects()
 const databasePath = defaultServiceDatabasePath()
 const store = new ServiceStore(databasePath)
+const workProjects = store.groupSettings() ?? configuredProjectRules(databasePath, process.argv.includes('--groups') ? '/app/groups.json' : undefined)
+if ('groups' in workProjects) store.seedGroups(workProjects)
 const logger = new ServiceLogger()
 let dashboard: DashboardBackend | undefined
 if (dashboardConfiguration) {

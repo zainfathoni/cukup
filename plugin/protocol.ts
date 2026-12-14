@@ -42,6 +42,7 @@ export type SummaryPeriod = {
 }
 
 export type AuthoritativeSummary = {
+	groups?: GroupUsage[]
 	schema_version: typeof SUMMARY_SCHEMA_VERSION
 	as_of: string
 	daily: SummaryPeriod
@@ -58,13 +59,36 @@ export type LimitPeriod = {
 	difference_minutes: number
 }
 
+type GroupUsage = {
+	name: string; today: number; week: number
+	limit?: 'hard' | 'soft'; today_limit?: number; week_limit?: number
+}
+
+function parseGroupUsage(value: unknown): GroupUsage[] {
+	if (!Array.isArray(value) || !value.every(g => isRecord(g) && typeof g.name === 'string' &&
+		isMinutes(g.today) && isMinutes(g.week) && (g.limit === undefined
+			? g.today_limit === undefined && g.week_limit === undefined
+			: (g.limit === 'hard' || g.limit === 'soft') && isMinutes(g.today_limit) && isMinutes(g.week_limit)))) {
+		throw new ServiceRequestError('protocol', false)
+	}
+	return value.map(({ name, today, week, limit, today_limit, week_limit }) => ({ name, today, week, limit, today_limit, week_limit }))
+}
+
+type Activity = { status: 'ACTIVITY'; worked_minutes: number; target_minutes?: never }
+
+function parseActivity(value: unknown): Activity {
+	if (!isRecord(value) || value.status !== 'ACTIVITY' || !isMinutes(value.worked_minutes)) throw new ServiceRequestError('protocol', false)
+	return { status: 'ACTIVITY', worked_minutes: value.worked_minutes }
+}
+
 export type TrackSummary = {
+	groups?: GroupUsage[]
 	schema_version: typeof SUMMARY_SCHEMA_VERSION
 	track: Track
 	timezone: 'Asia/Jakarta'
 	as_of: string
-	daily: SummaryPeriod | LimitPeriod
-	weekly: SummaryPeriod | LimitPeriod
+	daily: SummaryPeriod | LimitPeriod | Activity
+	weekly: SummaryPeriod | LimitPeriod | Activity
 	daily_activity?: string
 	workweek?: string
 }
@@ -95,6 +119,8 @@ export type WorkPlanDay = {
 }
 
 export type WorkPlan = {
+	groups?: Array<{ name: string; limit?: 'hard' | 'soft'; minutes?: number[] }>
+	start_date?: string
 	as_of: string
 	week: string
 	days: WorkPlanDay[]
@@ -110,7 +136,7 @@ export type Fetcher = (input: string, init: RequestInit) => Promise<Response>
 
 export class ServiceRequestError extends Error {
 	constructor(
-		readonly kind: 'authentication' | 'network' | 'protocol' | 'service',
+		readonly kind: 'authentication' | 'network' | 'protocol' | 'service' | 'group-schedule',
 		readonly retryable: boolean,
 	) {
 		super(serviceErrorMessage(kind))
@@ -224,6 +250,21 @@ export class CukupServiceClient {
 		})
 	}
 
+	async groupSettings(token: string) {
+		const response = await this.#request('/v1/groups', token, { method: 'GET' }, true)
+		if (response.status === 404) return undefined
+		const body = await responseJSON(response)
+		if (!isRecord(body) || !isMinutes(body.revision) || !Array.isArray(body.groups)) throw new ServiceRequestError('protocol', false)
+		return { revision: body.revision, groups: body.groups as unknown[] }
+	}
+
+	async saveGroup(token: string, change: { revision: number; index: number; group: unknown }) {
+		const response = await this.#request('/v1/groups', token, { method: 'PUT', body: JSON.stringify(change) })
+		const body = await responseJSON(response)
+		if (!isRecord(body) || body.revision !== change.revision + 1) throw new ServiceRequestError('protocol', false)
+		return body.revision
+	}
+
 	async fetchSummary(token: string): Promise<AuthoritativeSummary> {
 		const response = await this.#request('/v1/summary', token, { method: 'GET' })
 		return parseSummary(await responseJSON(response))
@@ -246,8 +287,10 @@ export class CukupServiceClient {
 			track,
 			timezone: 'Asia/Jakarta',
 			as_of: body.as_of,
-			daily: track === 'work' ? parseSummaryPeriod(body.daily) : parseLimitPeriod(body.daily),
-			weekly: track === 'work' ? parseSummaryPeriod(body.weekly) : parseLimitPeriod(body.weekly),
+			...(body.groups === undefined ? {
+				daily: track === 'work' ? parseSummaryPeriod(body.daily) : parseLimitPeriod(body.daily),
+				weekly: track === 'work' ? parseSummaryPeriod(body.weekly) : parseLimitPeriod(body.weekly),
+			} : { groups: parseGroupUsage(body.groups), daily: parseActivity(body.daily), weekly: parseActivity(body.weekly) }),
 			...(activity === undefined ? {} : { daily_activity: activity }),
 			...(workweek === undefined ? {} : { workweek }),
 		}
@@ -262,12 +305,20 @@ export class CukupServiceClient {
 		if (
 			!isRecord(body) || body.schema_version !== 1 || body.track !== 'work' ||
 			body.timezone !== 'Asia/Jakarta' || typeof body.as_of !== 'string' ||
-			typeof body.week !== 'string' || !/^\d{4}-W\d{2}$/.test(body.week) ||
-			!Array.isArray(body.days) || body.days.length !== 7
+			typeof body.week !== 'string' || !/^\d{4}-W\d{2}$/.test(body.week)
 		) throw new ServiceRequestError('protocol', false)
 		parseTimestamp(body.as_of)
 		const dateMs = Date.parse(`${date}T00:00:00Z`)
 		const start = dateMs - ((new Date(dateMs).getUTCDay() + 6) % 7) * 86_400_000
+		if (body.groups !== undefined) {
+			if (body.start_date !== new Date(start).toISOString().slice(0, 10) || !Array.isArray(body.groups) ||
+				!body.groups.every(g => isRecord(g) && typeof g.name === 'string' && (g.limit === undefined ? g.minutes === undefined :
+					(g.limit === 'hard' || g.limit === 'soft') && Array.isArray(g.minutes) && g.minutes.length === 7 && g.minutes.every(isMinutes)))) {
+				throw new ServiceRequestError('protocol', false)
+			}
+			return { as_of: body.as_of, week: body.week, days: [], groups: body.groups, start_date: body.start_date }
+		}
+		if (!Array.isArray(body.days) || body.days.length !== 7) throw new ServiceRequestError('protocol', false)
 		const days = body.days.map((day: unknown, index: number): WorkPlanDay => {
 			if (
 				!isRecord(day) || day.date !== new Date(start + index * 86_400_000).toISOString().slice(0, 10) ||
@@ -324,6 +375,7 @@ export class CukupServiceClient {
 				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 				headers: {
 					accept: 'application/json',
+					...(path.startsWith('/v1/summary') || path.startsWith('/v1/work-plan?') ? { 'Cukup-Groups': '1' } : {}),
 					authorization: `Bearer ${token}`,
 					...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
 				},
@@ -333,6 +385,11 @@ export class CukupServiceClient {
 		}
 
 		if (response.ok || (allowNotFound && response.status === 404)) return response
+		if (path.startsWith('/v1/target-overrides/') && response.status === 409) throw new ServiceRequestError('group-schedule', false)
+		if (path === '/v1/groups' && (response.status === 409 || response.status === 400)) {
+			const body = await responseJSON(response)
+			throw new Error(isRecord(body) && typeof body.error === 'string' ? body.error : 'Read the groups again before editing.')
+		}
 		if (response.status === 401 || response.status === 403) {
 			throw new ServiceRequestError('authentication', false)
 		}
@@ -356,6 +413,7 @@ export function parseSummary(value: unknown): AuthoritativeSummary {
 	return {
 		schema_version: SUMMARY_SCHEMA_VERSION,
 		as_of: value.as_of,
+		...(value.groups !== undefined && { groups: parseGroupUsage(value.groups) }),
 		daily: parseSummaryPeriod(value.daily),
 		weekly: parseSummaryPeriod(value.weekly),
 	}
@@ -469,6 +527,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function serviceErrorMessage(kind: ServiceRequestError['kind']): string {
 	switch (kind) {
+		case 'group-schedule':
+			return 'Change days off in Edit groups or use work_hours_groups in Amp.'
 		case 'authentication':
 			return 'Cukup authentication was rejected.'
 		case 'network':

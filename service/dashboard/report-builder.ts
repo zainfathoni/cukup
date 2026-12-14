@@ -11,6 +11,7 @@ import {
 	type Interval,
 } from '../aggregation.ts'
 import { SERVICE_TIMEZONE } from '../config.ts'
+import { projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
 import type { AttributedStoredWorkEvent, StoredWorkEvent } from '../types.ts'
 import type {
 	ActivityInterval,
@@ -20,6 +21,7 @@ import type {
 	DayBreakdown,
 	DayDetail,
 	ExecutorSummary,
+	GroupReport,
 	OverallSummary,
 	Panel,
 	Timeline,
@@ -148,7 +150,7 @@ export function buildDashboardReport(
 	store: DashboardReportStore,
 	selection: DashboardSelection,
 	nowMs: number,
-	workProjects?: ReadonlySet<string>,
+	workProjects?: ProjectRules,
 	snapshot?: DashboardSnapshot,
 ): DashboardReport {
 	const asOf = new Date(nowMs).toISOString()
@@ -156,9 +158,12 @@ export function buildDashboardReport(
 	const today = civilDateString(localDateAt(nowMs, SERVICE_TIMEZONE))
 	let computed: AttributedInterval[] | undefined
 	let overrides: ReadonlyMap<string, number> | undefined
-	const targets = () => overrides ??= store.targetOverrides()
+	const groups = workProjects && 'groups' in workProjects ? workProjects : undefined
+	let history = snapshot?.intervals
+	const sessions = () => history ??= sessionHistory(store.attributedEvents())
+	const targets = () => groups ? undefined : (overrides ??= store.targetOverrides())
 	const intervals = () => computed ??= currentIntervals(
-		snapshot?.intervals ?? sessionHistory(store.attributedEvents()), nowMs, track, workProjects,
+		sessions(), nowMs, track, workProjects,
 	)
 	let labels: DashboardLabels = { projects: [], executors: [] }
 	try {
@@ -176,12 +181,16 @@ export function buildDashboardReport(
 		available_executors: labels.executors,
 		overall: buildPanel('Working-time summary is unavailable.', () =>
 			// SQLite attributes every event through its source owner. Standalone stores can have a separate summary source.
-			track === 'all' && !snapshot
+			track === 'all' && !snapshot && !groups
 				? buildTrackSummary(store, track, nowMs)
 				: summarizeIntervals(unionIntervals(intervals()), track, nowMs, targets(), false),
 		),
+		...(groups && {
+			groups: buildPanel('Group totals are unavailable.', () =>
+				buildGroupReports(currentIntervals(sessions(), nowMs, 'all', groups), groups, selection, nowMs)),
+		}),
 		upcoming_time_off: buildPanel('Upcoming time off could not be loaded.', () =>
-			[...targets()]
+			[...(targets() ?? [])]
 				.filter(([date]) => date >= `${today.slice(0, 7)}-01` && mondayOffset(parseCivilDate(date)!) < 5)
 				.sort(([left], [right]) => left.localeCompare(right, 'en'))
 				.map(([date, target_minutes]) => ({ date, target_minutes })),
@@ -198,13 +207,62 @@ export function buildDashboardReport(
 	}
 }
 
+function buildGroupReports(
+	activity: AttributedInterval[], rules: ProjectGroups, selection: DashboardSelection, nowMs: number,
+): GroupReport[] {
+	const today = localDateAt(nowMs, SERVICE_TIMEZONE)
+	const monday = addDays(today, -mondayOffset(today))
+	const week = Array.from({ length: 7 }, (_, i) => civilDateString(addDays(monday, i)))
+	const range = trendRange(selection, nowMs)
+	const bounds = [
+		{ startMs: startOfZonedDay(today, SERVICE_TIMEZONE), endMs: nowMs },
+		{ startMs: startOfZonedDay(monday, SERVICE_TIMEZONE), endMs: nowMs },
+		{ startMs: startOfZonedDay(range.start, SERVICE_TIMEZONE), endMs: startOfZonedDay(addDays(range.end, 1), SERVICE_TIMEZONE) },
+	]
+	const intervals = new Map<string, Interval[]>()
+	for (const interval of activity) {
+		const group = rules.byProject.get(interval.project)
+		if (!group) continue
+		const lane = intervals.get(group.name) ?? []
+		lane.push(interval)
+		intervals.set(group.name, lane)
+	}
+	return rules.groups.map(group => {
+		const union = unionIntervals(intervals.get(group.name) ?? [])
+		const [daily, weekly, history] = bounds.map(bound => dayStatistics(union, [bound])[0]!.minutes)
+		const schedule = group.archived || !group.minutes ? [] : week.map((date, i) => ({
+			date, minutes: group.dates?.[date] ?? group.minutes![i]!,
+		}))
+		const weekLimit = schedule.reduce((total, day) => total + day.minutes, 0)
+		return {
+			name: group.name, projects: group.projects, track: group.track, archived: !!group.archived,
+			today: daily!, week: weekly!, range: history!, schedule,
+			start_date: civilDateString(range.start), end_date: civilDateString(range.end),
+			...(schedule.length && {
+				limit: group.limit, today_limit: schedule[mondayOffset(today)]!.minutes, week_limit: weekLimit,
+			}),
+		}
+	})
+}
+
 export function buildTrackSummary(
 	store: Pick<DashboardReportStore, 'events' | 'attributedEvents' | 'targetOverrides'>,
 	track: Track,
 	nowMs: number,
-	workProjects?: ReadonlySet<string>,
+	workProjects?: ProjectRules,
 	includeTimeline = false,
-): OverallSummary & { daily_activity?: string; workweek?: string } {
+	acceptsGroups = true,
+): OverallSummary & { daily_activity?: string; workweek?: string; groups?: GroupReport[] } {
+	// Older clients still need the original periods, but use the same project classification.
+	if (acceptsGroups && workProjects && 'groups' in workProjects) {
+		const all = currentIntervals(sessionHistory(store.attributedEvents()), nowMs, 'all', workProjects)
+		const selected = track === 'all' ? all : all.filter(item => projectTrack(item.project, workProjects) === track)
+		const groups = buildGroupReports(all, workProjects, { range: { preset: 7 }, projects: [], executors: [] }, nowMs)
+		return {
+			...summarizeIntervals(unionIntervals(selected), track, nowMs, undefined, includeTimeline),
+			groups: groups.filter(group => !group.archived && (track === 'all' || group.track === track)),
+		}
+	}
 	const intervals = track === 'all'
 		? buildGlobalIntervals(store.events(), nowMs)
 		: unionIntervals(currentIntervals(sessionHistory(store.attributedEvents()), nowMs, track, workProjects))
@@ -215,7 +273,7 @@ function summarizeIntervals(
 	intervals: readonly Interval[],
 	track: Track,
 	nowMs: number,
-	overrides: ReadonlyMap<string, number>,
+	overrides: ReadonlyMap<string, number> | undefined,
 	includeTimeline: boolean,
 ) {
 	const today = localDateAt(nowMs, SERVICE_TIMEZONE)
@@ -232,7 +290,7 @@ function summarizeIntervals(
 		week: trackPeriod(track, minutesSince(weekStart), weekStart, overrides, 7),
 		...(includeTimeline ? { daily_activity: dailyActivity(intervals, startOfZonedDay(today, SERVICE_TIMEZONE)) } : {}),
 		// Each digit represents the number of half days off on that weekday, Monday through Friday.
-		...(includeTimeline && track === 'work' ? {
+		...(includeTimeline && overrides && track === 'work' ? {
 			workweek: Array.from({ length: 5 }, (_, i) => {
 				const target = overrides.get(civilDateString(addDays(weekStart, i)))
 				return target === 0 ? '2' : target === 240 ? '1' : '0'
@@ -283,9 +341,10 @@ export function trackPeriod(
 	track: Track,
 	minutes: number,
 	date: CivilDate,
-	overrides: ReadonlyMap<string, number>,
+	overrides: ReadonlyMap<string, number> | undefined,
 	days: 1 | 7 = 1,
 ): ActivityPeriod {
+	if (!overrides) return { status: 'ACTIVITY', worked_minutes: minutes, target_minutes: 0 }
 	let workTarget = 0
 	if (track !== 'play') {
 		for (let offset = 0; offset < days; offset += 1) {
@@ -332,13 +391,12 @@ function currentIntervals(
 	intervals: ReturnType<typeof sessionHistory>,
 	nowMs: number,
 	track: Track,
-	workProjects: ReadonlySet<string> | undefined,
+	workProjects: ProjectRules | undefined,
 ): AttributedInterval[] {
 	const result: AttributedInterval[] = []
 	for (const { startMs, endMs, slug, executor } of intervals) {
 		if (startMs >= nowMs) continue
-		const work = slug != null && workProjects?.has(slug) === true
-		if (track !== 'all' && (track === 'work') !== work) continue
+		if (track !== 'all' && track !== projectTrack(slug, workProjects)) continue
 		result.push({ startMs, endMs: Math.min(endMs, nowMs), project: slug ?? 'Unassigned', executor })
 	}
 	return result
@@ -348,7 +406,7 @@ function buildTimeline(
 	intervals: readonly AttributedInterval[],
 	selection: DashboardSelection,
 	nowMs: number,
-	targetOverrides: ReadonlyMap<string, number>,
+	targetOverrides: ReadonlyMap<string, number> | undefined,
 ): Timeline {
 	const today = localDateAt(nowMs, SERVICE_TIMEZONE)
 	const date = selection.timeline_date === undefined ? today : parseCivilDate(selection.timeline_date)!
@@ -467,7 +525,7 @@ function buildTrend(
 	history: readonly AttributedInterval[],
 	selection: DashboardSelection,
 	nowMs: number,
-	targetOverrides: ReadonlyMap<string, number>,
+	targetOverrides: ReadonlyMap<string, number> | undefined,
 ): Trend {
 	const range = trendRange(selection, nowMs)
 	// Weekly totals include the full first and last weeks, even for a partial date range.
@@ -596,7 +654,7 @@ function buildDayDetails(
 	intervals: readonly AttributedInterval[],
 	dates: readonly CivilDate[],
 	days: readonly Interval[],
-	targetOverrides: ReadonlyMap<string, number>,
+	targetOverrides: ReadonlyMap<string, number> | undefined,
 	track: Track = 'all',
 ): DayDetail[] {
 	const overall = dayStatistics(unionIntervals(intervals), days)

@@ -7,6 +7,33 @@ import { WorkHoursStore, threadCountingKey } from '../plugin/store.ts'
 import { SyncEngine } from '../plugin/sync.ts'
 import { buildDashboardReport } from './dashboard/report-builder.ts'
 import { createLocalStack } from './fixture.ts'
+import { configuredProjectRules, parseGroups } from './groups.ts'
+
+test('group changes reach Amp status without resetting time or applying a legacy goal', async () => {
+	const stack = createLocalStack()
+	const { client, pluginStore, serviceStore, sync, token, nowMs } = stack
+	const tokenProvider = { getToken: async () => token }
+	const group = { name: 'Studio', track: 'work', projects: ['studio'], limit: 'hard', minutes: [120, 0, 0, 0, 0, 60, 30] }
+	try {
+		expect(() => configuredProjectRules(stack.servicePath, join(stack.directory, 'missing.json'))).toThrow()
+		expect(() => configuredProjectRules(stack.servicePath, import.meta.path)).toThrow()
+		serviceStore.seedGroups(parseGroups([group]))
+		pluginStore.record({ threadId: 'T-one', messageId: 'one', kind: 'start', atMs: nowMs - 140 * 60000 }, undefined, { schemaVersion: 2, projectSlug: 'studio' })
+		pluginStore.recordEndIfStarted({ threadId: 'T-one', messageId: 'one', kind: 'end', status: 'done', atMs: nowMs - 30 * 60000 })
+		await sync.runNow()
+		const status = (track: 'work' | 'play') => readWorkHoursStatus({ client, tokenProvider, track, store: pluginStore, trackingGap: () => undefined, now: () => nowMs })
+		expect(await status('work')).toContain('WARNING: 5m over the limit')
+		expect(await readWorkPlan({ client, tokenProvider, date: '2026-09-06' })).toContain('Off · 1h 00m · 30m')
+		const play = { ...group, track: 'play', limit: 'soft', dates: { '2026-08-31': 0 } }
+		await client.saveGroup(token, { revision: 1, index: 0, group: play })
+		serviceStore.seedGroups(parseGroups([group]))
+		expect(await status('play')).toContain('Reminder: 2h 05m over the limit')
+		expect(await status('work')).not.toContain('Studio')
+		await client.saveGroup(token, { revision: 2, index: 0, group: { ...play, archived: true } })
+		expect((await client.fetchTrackSummary(token, 'play')).daily.worked_minutes).toBe(0)
+		expect((await client.fetchTrackSummary(token, 'all')).daily.worked_minutes).toBe(125)
+	} finally { await stack.close() }
+})
 
 test('thread settings recalculate linked history, preserve overlap and raw evidence, and follow a thread across installations', async () => {
 	const stack = createLocalStack()

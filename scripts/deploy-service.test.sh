@@ -16,7 +16,7 @@ mkdir -p "$release/service" "$release/config" "$release/scripts" "$release/.kama
 printf 'const DATABASE_VERSION = 4\n' > "$release/service/store.ts"
 # Leave more than a pipe buffer after the match to exercise early reader exit.
 printf '// %262144s\n' '' >> "$release/service/store.ts"
-cp "$project_root/config/deploy.service.yml" "$release/config/deploy.service.yml"
+sed '/cmd: --groups/d' "$project_root/config/deploy.service.yml" > "$release/config/deploy.service.yml"
 cp "$project_root/scripts/check-service-runtime.ts" "$release/scripts/check-service-runtime.ts"
 git -C "$release" init -q
 git -C "$release" config user.name test
@@ -25,6 +25,7 @@ git -C "$release" config commit.gpgsign false
 git -C "$release" add .
 git -C "$release" commit -qm prior
 prior="$(git -C "$release" rev-parse HEAD)"
+cp "$project_root/config/deploy.service.yml" "$release/config/deploy.service.yml"
 printf '// candidate\n' >> "$release/service/store.ts"
 git -C "$release" add .
 git -C "$release" commit -qm candidate
@@ -238,6 +239,8 @@ case "$command" in
 	*".Mounts"*) [[ "$command" == *"--arg source '/srv/example-cukup-data'"* ]] ;;
 	*"sha256sum"*) printf '%s\n' "$(printf 'c%.0s' {1..64})" ;;
 	*"SELECT name FROM sqlite_schema"*) ;;
+	*".Config.Cmd"*) printf '%s\n' "${TEST_COMMAND:-[\"--groups\"]}" ;;
+	*"SELECT count(*) FROM project_groups"*) printf '%s\n' "${TEST_GROUP_ROWS:-1}" ;;
 	*"ATTACH DATABASE"*) printf '4\nok\n0\n0\n0\n0\n' ;;
 	*"PRAGMA user_version"*) printf '4\nok\n' ;;
 	*"systemctl start cukup-backup.service"*) printf 'test-backup\n' ;;
@@ -438,6 +441,17 @@ assert_absent 'systemctl start cukup-backup.service' "$root/ssh.log"
 for mode in preflight deploy; do
 	: > "$root/kamal.log"
 	: > "$root/ssh.log"
+	printf candidate > "$root/running-state"
+	for control in 'TEST_COMMAND=[]' 'TEST_GROUP_ROWS=0'; do
+		if (export "$control"; run_operator "$root/groups-$mode" "$mode") 2> "$root/groups-current-stderr"; then
+			printf 'inactive groups passed %s: %s\n' "$mode" "$control" >&2
+			exit 1
+		fi
+		grep -Fq 'phase: current-database' "$root/groups-current-stderr"
+	done
+	run_operator "$root/grouped-current-$mode" "$mode"
+	grep -Fq 'success-no-mutation' "$root/grouped-current-$mode"
+	rm -f "$root/running-state"
 	TEST_PRIOR_WORK_PROJECTS_ENTRY=CUKUP_WORK_PROJECTS=client-portal,docs \
 	TEST_PRIOR_WEBHOOK_ENTRY=CUKUP_SIDEVIEW_WEBHOOK=legacy-fixture \
 		run_operator "$root/same-sha-$mode-summary" "$mode" "$prior"
@@ -655,6 +669,10 @@ for (const table of ["auth_tokens", "source_owners", "events", "target_overrides
   db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY); INSERT INTO ${table} VALUES ("preserved")`);
 }
 db.exec("PRAGMA user_version = 4");
+if (process.argv[2] === "populated") {
+  db.exec("CREATE TABLE project_groups (singleton INTEGER PRIMARY KEY, revision INTEGER, body TEXT)");
+  db.query("INSERT INTO project_groups VALUES (1, 3, ?)").run(JSON.stringify([{ name: "Edited", track: "work", projects: [] }]));
+}
 if (process.argv[2] !== "legacy") {
   db.exec(`
     CREATE TABLE thread_counting_schema (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL);
@@ -672,6 +690,9 @@ db.close();
 ' "$root/sqlite/pre.sqlite" "$kind"
 	cp "$root/sqlite/pre.sqlite" "$root/sqlite/candidate.sqlite"
 	cp "$root/sqlite/pre.sqlite" "$root/sqlite/rollback.sqlite"
+	if [[ "$kind" != populated ]]; then
+		mutate_counting_fixture candidate "CREATE TABLE project_groups (singleton INTEGER PRIMARY KEY, revision INTEGER, body TEXT); INSERT INTO project_groups VALUES (1, 1, '[{\"name\":\"Initial\",\"track\":\"work\",\"projects\":[]}]')"
+	fi
 }
 
 mutate_counting_fixture() {
@@ -696,8 +717,17 @@ for kind in legacy empty populated partial; do
 	grep -Fq 'failed-and-rolled-back' "$root/counting-rollback-summary"
 done
 
+reset_counting_fixture legacy
+mutate_counting_fixture candidate 'DROP TABLE project_groups'
+if TEST_SQLITE_DIRECTORY="$root/sqlite" run_operator "$root/groups-missing" deploy 2> "$root/groups-stderr"; then exit 1; fi
+grep -Fq 'failed-and-rolled-back' "$root/groups-missing"
+reset_counting_fixture populated
+if TEST_COMMAND='[]' TEST_SQLITE_DIRECTORY="$root/sqlite" run_operator "$root/groups-command" deploy 2> "$root/groups-stderr"; then exit 1; fi
+grep -Fq 'failed-and-rolled-back' "$root/groups-command"
+
 # New rows are allowed; existing settings, links, and the marker must survive.
 reset_counting_fixture populated
+mutate_counting_fixture candidate "UPDATE project_groups SET revision = 4, body = json_set(body, '\$[0].name', 'Renamed')"
 mutate_counting_fixture candidate 'INSERT INTO thread_counting VALUES ("new-thread", "normal"); INSERT INTO session_threads VALUES ("new-source", "new-session", "new-thread")'
 TEST_SQLITE_DIRECTORY="$root/sqlite" run_operator "$root/counting-added-summary" deploy
 grep -Fq 'success' "$root/counting-added-summary"
@@ -710,6 +740,9 @@ grep -Fq 'success' "$root/counting-first-summary"
 
 for mutation in \
 	'DELETE FROM thread_counting' \
+	'DELETE FROM project_groups' \
+	'UPDATE project_groups SET revision = 1' \
+	"UPDATE project_groups SET body = json_set(body, '\$[0].name', 'Reset')" \
 	'UPDATE thread_counting SET mode = "normal"' \
 	'DELETE FROM session_threads' \
 	'UPDATE session_threads SET thread_key = "changed-thread"' \
