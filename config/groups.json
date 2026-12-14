@@ -1,0 +1,7 @@
+[
+	{ "name": "BTA", "track": "work", "projects": ["bta", "bta-notes"], "archived": true },
+	{
+		"name": "Nakhoda", "track": "work", "projects": ["nakhoda"],
+		"limit": "hard", "minutes": [120, 120, 120, 120, 120, 120, 120]
+	}
+]

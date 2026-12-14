@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import { configuredProjectRules, parseGroups } from '../groups.ts'
+import { renderDashboardContent } from './render.ts'
+import { preserveReportAsStale } from './controller.ts'
 import type { AttributedStoredWorkEvent, StoredWorkEvent } from '../types.ts'
 import {
 	availableDashboardLabels,
@@ -197,6 +200,108 @@ describe('dashboard selection validation', () => {
 			},
 		]) {
 			expect(parseDashboardSelection(invalid, labels)).toBeUndefined()
+		}
+	})
+})
+
+describe('project groups', () => {
+	const selection: DashboardSelection = { projects: [], executors: [], range: { preset: 7 } }
+	test('merges overlapping active groups in Work', () => {
+		const rules = parseGroups([
+			{ name: 'BTA', track: 'work', projects: ['bta', 'bta-notes'] },
+			{ name: 'Nakhoda', track: 'work', projects: ['nakhoda'] },
+		])
+		const { store, events } = fixture()
+		for (const event of events) {
+			if (event.sourceInstance === 'source-a') event.projectSlug = 'bta'
+			if (event.sourceInstance === 'source-b') event.projectSlug = 'bta-notes'
+			if (event.sourceInstance === 'source-c') event.projectSlug = 'nakhoda'
+		}
+		const work = buildDashboardReport(store, { ...selection, track: 'work' }, now, rules)
+		expect(work.available_projects).toEqual(['bta', 'bta-notes', 'nakhoda'])
+		expect(work.groups).toMatchObject({ data: [
+			{ name: 'BTA', archived: false, today: 105 },
+			{ name: 'Nakhoda', archived: false, projects: ['nakhoda'], today: 45 },
+		] })
+		expect(work.overall).toMatchObject({ data: { today: { worked_minutes: 105 } } })
+	})
+
+	test('warns only after the daily hard limit and keeps counting on weekends', () => {
+		const rules = configuredProjectRules(`${import.meta.dir}/../../config/cukup.sqlite`)
+		const sunday = now - 24 * 60 * minute
+		for (const minutes of [120, 121]) {
+			const { store, events } = fixture()
+			events.push(...session({
+				index: 5, source: 'weekend', executor: 'amp-orb', project: 'nakhoda',
+				start: sunday - minutes * minute, end: sunday - 15 * minute,
+			}))
+			const report = buildDashboardReport(store, selection, sunday, rules)
+			const overview = renderDashboardContent(report, selection)
+			expect(overview).toContain('Nakhoda · Hard limit')
+			if (minutes === 120) expect(overview).not.toContain('group-warning')
+			else expect(overview).toContain('2h 1m · Limit 2h 0m<strong class="group-warning">Warning: 1m over the limit</strong>')
+		}
+	})
+
+	test('shows an empty group without matching projects by name', () => {
+		const rules = parseGroups([{ name: 'alpha', track: 'work', projects: [] }])
+		const work = buildDashboardReport(fixture().store, { ...selection, track: 'work' }, now, rules)
+		expect(work.available_projects).toEqual([])
+		expect(renderDashboardContent(work, { ...selection, track: 'work' })).toContain('No projects assigned yet')
+	})
+
+	test('keeps archived activity in All and History without moving it to Play', () => {
+		const rules = configuredProjectRules(`${import.meta.dir}/../../config/cukup.sqlite`)
+		const { store, events } = fixture()
+		for (const event of events) {
+			if (event.sourceInstance === 'source-a') event.projectSlug = 'bta'
+			if (event.sourceInstance === 'source-b') event.projectSlug = 'bta-notes'
+			if (event.sourceInstance === 'source-c') event.projectSlug = 'nakhoda'
+		}
+		const all = buildDashboardReport(store, selection, now, rules)
+		expect(all.groups).toMatchObject({ data: [
+			{ name: 'BTA', archived: true, range: 105, schedule: [] },
+			{ name: 'Nakhoda', archived: false, range: 45, today_limit: 120 },
+		] })
+		expect(all.overall).toMatchObject({ data: { today: { worked_minutes: 105 } } })
+		expect(renderDashboardContent(all, selection)).not.toContain('BTA')
+		expect(renderDashboardContent(all, selection, false, false, { page: 'schedule', history: { view: 'calendar' } })).not.toContain('BTA')
+		expect(renderDashboardContent(all, selection, false, false, { page: 'history', history: { view: 'calendar' } })).toContain('BTA · Archived')
+		const stale = renderDashboardContent(preserveReportAsStale(all), { ...selection, range: { preset: 90 } }, false, false, { page: 'history', history: { view: 'calendar' } })
+		expect(stale).toContain('2026-08-25<span class="group-range">to 2026-08-31</span>')
+		expect(stale).not.toContain('Selected range')
+		for (const [track, minutes] of [['work', 45], ['play', 0]] as const) {
+			const report = buildDashboardReport(store, { ...selection, track }, now, rules)
+			expect(report.timeline).toMatchObject({ data: { minutes } })
+			expect(report.overall).toMatchObject({ data: { today: { worked_minutes: minutes } } })
+		}
+	})
+
+	test('compares independent unions and applies exact dates before the weekly pattern', () => {
+		const { store } = fixture(new Map([['2026-08-31', 0]]))
+		const rules = parseGroups([
+			{ name: 'A', track: 'work', projects: ['alpha'], limit: 'hard', minutes: [100, 20, 0, 0, 0, 0, 0], dates: { '2026-09-01': 0, '2026-09-05': 50 } },
+			{ name: 'B', track: 'work', projects: ['beta'], limit: 'soft', minutes: [40, 0, 0, 0, 0, 0, 70] },
+		])
+		const report = buildDashboardReport(store, { ...selection, projects: ['beta'] }, now, rules)
+		expect(report.groups).toMatchObject({ data: [
+			{ today: 105, today_limit: 100, week_limit: 150 },
+			{ today: 45, today_limit: 40, week_limit: 110 },
+		] })
+		const overview = renderDashboardContent(report, selection)
+		expect(overview).toContain('1h 45m · Limit 1h 40m<strong class="group-warning">Warning: 5m over the limit</strong>')
+		expect(overview).toContain('45m · Limit 40m<span class="group-reminder">Reminder: 5m over the limit</span>')
+		const saturday = buildDashboardReport(store, selection, now + 5 * 86_400_000, rules)
+		expect(saturday.groups).toMatchObject({ data: [{ today_limit: 50, week: 105 }, { today_limit: 0, week: 45 }] })
+		const sunday = buildDashboardReport(store, selection, now + 6 * 86_400_000, rules)
+		expect(sunday.groups).toMatchObject({ data: [{ today_limit: 0 }, { today_limit: 70 }] })
+	})
+
+	test('rejects conflicting project ownership and invalid schedules', () => {
+		const group = { name: 'A', track: 'work', projects: ['alpha'], limit: 'hard', minutes: [0, 0, 0, 0, 0, 0, 1] }
+		expect(() => parseGroups([group, { ...group, name: 'B', archived: true }])).toThrow('only once')
+		for (const invalid of [{ minutes: [1] }, { dates: { '2026-02-29': 0 } }, { dates: { '2026-08-31': -1 } }, { limit: 'invalid' }]) {
+			expect(() => parseGroups([{ ...group, ...invalid }])).toThrow('Group 1')
 		}
 	})
 })

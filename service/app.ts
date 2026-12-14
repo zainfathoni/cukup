@@ -1,6 +1,7 @@
 import { summarizeWork } from './aggregation.ts'
 import { isBearerToken, type OidcVerifier } from './auth.ts'
 import { SERVICE_TIMEZONE } from './config.ts'
+import type { ProjectRules } from './groups.ts'
 import type { DashboardBackend } from './dashboard/backend.ts'
 import { EXPLAINER_ROUTES } from './dashboard/explainer.ts'
 import { buildTrackSummary, buildWorkPlan } from './dashboard/report-builder.ts'
@@ -32,7 +33,7 @@ type AppOptions = {
 	trustTlsProxy?: boolean
 	fleetHostnames?: ReadonlySet<string>
 	preferredNewEventSchemaVersion?: 1 | 2
-	workProjects?: ReadonlySet<string>
+	workProjects?: ProjectRules
 	apiHostname: string
 	dashboardHostname: string
 	dashboard?: Pick<DashboardBackend, 'fetch'>
@@ -123,17 +124,35 @@ async function authenticatedResponse(
 	now: () => number,
 	fleetHostnames: ReadonlySet<string>,
 	preferredNewEventSchemaVersion: 1 | 2,
-	workProjects: ReadonlySet<string> | undefined,
+	workProjects: ProjectRules | undefined,
 ): Promise<Response> {
 	if (url.pathname === '/v1/time') {
 		return request.method === 'GET'
 			? json({ server_time: new Date(now()).toISOString() })
 			: json({ error: 'method_not_allowed' }, 405, { allow: 'GET' })
 	}
+	if (url.pathname === '/v1/groups') {
+		const settings = store.groupSettings()
+		if (!settings) return json({ error: 'groups_not_enabled' }, 404)
+		if (request.method === 'GET') return json({ revision: settings.revision, groups: settings.groups })
+		if (request.method !== 'PUT') return json({ error: 'method_not_allowed' }, 405, { allow: 'GET, PUT' })
+		if (!isJsonRequest(request)) return json({ error: 'unsupported_media_type' }, 415)
+		const body = await requestBody(request)
+		if (body.outcome !== 'valid') return json({ error: 'invalid_request' }, body.outcome === 'too_large' ? 413 : 400)
+		const result = store.saveGroup(body.value)
+		return json(result, result.status)
+	}
+	const acceptsGroups = request.headers.get('Cukup-Groups') === '1'
 	if (url.pathname === '/v1/summary') {
 		if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, { allow: 'GET' })
+		workProjects = store.groupSettings() ?? workProjects
 		if (!url.searchParams.has('track')) {
-			return json(summarizeWork(store.events(), now(), undefined, store.targetOverrides()))
+			const nowMs = now()
+			const global = summarizeWork(store.events(), nowMs, undefined, store.targetOverrides())
+			if (acceptsGroups && workProjects && 'groups' in workProjects) {
+				return json({ ...global, groups: buildTrackSummary(store, 'all', nowMs, workProjects).groups })
+			}
+			return json(global)
 		}
 		const track = url.searchParams.get('track')
 		const includeTimeline = url.searchParams.get('timeline') === '1'
@@ -142,7 +161,7 @@ async function authenticatedResponse(
 			url.searchParams.size !== (includeTimeline ? 2 : 1)
 		) return json({ error: 'invalid_request' }, 400)
 		const nowMs = now()
-		const summary = buildTrackSummary(store, track, nowMs, workProjects, includeTimeline)
+		const summary = buildTrackSummary(store, track, nowMs, workProjects, includeTimeline, acceptsGroups)
 		return json({
 			schema_version: 1,
 			track,
@@ -150,6 +169,7 @@ async function authenticatedResponse(
 			as_of: new Date(nowMs).toISOString(),
 			daily: summary.today,
 			weekly: summary.week,
+			groups: summary.groups,
 			daily_activity: summary.daily_activity,
 			workweek: summary.workweek,
 		})
@@ -161,6 +181,14 @@ async function authenticatedResponse(
 			? buildWorkPlan(week, store.targetOverrides())
 			: undefined
 		if (!plan) return json({ error: 'invalid_request' }, 400)
+		const settings = acceptsGroups && store.groupSettings()
+		if (settings) return json({
+			schema_version: 1, track: 'work', timezone: SERVICE_TIMEZONE, as_of: new Date(now()).toISOString(),
+			week: plan.week, start_date: plan.start_date, end_date: plan.end_date,
+			groups: settings.groups.filter(g => !g.archived && g.track === 'work').map(g => ({
+				name: g.name, limit: g.limit, minutes: g.minutes?.map((n, i) => g.dates?.[plan.days[i]!.date] ?? n),
+			})),
+		})
 		return json({
 			schema_version: 1,
 			track: 'work',
@@ -194,6 +222,7 @@ async function authenticatedResponse(
 		return json({ linked: sessions.length })
 	}
 	if (url.pathname.startsWith('/v1/target-overrides/')) {
+		if (store.groupSettings()) return json({ error: 'use_group_settings' }, 409)
 		const date = parseTargetOverrideDate(url.pathname.slice('/v1/target-overrides/'.length))
 		if (date === undefined || url.search !== '') return json({ error: 'invalid_request' }, 400)
 		if (request.method === 'DELETE') {

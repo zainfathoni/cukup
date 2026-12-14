@@ -281,6 +281,16 @@ describe('dashboard rendering', () => {
 		expect(html).toContain('<p class="verdict-caption">3h 4m over the upper limit</p>')
 	})
 
+	test('keeps selected projects and executors removable after they leave the track', () => {
+		const report = { ...mockDashboardReport, available_projects: ['studio'], available_executors: [] }
+		const html = renderDashboardContent(report, { ...selection, projects: ['studio', 'old'], executors: ['old-machine'] }, false, false, activity)
+		for (const value of ['old', 'old-machine']) {
+			expect(html).toContain(`value="${value}" checked`)
+			expect(html).toContain(`${value} · Unavailable here. Uncheck to remove.`)
+		}
+		expect(html).not.toContain('studio · Unavailable')
+	})
+
 	test('renders native keyboard controls and keeps filter state out of resource URLs', () => {
 		const selected: DashboardSelection = {
 			projects: ['cukup'],

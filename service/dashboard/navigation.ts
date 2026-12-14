@@ -2,9 +2,9 @@ import { sameIsoWeek, type DashboardSelection } from './report.ts'
 
 export const dashboardPages = {
 	overview: { path: '/app', label: 'Overview', description: 'Today and this week, at a glance.' },
-	history: { path: '/app/history', label: 'History', description: 'Daily patterns and weekly goals over time.' },
+	history: { path: '/app/history', label: 'History', description: 'Daily activity over time.' },
 	activity: { path: '/app/activity', label: 'Activity', description: 'Inspect a day and the activity behind its total.' },
-	schedule: { path: '/app/schedule', label: 'Schedule', description: 'Days off and half-days adjust your Work goals.' },
+	schedule: { path: '/app/schedule', label: 'Schedule', description: 'Review workdays and days off.' },
 } as const
 
 export type DashboardPage = keyof typeof dashboardPages

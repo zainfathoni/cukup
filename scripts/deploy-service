@@ -259,15 +259,29 @@ verify_database() {
 	[[ "$output" == $'4\nok' ]]
 }
 
+verify_groups() {
+	local container="$1"
+	[[ "$container" =~ ^[0-9a-f]{64}$ ]] || return 1
+	[[ "$(remote "docker inspect '$container' --format '{{json .Config.Cmd}}'")" == '["--groups"]' ]] || return 1
+	[[ "$(remote "sudo -n sqlite3 -readonly '$CUKUP_DATA_DIRECTORY/cukup.sqlite' \"SELECT count(*) FROM project_groups WHERE singleton = 1 AND revision >= 1 AND json_array_length(body) > 0;\"")" == 1 ]]
+}
+
 verify_preservation() {
 	local output tables table columns extension_checks="" expected=$'4\nok\n0\n0\n0\n0'
 	[[ "$backup_base" =~ ^[0-9A-Za-z-]+$ ]] || return 1
-	# Older v4 backups have no counting extension. Discover tables before preparing
+	# Older v4 backups have no extensions. Discover tables before preparing
 	# SQL: SQLite resolves even an unselected CASE branch's table references.
-	tables="$(remote "sudo -n sqlite3 -readonly '$CUKUP_BACKUP_DIRECTORY/$backup_base.sqlite' \"SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_counting_schema', 'thread_counting', 'session_threads') ORDER BY name;\"" 2>/dev/null)" || return 1
+	tables="$(remote "sudo -n sqlite3 -readonly '$CUKUP_BACKUP_DIRECTORY/$backup_base.sqlite' \"SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_counting_schema', 'thread_counting', 'session_threads', 'project_groups') ORDER BY name;\"" 2>/dev/null)" || return 1
 	while IFS= read -r table; do
 		case "$table" in
 			'') continue ;;
+			project_groups)
+				# Edits during rollout increment the revision. Equal revisions must match exactly.
+				extension_checks+="SELECT EXISTS(SELECT 1 FROM pre.project_groups p WHERE NOT EXISTS (
+					SELECT 1 FROM main.project_groups g WHERE g.singleton = p.singleton AND
+					(g.revision > p.revision OR (g.revision = p.revision AND g.body = p.body))));"
+				expected+=$'\n0'
+				continue ;;
 			thread_counting_schema) columns='singleton, version' ;;
 			thread_counting) columns='thread_key, mode' ;;
 			session_threads) columns='source_instance, session_id, thread_key' ;;
@@ -534,6 +548,7 @@ rollback_if_needed() {
 	verify_live_runtime "$id" "$prior_version" >/dev/null 2>&1 || rollback_ok=0
 	verify_service >/dev/null 2>&1 || rollback_ok=0
 	verify_database >/dev/null 2>&1 || rollback_ok=0
+	if (( prior_groups )); then verify_groups "$id" >/dev/null 2>&1 || rollback_ok=0; fi
 	verify_preservation >/dev/null 2>&1 || rollback_ok=0
 	(( rollback_ok ))
 }
@@ -602,6 +617,7 @@ prior_version="${prior_name#cukup-service-web-}"
 [[ "$prior_container" =~ ^[0-9a-f]{64}$ ]]
 [[ "$prior_name" == "cukup-service-web-$prior_version" ]]
 prior_revision="$prior_version"
+prior_groups=0
 if [[ -n "$cutover" ]]; then
 	[[ "$prior_container" == "$cutover_container" && "$prior_version" == "$cutover_prior" ]]
 	verify_cutover_baseline
@@ -618,6 +634,11 @@ if [[ -z "$cutover" ]]; then
 	phase="prior-source"
 	git -C "$release_root" merge-base --is-ancestor "$prior_revision" "$candidate"
 	git -C "$release_root" grep -Eq '^const DATABASE_VERSION = 4$' "$prior_revision" -- service/store.ts
+	if git -C "$release_root" grep -Eq '^[[:space:]]+cmd: --groups$' "$prior_revision" -- config/deploy.service.yml; then
+		prior_groups=1
+	else
+		[[ $? == 1 ]] || exit 1
+	fi
 fi
 phase="prior-runtime-hash"
 prior_runtime_hash="$(runtime_hash "$prior_container")"
@@ -634,6 +655,7 @@ phase="current-runtime"
 verify_live_runtime "$prior_container" "$prior_version"
 phase="current-database"
 verify_database
+if (( prior_groups )); then verify_groups "$prior_container"; fi
 phase="current-service"
 verify_service
 
@@ -691,6 +713,7 @@ remote "docker image inspect '$prior_image'" >/dev/null
 verify_live_runtime "$post_container" "$candidate"
 verify_service
 verify_database
+verify_groups "$post_container"
 verify_preservation
 
 mutation_started=0

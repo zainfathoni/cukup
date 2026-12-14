@@ -52,6 +52,9 @@ triggers=$(sed -n '/^  push:$/,/^$/p' "$publish")
 grep -Fxq '      - main' <<< "$triggers"
 grep -Fxq '    paths:' <<< "$triggers"
 grep -Fxq '      - .github/workflows/publish-service.yml' <<< "$triggers"
+grep -Fxq '      - config/groups.json' <<< "$triggers"
+grep -Fxq 'COPY config/groups.json ./groups.json' "$project_root/Dockerfile.service"
+grep -Fxq '    cmd: --groups' "$project_root/config/deploy.service.yml"
 grep -Fxq '      - service/**' <<< "$triggers"
 if grep -Eq '^      - (docs/|README\.md$)' <<< "$triggers"; then
 	printf 'documentation outside the image inputs must not trigger publication\n' >&2

@@ -19,6 +19,7 @@
 !/.amp/*.yaml
 !/.github/**/*.yml
 !/config/*.yml
+!/config/groups.json
 !/docs/**/*.md
 !/docs/**/*.png
 !/experimental/**/*.json

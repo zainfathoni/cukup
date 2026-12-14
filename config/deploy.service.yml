@@ -3,6 +3,7 @@ image: <%= ENV.fetch("CUKUP_IMAGE") %>
 
 servers:
   web:
+    cmd: --groups
     hosts:
       - <%= ENV.fetch("CUKUP_DEPLOY_HOST") %>
     options:

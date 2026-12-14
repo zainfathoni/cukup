@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite'
+import { parseGroups, type ProjectGroups } from './groups.ts'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { generateBearerToken, hashBearerToken, type IssuedToken } from './auth.ts'
@@ -104,6 +105,9 @@ export class ServiceStore {
 		try {
 			this.#migrate()
 			this.#migrateThreadCounting()
+			this.#database.exec(`CREATE TABLE IF NOT EXISTS project_groups (
+				singleton INTEGER PRIMARY KEY CHECK (singleton = 1), revision INTEGER NOT NULL, body TEXT NOT NULL
+			)`)
 		} catch (error) {
 			this.#database.close()
 			throw error
@@ -382,6 +386,37 @@ export class ServiceStore {
 			return { outcome: 'accepted', receivedAt }
 		})
 		return ingest.immediate()
+	}
+
+	seedGroups(rules: ProjectGroups): void {
+		this.#database.query('INSERT OR IGNORE INTO project_groups VALUES (1, 1, ?)').run(JSON.stringify(rules.groups))
+	}
+
+	groupSettings() {
+		const row = this.#database.query<{ revision: number; body: string }, []>(
+			'SELECT revision, body FROM project_groups WHERE singleton = 1',
+		).get()
+		return row ? { revision: row.revision, ...parseGroups(JSON.parse(row.body)) } : undefined
+	}
+
+	saveGroup(change: unknown) {
+		const current = this.groupSettings()
+		if (!current || !change || typeof change !== 'object' || !('revision' in change) ||
+			!('index' in change) || !('group' in change) || typeof change.index !== 'number' ||
+			!Number.isInteger(change.index) || change.index < 0 || change.index > current.groups.length) {
+			return { error: 'Invalid group change.', status: 400 } as const
+		}
+		const next: unknown[] = current.groups
+		next[change.index] = change.group
+		try { parseGroups(next) } catch (error) {
+			return { error: (error as Error).message, status: 400 } as const
+		}
+		if (change.revision !== current.revision || !this.#database.query(
+			'UPDATE project_groups SET body = ?, revision = revision + 1 WHERE revision = ?',
+		).run(JSON.stringify(next), current.revision).changes) {
+			return { error: 'Groups changed. Reload the latest settings before you edit.', status: 409 } as const
+		}
+		return { status: 200, revision: current.revision + 1 } as const
 	}
 
 	countingMode(threadKey: string): CountingMode {

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from '../app.ts'
+import { parseGroups } from '../groups.ts'
 import type { DashboardConfiguration } from '../config.ts'
 import { ServiceLogger } from '../logger.ts'
 import { ServiceStore } from '../store.ts'
@@ -108,6 +109,46 @@ async function dashboardSession(app: ReturnType<typeof createApp>): Promise<stri
 }
 
 describe('host and authentication boundaries', () => {
+	test('older Amp clients still receive v1 periods and seven plan days after groups activate', async () => {
+		const { app, store, token } = fixture()
+		try {
+			store.seedGroups(parseGroups([{ name: 'Studio', projects: ['studio'], track: 'work' }]))
+			const read = async (path: string) => (await app.fetch(request('api.cukup.dev', path, {
+				headers: { authorization: `Bearer ${token}` },
+			}))).json()
+			for (const track of ['work', 'play', 'all']) {
+				const period = { status: track === 'work' ? 'UNDER' : 'WITHIN', worked_minutes: 0, target_minutes: expect.any(Number), difference_minutes: expect.any(Number) }
+				const summary = await read(`/v1/summary?track=${track}&timeline=1`)
+				expect(summary).toMatchObject({ track, daily: period, weekly: period })
+				expect(summary).not.toHaveProperty('groups')
+				if (track === 'work') expect(summary.workweek).toBe('00000')
+				else expect(summary.daily.upper_limit_minutes).toBeNumber()
+			}
+			expect((await read('/v1/work-plan?week=2026-08-31')).days).toHaveLength(7)
+		} finally { store.close() }
+	})
+	test('the group editor requires a session, same origin and the current revision', async () => {
+		const { app, store, token } = fixture()
+		store.seedGroups(parseGroups([{ name: 'Studio', projects: ['studio'], track: 'work' }]))
+		const path = '/app/groups'
+		expect((await app.fetch(request('cukup.dev', path))).status).toBe(303)
+		const cookie = await dashboardSession(app)
+		const get = (url: string) => app.fetch(request('cukup.dev', url, { headers: { cookie } }))
+		expect(await (await get(path)).text()).toContain('Edit Studio')
+		const post = (origin: string) => app.fetch(request('cukup.dev', path, {
+			method: 'POST', headers: { cookie, origin }, body: new URLSearchParams({
+				revision: '1', index: '0', name: 'Studio', track: 'play', projects: 'studio', limit: 'soft',
+				Mon: '0', Tue: '0', Wed: '0', Thu: '0', Fri: '0', Sat: '30', Sun: '60', dates: '2026-09-06 0',
+			}),
+		}))
+		expect((await post('https://example.com')).status).toBe(400)
+		expect((await post('https://cukup.dev')).status).toBe(303)
+		expect((await post('https://cukup.dev')).status).toBe(409)
+		const api = await app.fetch(request('api.cukup.dev', '/v1/groups', { headers: { authorization: `Bearer ${token}` } }))
+		expect(await api.json()).toMatchObject({ revision: 2, groups: [{ track: 'play', dates: { '2026-09-06': 0 } }] })
+		expect(await (await get('/app?track=play')).text()).toContain('Studio · Soft limit')
+		store.close()
+	})
 	test('dispatches exact original hosts first and fails unknown or cross-host routes closed', async () => {
 		const value = fixture()
 		expect((await value.app.fetch(request('api.cukup.dev', '/healthz'))).status).toBe(200)

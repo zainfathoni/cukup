@@ -26,7 +26,7 @@ Run these commands only for a fresh install, from a clean source checkout. Keep 
 
 To record project attribution for new turns, set `CUKUP_NEW_TURN_EVENT_SCHEMA_VERSION=2` in the service environment file. If you use local Amp executors, also set `CUKUP_FLEET_HOSTNAMES` to a comma-separated list of their exact OS hostnames. The service rejects the executor profile of a local machine that is not on this list. This blocks sync for that machine.
 
-Set `CUKUP_WORK_PROJECTS` in the same file to the exact Amp project slugs that count as Work, separated by commas. For example, use `CUKUP_WORK_PROJECTS=client-portal,documentation`. If unset or blank, no project counts as Work. All other projects and Unassigned count as Play. Recreate the container with the updated environment file to change the list. Reports apply the new list to past and future turns without rewriting stored data.
+For separate schedules and limits, use [project groups](#project-groups). Otherwise, set `CUKUP_WORK_PROJECTS` in the same file to the exact Amp project slugs that count as Work, separated by commas. For example, use `CUKUP_WORK_PROJECTS=client-portal,documentation`. If unset or blank, no project counts as Work. All other projects and Unassigned count as Play. Recreate the container with the updated environment file to change the list. Reports apply the new list to past and future turns without rewriting stored data.
 
 ```sh
 umask 077
@@ -112,3 +112,32 @@ tar -C "$backup_dir" -cf - "$snapshot" "${snapshot%.sqlite}.json" |
 ```
 
 Restore checks the backup metadata and checksum before it writes the new database. Do not use `--replace` for this test. Start an isolated container like in step 2 with `cukup-recovery`, the **same** private environment file, a different container name, and `-p 127.0.0.1:3001:3000` instead of port 3000. Check the restored API locally on the server by sending `Host: api.cukup.example.com` and `X-Forwarded-Proto: https` to that loopback port. Verify that the saved activity and existing machine token still work. For a complete recovery drill on a disposable install, switch Caddy to the restored container, verify dashboard totals, and sync a new turn. Do not point production traffic at a recovery drill. Keep the original volume until you confirm recovery.
+
+## Project groups
+
+To enable groups, put `groups.json` next to the SQLite database (`/var/lib/cukup/groups.json` in the container) and restart the service once. The service checks the file and saves the groups in SQLite. If the file has an error, startup stops. After the import, the service ignores the file and `CUKUP_WORK_PROJECTS`.
+
+Select **Edit groups** on Overview, History or Schedule. Select an existing group or **New group**. In Amp, ask Cukup to change the group with `work_hours_groups`. Check the old and new settings before you approve. Both editors use the same database. If someone saves a change while you edit, reload the settings and apply your change again.
+
+This example uses fictional projects. The first group takes Wednesday off on one date. The second works on Saturdays and one Sunday.
+
+```json
+[
+  {
+    "name": "Lantern Garden", "track": "work", "projects": ["lantern-garden"],
+    "limit": "hard", "minutes": [210, 300, 300, 300, 300, 0, 0],
+    "dates": { "2026-09-02": 0 }
+  },
+  {
+    "name": "Paper Kite", "track": "work", "projects": ["paper-kite"],
+    "limit": "soft", "minutes": [90, 0, 0, 0, 0, 120, 0],
+    "dates": { "2026-09-06": 60 }
+  }
+]
+```
+
+Give each group a unique name and a `work` or `play` track. Use each exact project slug once. Unlisted projects and Unassigned stay in Play. Set `archived` to `true` to keep a group in **History → All** and remove it from both active tracks. Group assignments apply to all dates. They do not change stored events or thread counting.
+
+Enter one limit in whole minutes (0 to 1440) for each day, Monday through Sunday. Zero means a day off. An entry in `dates` replaces that day's limit in Jakarta time. Omit `limit`, `minutes`, and `dates` together for a group without a limit.
+
+Overview and Amp status compare each group's time with its daily limit and the sum of this week's limits. A hard limit gives a firm warning. A soft limit gives a reminder. Neither stops the count. Schedule shows the current week. Tracks have no targets. Use group exceptions for days off. The service rejects changes to the old shared schedule.

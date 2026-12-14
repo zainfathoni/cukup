@@ -1,7 +1,7 @@
 import type { TokenProvider } from './auth.ts'
 import { TokenProviderError } from './auth.ts'
 import { ServiceRequestError, type CukupServiceClient } from './protocol.ts'
-import { MAX_CLIENT_CLOCK_SKEW_MS, type SummaryPeriod, type LimitPeriod, type Track, type TrackSummary, type WorkPlan, type WorkPlanDay } from './protocol.ts'
+import { MAX_CLIENT_CLOCK_SKEW_MS, type SummaryPeriod, type Track, type TrackSummary, type WorkPlan, type WorkPlanDay } from './protocol.ts'
 import type { CachedSummary, OutboxCounts, PersistedSyncState, TrackingGap, WorkHoursStore } from './store.ts'
 import { formatMinutes, jakartaDateString, jakartaDayBounds } from './tracker.ts'
 
@@ -42,6 +42,7 @@ export async function readWorkHoursStatus(input: {
 				...(trackingGap ? [formatTrackingGap(trackingGap)] : []),
 				formatTrackPeriod('Today', summary.daily),
 				formatTrackPeriod('Week', summary.weekly),
+				...groupLines(summary.groups),
 			].join('\n')
 		} else {
 			cache = input.store.cachedSummary()
@@ -60,7 +61,7 @@ export async function readWorkHoursStatus(input: {
 		return 'UNKNOWN · local diagnostics are unavailable. No complete status can be reported. No local state was changed.'
 	}
 
-	const scope = [`${summary ? 'Track' : 'Requested track'}: ${track}. Work = projects on the service Work list; Play = every other project, including Unassigned; All = global union.`, 'Scope: Asia/Jakarta; daily calendar day; weekly Monday–Sunday.']
+	const scope = [`${summary ? 'Track' : 'Requested track'}: ${track}. Work = active Work projects; Play = active Play projects, unlisted projects and Unassigned; All = global union including archived activity.`, 'Scope: Asia/Jakarta; daily calendar day; weekly Monday–Sunday.']
 	const asOf = summary?.as_of ?? cache?.summary.as_of
 	if (asOf) {
 		const asOfMs = Date.parse(asOf)
@@ -73,7 +74,7 @@ export async function readWorkHoursStatus(input: {
 	return [
 		display,
 		...scope,
-		'Legacy Working Time · turn-based; not measured human attention. Only Work counts toward the BTA Work goal. Play and All have limits, not goals to reach. Work + Play can exceed All because of overlap; do not add track, machine, or project totals.',
+		'Legacy Working Time · turn-based; not measured human attention. Work + Play can exceed All because of overlap; do not add track, machine, or project totals.',
 		'Pending events are not uploaded by this read. Conflicts, rejections, and tracking gaps can limit coverage. No local estimate is added. A cached global summary is STALE and does not provide track status.',
 		'Diagnostics cover this executor only. They do not prove complete coverage on other executors. Existing tracking and background synchronization remain independent of this read.',
 	].join('\n')
@@ -95,6 +96,11 @@ export async function readWorkPlan(input: {
 		return `UNKNOWN · Work plan for the week of ${input.date} unavailable.${detail} Do not infer daily targets from a weekly total. ${unchanged}`
 	}
 	if (!plan) return `UNKNOWN · This Cukup service cannot read Work plans yet. Update the service to add GET /v1/work-plan. ${unchanged}`
+	if (plan.groups) return [
+		`AUTHORITATIVE · Work limits ${plan.week} from ${plan.start_date}, Monday through Sunday in Asia/Jakarta · as_of ${plan.as_of}`,
+		...plan.groups.map(g => `${g.name}: ${g.minutes ? `${g.limit} · ${g.minutes.map(n => n ? formatMinutes(n) : 'Off').join(' · ')}` : 'No limit'}`),
+		'Use work_hours_groups to change a schedule. ' + unchanged,
+	].join('\n')
 	const total = plan.days.reduce((sum, day) => sum + day.target_minutes, 0)
 	return [
 		`AUTHORITATIVE · Work plan ${plan.week} · ${plan.days[0]!.date} (Monday) through ${plan.days[6]!.date} (Sunday), Asia/Jakarta · as_of ${plan.as_of}`,
@@ -114,7 +120,19 @@ function weekdayName(date: string): string {
 	return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(`${date}T00:00:00Z`).getUTCDay()]!
 }
 
-function formatTrackPeriod(label: string, period: SummaryPeriod | LimitPeriod): string {
+function groupLines(groups: TrackSummary['groups']): string[] {
+	return (groups ?? []).map(group => {
+		const usage = (minutes: number, limit?: number) => {
+			if (limit === undefined) return formatMinutes(minutes)
+			const alert = minutes > limit ? ` · ${group.limit === 'hard' ? 'WARNING' : 'Reminder'}: ${formatMinutes(minutes - limit)} over the limit` : ''
+			return `${formatMinutes(minutes)} / ${formatMinutes(limit)}${alert}`
+		}
+		return `${group.name} (${group.limit ?? 'no'} limit) · Today ${usage(group.today, group.today_limit)} · Week ${usage(group.week, group.week_limit)}`
+	})
+}
+
+function formatTrackPeriod(label: string, period: TrackSummary['daily']): string {
+	if (period.status === 'ACTIVITY') return `${label}: ${formatMinutes(period.worked_minutes)}`
 	if ('upper_limit_minutes' in period) {
 		const boundary = period.status === 'EXCEEDED' ? 'upper' : 'soft'
 		const direction = period.status === 'WITHIN' ? 'below' : 'above'
@@ -185,6 +203,10 @@ function trackingGapReasonLabel(reason: TrackingGap['reasons'][number]): string 
 }
 
 function formatPeriods(cache: CachedSummary): string[] {
+	if (cache.summary.groups) return [
+		`All · Today ${formatMinutes(cache.summary.daily.worked_minutes)} · Week ${formatMinutes(cache.summary.weekly.worked_minutes)}`,
+		...groupLines(cache.summary.groups),
+	]
 	return [
 		formatPeriod('Today', cache.summary.daily),
 		formatPeriod('Week', cache.summary.weekly),
