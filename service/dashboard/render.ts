@@ -11,7 +11,7 @@ import type {
 	Track,
 	Trend,
 } from './report.ts'
-import { effectiveTimelineDate, isoWeekStart, reportTimelineDate, sameIsoWeek, withPlayAllowance } from './report.ts'
+import { effectiveTimelineDate, isoWeekStart, reportTimelineDate, sameIsoWeek } from './report.ts'
 import { activityUrl, dashboardPages, dashboardUrl, type DashboardNavigation, type DashboardPage, type HistorySelection } from './navigation.ts'
 
 const chartWidth = 960
@@ -135,7 +135,16 @@ function timeMeter(minutes: number, target: number, label: string, policy: strin
 }
 
 function periodPresentation(period: ActivityPeriod): { tone: string; label: string; caption: string; policy: string } {
-	if (period.status === 'ACTIVITY') return { tone: 'neutral', label: 'RECORDED', caption: '', policy: 'No track target' }
+	if (period.status === 'ACTIVITY') return { tone: 'neutral', label: 'RECORDED', caption: '', policy: 'No limit for this selection' }
+	if (period.status === 'LIMIT') {
+		const difference = period.target_minutes - period.worked_minutes
+		return {
+			tone: difference < 0 ? 'over' : 'complete',
+			label: difference < 0 ? 'OVER LIMIT' : !period.target_minutes ? 'OFF' : difference === 0 ? 'AT LIMIT' : 'WITHIN LIMIT',
+			caption: difference < 0 ? `${formatMinutes(-difference)} over the limit` : `${formatMinutes(difference)} remaining`,
+			policy: `Combined limit ${formatMinutes(period.target_minutes)}`,
+		}
+	}
 	if ('upper_limit_minutes' in period) {
 		const exceeded = period.status === 'EXCEEDED'
 		const tolerance = period.status === 'TOLERANCE'
@@ -166,18 +175,12 @@ function periodPresentation(period: ActivityPeriod): { tone: string; label: stri
 	}
 }
 
-function verdictCard(label: string, period: ActivityPeriod, combined?: number): string {
-	const difference = (combined ?? 0) - period.worked_minutes
-	const display = combined === undefined ? periodPresentation(period) : {
-		tone: difference < 0 ? 'over' : 'complete',
-		label: difference < 0 ? 'OVER LIMIT' : difference === 0 ? 'AT LIMIT' : 'WITHIN LIMIT',
-		caption: difference < 0 ? `${formatMinutes(-difference)} over the limit` : `${formatMinutes(difference)} remaining`,
-		policy: `Combined limit ${formatMinutes(combined)}`,
-	}
+function verdictCard(label: string, period: ActivityPeriod): string {
+	const display = periodPresentation(period)
 	return `<article class="verdict status-${display.tone}">
 		<p class="verdict-label"><span>${escapeHtml(label)}</span><span class="verdict-stamp"><span class="status-mark" aria-hidden="true"></span>${display.label}</span></p>
 		<p><span class="verdict-figure">${formatMinutes(period.worked_minutes)}</span></p>
-		${timeMeter(period.worked_minutes, combined ?? period.target_minutes, label, display.policy, 'upper_limit_minutes' in period ? period.upper_limit_minutes : undefined)}
+		${timeMeter(period.worked_minutes, period.target_minutes, label, display.policy, 'upper_limit_minutes' in period ? period.upper_limit_minutes : undefined)}
 		<p class="verdict-caption">${display.caption}</p>
 		<p class="verdict-target">${display.policy}</p>
 	</article>`
@@ -191,22 +194,14 @@ function panelNotice<T>(panel: Panel<T>): string {
 	return `<div class="panel-notice stale" role="status"><strong>Stale data.</strong> ${escapeHtml(panel.message)} Last successful update <time datetime="${escapeHtml(panel.last_successful_at)}">${escapeHtml(panel.last_successful_at)}</time>.</div>`
 }
 
-function renderOverall({ overall: panel, groups: grouped, play_defaults }: DashboardReport, track: Track): string {
-	const limited = grouped && grouped.state !== 'unavailable'
-		? grouped.data.filter(group => !group.archived && group.limit && (track === 'all' || group.track === track))
-		: []
-	const defaultPlay = grouped && grouped.state !== 'unavailable' && track !== 'work' && !limited.some(group => group.track === 'play') ? play_defaults : undefined
-	function card(label: string, period: ActivityPeriod, days: 1 | 7) {
-		const key = days === 1 ? 'today_limit' : 'week_limit'
-		const combined = limited.reduce((total, group) => total + (group[key] ?? 0), 0)
-		if (defaultPlay) return verdictCard(label, withPlayAllowance(period.worked_minutes, combined, days, defaultPlay))
-		return verdictCard(label, period, limited.length ? combined : undefined)
-	}
+function renderOverall({ overall: panel, groups: grouped }: DashboardReport, track: Track): string {
+	const today = panel.state !== 'unavailable' ? panel.data.today : undefined
+	const defaultPlay = grouped && today && 'upper_limit_minutes' in today
 	return `<section class="hero" aria-labelledby="summary-title">
 		<div class="section-heading"><div><p class="eyebrow">${track === 'all' ? 'Authoritative, globally unioned' : 'Overlaps merged within this track'}</p><h2 id="summary-title">${track === 'all' ? 'Working time' : track === 'work' ? 'Work activity' : 'Play activity'}</h2></div></div>
 		${panelNotice(panel)}
-		${panel.state === 'unavailable' ? '' : `<div class="verdict-grid">${card('Today', panel.data.today, 1)}${card('Current week', panel.data.week, 7)}</div>`}
-		${defaultPlay ? `<p class="guidance">${track === 'all' ? 'All adds the daily Play allowance to active Work limits.' : 'Play uses the same limits every day until you set a Play group limit.'} <a href="/app/groups?index=play-defaults">Edit Play defaults</a></p>` : limited.length ? '<p class="guidance">The bars include all time in this view. Only active groups add to the limit. Each group keeps its own warnings and reminders.</p>' : ''}
+		${panel.state === 'unavailable' ? '' : `<div class="verdict-grid">${verdictCard('Today', panel.data.today)}${verdictCard('Current week', panel.data.week)}</div>`}
+		${defaultPlay ? `<p class="guidance">${track === 'all' ? 'All adds the daily Play allowance to active Work limits.' : 'Play uses the same limits every day until you set a Play group limit.'} <a href="/app/groups?index=play-defaults">Edit Play defaults</a></p>` : today?.status === 'LIMIT' ? '<p class="guidance">The bars include all time in this view. Only active groups add to the limit. Each group keeps its own warnings and reminders.</p>' : ''}
 		${grouped ? '' : `<p class="guidance">${track === 'work' ? 'Work goal: 8 hours Monday–Friday, none on weekends. Date overrides adjust the goal.' : track === 'play' ? 'Play is optional: a soft limit of 3 hours each day, with tolerance up to 4 hours, including weekends.' : 'All has limits, not a goal to reach. Its limits add the Play allowance to the Work goal. Play cannot fill a Work shortfall.'} Weekly totals do not carry unused daily allowance forward.</p>`}
 	</section>`
 }
@@ -479,16 +474,18 @@ function laneEquivalent(lanes: readonly TimelineLane[], kind: TimelineLane['kind
 	return `<h4>${heading}</h4><ul class="text-equivalent">${items}</ul>`
 }
 
-function renderTimelineData(timeline: Timeline, timezone: string, asOf: string): string {
+function renderTimelineData(timeline: Timeline, timezone: string, asOf: string, grouped: boolean): string {
 	const equivalents = timeline.intervals.length
 		? `<ol class="text-equivalent">${timeline.intervals.map((interval) => `<li>${formatTimestamp(interval.start, timezone)}–${formatTimestamp(interval.end, timezone)}; concurrency ${interval.concurrency}</li>`).join('')}</ol>`
 		: '<p>No activity intervals recorded today.</p>'
-	const guidance = timeline.day_period.status === 'ACTIVITY' ? 'See Overview for combined limits and group warnings.' : `Goals and limits apply to the selected track for ${escapeHtml(timeline.date)} and its full Monday–Sunday ${escapeHtml(timeline.week)} week, not separate project or executor quotas.`
+	const guidance = timeline.day_period.status === 'ACTIVITY' ? 'No limit applies to the selected projects.'
+		: grouped ? 'Each selected group adds its limit once. Executor filters only change recorded time.'
+		: `Goals and limits apply to the selected track for ${escapeHtml(timeline.date)} and its full Monday–Sunday ${escapeHtml(timeline.week)} week, not separate project or executor quotas.`
 	return `<div class="verdict-grid activity-period-grid">${verdictCard('Selected day', timeline.day_period)}${verdictCard('Selected ISO week', timeline.week_period)}</div><p class="guidance">Timeline worked totals follow the Project and Executor filters. ${guidance}</p><ul class="chart-legend"><li><span class="block-swatch" aria-hidden="true"></span>Single-source evidence</li><li><span class="block-swatch concurrent" aria-hidden="true"></span>Concurrent evidence</li><li><span class="block-swatch project" aria-hidden="true"></span>Project lane</li><li><span class="block-swatch executor" aria-hidden="true"></span>Executor lane</li></ul><p class="guidance">Lanes share one clock. Bars are unioned inside a lane, so a project lane and an executor lane that line up vertically describe the same minutes and must not be added.</p><p class="scroll-hint">Scroll the chart horizontally to see the full day.</p><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable current-day timeline">${renderGantt(timeline, timezone, asOf)}</div><details><summary>Timeline text equivalent</summary><h4>All selected activity</h4>${equivalents}${laneEquivalent(timeline.lanes, 'project', timezone)}${laneEquivalent(timeline.lanes, 'executor', timezone)}</details>`
 }
 
-function renderTimeline(panel: DashboardReport['timeline'], timezone: string, asOf: string): string {
-	return `<section aria-labelledby="timeline-title"><div class="section-heading"><div><p class="eyebrow">Selected day · ${escapeHtml(timezone)}</p><h2 id="timeline-title" tabindex="-1">Activity timeline</h2></div></div>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : renderTimelineData(panel.data, timezone, asOf)}</section>`
+function renderTimeline({ timeline: panel, timezone, as_of, groups }: DashboardReport): string {
+	return `<section aria-labelledby="timeline-title"><div class="section-heading"><div><p class="eyebrow">Selected day · ${escapeHtml(timezone)}</p><h2 id="timeline-title" tabindex="-1">Activity timeline</h2></div></div>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : renderTimelineData(panel.data, timezone, as_of, !!groups)}</section>`
 }
 
 /* ---------- Trend ---------- */
@@ -590,16 +587,26 @@ function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDat
 	return `<div class="heatmap"><div class="heatmap-heading"><h3 id="heatmap-title">${scope} day-by-day</h3><p class="heatmap-hint">Hover for detail · select a day to inspect its timeline · outlined cells mark the selected week.</p></div><div class="heat-scroll"><div class="heat-board ${density}"><div class="heat-corner"></div><ol class="heat-months" aria-hidden="true">${monthLabels.join('')}</ol><ul class="heat-weekdays" aria-hidden="true">${weekdays}</ul><ol class="heat-grid" aria-label="${escapeHtml(summary)}">${pads}${cells}</ol></div></div><ul class="heat-scale"><li>Less</li><li><span class="heat-swatch heat-0" aria-hidden="true"></span></li><li><span class="heat-swatch heat-1" aria-hidden="true"></span></li><li><span class="heat-swatch heat-2" aria-hidden="true"></span></li><li><span class="heat-swatch heat-3" aria-hidden="true"></span></li><li><span class="heat-swatch heat-4" aria-hidden="true"></span></li><li>More · busiest ${formatMinutes(busiest)}</li></ul></div>`
 }
 
+function meetsTarget(period: ActivityPeriod): boolean {
+	return period.status === 'LIMIT' ? period.worked_minutes <= period.target_minutes : period.worked_minutes >= period.target_minutes
+}
+
 function goalVerdict(period: ActivityPeriod, endDate: string, today: string): { label: string; tone: string } {
 	if (endDate > today) return { label: 'Upcoming', tone: 'pending' }
 	if (endDate === today) return { label: 'In progress', tone: 'pending' }
+	if (period.status === 'LIMIT') {
+		if (!period.target_minutes) return { label: 'Off', tone: 'rest' }
+		return meetsTarget(period) ? { label: 'Within limit', tone: 'met' } : { label: 'Over limit', tone: 'short' }
+	}
 	if (period.target_minutes === 0) return { label: 'No goal', tone: 'rest' }
-	return period.worked_minutes >= period.target_minutes
+	return meetsTarget(period)
 		? { label: 'Goal met', tone: 'met' }
 		: { label: 'Below goal', tone: 'short' }
 }
 
-const historyViews = { calendar: 'Goal calendar', comparison: 'Goal comparison', progress: 'Weekly progress' }
+function historyViews(target: string) {
+	return { calendar: `${target} calendar`, comparison: `${target} comparison`, progress: 'Weekly progress' }
+}
 
 function weeklyVerdict(week: Trend['weeks'][number], today: string): { label: string; tone: string } {
 	return week.start_date <= today && week.end_date >= today
@@ -608,6 +615,7 @@ function weeklyVerdict(week: Trend['weeks'][number], today: string): { label: st
 }
 
 function renderGoalComparison(trend: Trend, today: string, selection: DashboardSelection, history: HistorySelection, selectedDate: string, selectedWeek?: string): string {
+	const targetName = trend.days[0]?.period.status === 'LIMIT' ? 'Limit' : 'Goal'
 	const maximum = Math.max(2880, ...trend.weeks.flatMap((week) => [week.period.worked_minutes, week.period.target_minutes])) * 1.05
 	const week = trend.weeks.find((week) => week.start_date === selectedWeek) ?? trend.weeks.at(-1)
 	if (!week) return '<p>No weeks in this range.</p>'
@@ -615,20 +623,21 @@ function renderGoalComparison(trend: Trend, today: string, selection: DashboardS
 		const state = weeklyVerdict(candidate, today)
 		const width = candidate.period.worked_minutes / maximum * 400
 		const target = candidate.period.target_minutes / maximum * 400
-		return `<button type="button" class="history-week-choice goal-${state.tone}" data-history-week="${candidate.start_date}" data-focus-key="history-week:${candidate.start_date}" aria-pressed="${candidate === week}"><span class="history-week-heading"><strong>${formatCivilDate(candidate.start_date)} – ${formatCivilDate(candidate.end_date)}</strong><span class="goal-state">${state.label}</span></span><svg viewBox="0 0 400 30" aria-hidden="true"><rect class="history-rail" x="0" y="5" width="400" height="20" rx="4"></rect><rect class="history-fill" x="0" y="5" width="${width.toFixed(2)}" height="20" rx="4"></rect><line class="history-goal-line" x1="${target.toFixed(2)}" x2="${target.toFixed(2)}" y1="0" y2="30"></line></svg><span>${formatMinutes(candidate.period.worked_minutes)} / ${formatMinutes(candidate.period.target_minutes)} goal</span></button>`
+		return `<button type="button" class="history-week-choice goal-${state.tone}" data-history-week="${candidate.start_date}" data-focus-key="history-week:${candidate.start_date}" aria-pressed="${candidate === week}"><span class="history-week-heading"><strong>${formatCivilDate(candidate.start_date)} – ${formatCivilDate(candidate.end_date)}</strong><span class="goal-state">${state.label}</span></span><svg viewBox="0 0 400 30" aria-hidden="true"><rect class="history-rail" x="0" y="5" width="400" height="20" rx="4"></rect><rect class="history-fill" x="0" y="5" width="${width.toFixed(2)}" height="20" rx="4"></rect><line class="history-goal-line" x1="${target.toFixed(2)}" x2="${target.toFixed(2)}" y1="0" y2="30"></line></svg><span>${formatMinutes(candidate.period.worked_minutes)} / ${formatMinutes(candidate.period.target_minutes)} ${targetName.toLowerCase()}</span></button>`
 	}).join('')
 	const dailyMaximum = Math.max(600, ...week.days.flatMap((day) => [day.period.worked_minutes, day.period.target_minutes])) * 1.05
 	const columns = week.days.map((day) => {
 		const state = goalVerdict(day.period, day.date, today)
 		const height = day.period.worked_minutes / dailyMaximum * 150
 		const target = 175 - day.period.target_minutes / dailyMaximum * 150
-		return `<a class="history-day-column goal-${state.tone}" data-timeline-date="${day.date}" data-focus-key="timeline:${day.date}" href="${escapeHtml(activityUrl(selection, day.date, selectedDate, history))}" aria-label="${escapeHtml(`${formatCivilDay(day.date)}: ${formatMinutes(day.period.worked_minutes)}. Goal ${formatMinutes(day.period.target_minutes)}. ${state.label}. Inspect timeline.`)}"><strong>${day.date > today ? '—' : formatMinutes(day.period.worked_minutes)}</strong><svg viewBox="0 0 48 180" aria-hidden="true"><line class="chart-grid" x1="0" x2="48" y1="175" y2="175"></line>${day.date > today ? '' : `<rect class="history-fill" x="9" y="${(175 - height).toFixed(2)}" width="30" height="${height.toFixed(2)}" rx="4"></rect>`}${day.period.target_minutes === 0 ? '' : `<line class="history-goal-line" x1="0" x2="48" y1="${target.toFixed(2)}" y2="${target.toFixed(2)}"></line>`}</svg><time datetime="${day.date}">${escapeHtml(formatCivilDay(day.date))}</time><small>${day.period.target_minutes === 0 ? 'No goal' : `Goal ${formatMinutes(day.period.target_minutes)}`}</small><span class="goal-state">${state.label}</span></a>`
+		return `<a class="history-day-column goal-${state.tone}" data-timeline-date="${day.date}" data-focus-key="timeline:${day.date}" href="${escapeHtml(activityUrl(selection, day.date, selectedDate, history))}" aria-label="${escapeHtml(`${formatCivilDay(day.date)}: ${formatMinutes(day.period.worked_minutes)}. ${targetName} ${formatMinutes(day.period.target_minutes)}. ${state.label}. Inspect timeline.`)}"><strong>${day.date > today ? '—' : formatMinutes(day.period.worked_minutes)}</strong><svg viewBox="0 0 48 180" aria-hidden="true"><line class="chart-grid" x1="0" x2="48" y1="175" y2="175"></line>${day.date > today ? '' : `<rect class="history-fill" x="9" y="${(175 - height).toFixed(2)}" width="30" height="${height.toFixed(2)}" rx="4"></rect>`}${day.period.target_minutes === 0 ? '' : `<line class="history-goal-line" x1="0" x2="48" y1="${target.toFixed(2)}" y2="${target.toFixed(2)}"></line>`}</svg><time datetime="${day.date}">${escapeHtml(formatCivilDay(day.date))}</time><small>${day.period.target_minutes === 0 ? targetName === 'Limit' ? 'Off' : 'No goal' : `${targetName} ${formatMinutes(day.period.target_minutes)}`}</small><span class="goal-state">${state.label}</span></a>`
 	}).join('')
 	const dailyRows = week.days.map((day) => `<tr><th scope="row">${day.date}</th><td>${formatMinutes(day.period.worked_minutes)}</td><td>${formatMinutes(day.period.target_minutes)}</td><td>${goalVerdict(day.period, day.date, today).label}</td></tr>`).join('')
-	return `<p class="guidance">Compare weekly Work on one scale. Select a week to see its daily Work. Dashed marks show goals; extra Work remains visible above them.</p><div class="history-comparison"><div><h3>Weekly Work against goals</h3><div class="history-week-choices">${choices}</div></div><div class="history-daily-panel"><h3>Week of ${escapeHtml(formatCivilDate(week.start_date))}</h3><p class="guidance">Daily Work · Select a day to inspect its timeline.</p><div class="history-day-columns">${columns}</div><details><summary>View this week’s daily values</summary><div class="table-scroll"><table><caption>Daily Work for the full selected week</caption><thead><tr><th scope="col">Date</th><th scope="col">Worked</th><th scope="col">Goal</th><th scope="col">Status</th></tr></thead><tbody>${dailyRows}</tbody></table></div></details></div></div>`
+	return `<p class="guidance">Compare weekly Work on one scale. Select a week to see its daily Work. Dashed marks show ${targetName.toLowerCase()}s; extra Work remains visible above them.</p><div class="history-comparison"><div><h3>Weekly Work against ${targetName.toLowerCase()}s</h3><div class="history-week-choices">${choices}</div></div><div class="history-daily-panel"><h3>Week of ${escapeHtml(formatCivilDate(week.start_date))}</h3><p class="guidance">Daily Work · Select a day to inspect its timeline.</p><div class="history-day-columns">${columns}</div><details><summary>View this week’s daily values</summary><div class="table-scroll"><table><caption>Daily Work for the full selected week</caption><thead><tr><th scope="col">Date</th><th scope="col">Worked</th><th scope="col">${targetName}</th><th scope="col">Status</th></tr></thead><tbody>${dailyRows}</tbody></table></div></details></div></div>`
 }
 
 function renderWeeklyProgress(trend: Trend, today: string): string {
+	const targetName = trend.days[0]?.period.status === 'LIMIT' ? 'Limit' : 'Goal'
 	const maximum = Math.ceil(Math.max(2880, ...trend.weeks.flatMap((week) => [week.period.worked_minutes, week.period.target_minutes])) / 60) * 60
 	const y = (minutes: number) => (158 - minutes / maximum * 140).toFixed(2)
 	const cards = trend.weeks.map((week) => {
@@ -645,18 +654,23 @@ function renderWeeklyProgress(trend: Trend, today: string): string {
 		}).join('')
 		const axes = [0, maximum / 2, maximum].map((value) => `<line class="chart-grid" x1="38" x2="268" y1="${y(value)}" y2="${y(value)}"></line><text x="32" y="${Number(y(value)) + 4}" text-anchor="end">${value / 60}h</text>`).join('')
 		const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((label, index) => `<text x="${(38 + (index + 1) / 7 * 230).toFixed(2)}" y="181" text-anchor="middle">${label}</text>`).join('')
-		return `<article class="history-progress-card goal-${state.tone}"><div class="history-week-heading"><h3>${formatCivilDate(week.start_date)} – ${formatCivilDate(week.end_date)}</h3><span class="goal-state">${state.label}</span></div><p>${formatMinutes(week.period.worked_minutes)} / ${formatMinutes(week.period.target_minutes)} goal</p><svg viewBox="0 0 280 194" role="img" aria-label="${escapeHtml(`Week of ${week.start_date}: cumulative Work versus cumulative goal. ${state.label}. Exact cumulative values follow.`)}">${axes}${labels}<polyline class="history-goal-line" points="${goals.join(' ')}"></polyline>${actual.length === 0 ? '' : `<polyline class="history-actual-line" points="${actual.join(' ')}"></polyline>`}</svg><button type="button" class="button" data-history-week="${week.start_date}" data-focus-key="history-week:${week.start_date}">Inspect daily values</button><details><summary>View cumulative values</summary><div class="table-scroll"><table><caption>Cumulative Work and goal from Monday</caption><thead><tr><th scope="col">Date</th><th scope="col">Worked</th><th scope="col">Goal</th></tr></thead><tbody>${rows}</tbody></table></div></details></article>`
+		return `<article class="history-progress-card goal-${state.tone}"><div class="history-week-heading"><h3>${formatCivilDate(week.start_date)} – ${formatCivilDate(week.end_date)}</h3><span class="goal-state">${state.label}</span></div><p>${formatMinutes(week.period.worked_minutes)} / ${formatMinutes(week.period.target_minutes)} ${targetName.toLowerCase()}</p><svg viewBox="0 0 280 194" role="img" aria-label="${escapeHtml(`Week of ${week.start_date}: cumulative Work versus cumulative ${targetName.toLowerCase()}. ${state.label}. Exact cumulative values follow.`)}">${axes}${labels}<polyline class="history-goal-line" points="${goals.join(' ')}"></polyline>${actual.length === 0 ? '' : `<polyline class="history-actual-line" points="${actual.join(' ')}"></polyline>`}</svg><button type="button" class="button" data-history-week="${week.start_date}" data-focus-key="history-week:${week.start_date}">Inspect daily values</button><details><summary>View cumulative values</summary><div class="table-scroll"><table><caption>Cumulative Work and ${targetName.toLowerCase()} from Monday</caption><thead><tr><th scope="col">Date</th><th scope="col">Worked</th><th scope="col">${targetName}</th></tr></thead><tbody>${rows}</tbody></table></div></details></article>`
 	}).join('')
-	return `<p class="guidance">Solid line: cumulative Work. Wide dashed line: cumulative goal. All weeks share a 0–${maximum / 60}h scale. Days off flatten the goal. Future dates have no actual line.</p><div class="history-progress-grid">${cards}</div>`
+	return `<p class="guidance">Solid line: cumulative Work. Wide dashed line: cumulative ${targetName.toLowerCase()}. All weeks share a 0–${maximum / 60}h scale. Days off flatten the ${targetName.toLowerCase()}. Future dates have no actual line.</p><div class="history-progress-grid">${cards}</div>`
 }
 
 function renderWorkHistory(trend: Trend, today: string, history: HistorySelection, selectedDate: string, selection: DashboardSelection): string {
+	const limited = trend.days[0]?.period.status === 'LIMIT'
+	const targetName = limited ? 'Limit' : 'Goal'
+	const legend = limited
+		? '<span class="goal-met">✓ Within limit</span><span class="goal-short">↑ Over limit</span><span>Off</span>'
+		: '<span class="goal-met">✓ Goal met</span><span class="goal-short">↓ Below goal</span><span>No goal / day off</span>'
 	const days = new Map(trend.days.map((day) => [day.date, day]))
 	const completedDays = trend.days.filter((day) => day.date < today && day.period.target_minutes > 0)
 	const completedWeeks = trend.weeks.filter((week) => week.end_date < today && week.start_date >= trend.start_date && week.end_date <= trend.end_date && week.period.target_minutes > 0)
 	const rate = (periods: readonly { period: ActivityPeriod }[], unit: string) => {
-		const met = periods.filter(({ period }) => period.worked_minutes >= period.target_minutes).length
-		return `<strong>${periods.length === 0 ? '—' : `${Math.round(met / periods.length * 100)}%`}</strong><span>${met} of ${periods.length} completed ${unit} met</span>`
+		const met = periods.filter(({ period }) => meetsTarget(period)).length
+		return `<strong>${periods.length === 0 ? '—' : `${Math.round(met / periods.length * 100)}%`}</strong><span>${met} of ${periods.length} completed ${unit} ${limited ? 'within limit' : 'met'}</span>`
 	}
 	const rows = trend.weeks.map((week) => {
 		const partial = week.start_date < trend.start_date || week.end_date > trend.end_date
@@ -669,21 +683,21 @@ function renderWorkHistory(trend: Trend, today: string, history: HistorySelectio
 			if (!day) return '<div class="goal-day goal-outside"><span aria-hidden="true">·</span><span class="sr-only">Outside selected range</span></div>'
 			const state = goalVerdict(day.period, key, today)
 			const amount = formatMinutes(day.period.worked_minutes)
-			const goal = `Goal ${formatMinutes(day.period.target_minutes)}`
+			const goal = `${targetName} ${formatMinutes(day.period.target_minutes)}`
 			const label = `${formatCivilDay(key)}: ${amount}. ${goal}. ${state.label}. Inspect timeline.`
-			return `<a class="goal-day goal-${state.tone}" data-timeline-date="${key}" data-focus-key="timeline:${key}" data-selected="${key === selectedDate}" href="${escapeHtml(activityUrl(selection, key, selectedDate, history))}"${key === today ? ' aria-current="date"' : ''} aria-label="${escapeHtml(label)}"><time datetime="${key}">${Number(key.slice(8))} ${escapeHtml(formatCivilMonth(key).split(' ')[0]!)}</time><strong>${amount}</strong><small>${day.period.target_minutes === 0 ? 'No goal' : goal}</small><span class="goal-state">${key === today ? 'Today' : key > today ? 'Future' : state.label}</span></a>`
+			return `<a class="goal-day goal-${state.tone}" data-timeline-date="${key}" data-focus-key="timeline:${key}" data-selected="${key === selectedDate}" href="${escapeHtml(activityUrl(selection, key, selectedDate, history))}"${key === today ? ' aria-current="date"' : ''} aria-label="${escapeHtml(label)}"><time datetime="${key}">${Number(key.slice(8))} ${escapeHtml(formatCivilMonth(key).split(' ')[0]!)}</time><strong>${amount}</strong><small>${day.period.target_minutes === 0 ? targetName === 'Limit' ? 'Off' : 'No goal' : goal}</small><span class="goal-state">${key === today ? 'Today' : key > today ? 'Future' : state.label}</span></a>`
 		}).join('')
-		return `<li class="goal-week"><div class="goal-week-name"><strong>Week of</strong><time datetime="${week.start_date}">${escapeHtml(formatCivilDay(week.start_date))}</time></div>${cells}<div class="goal-week-total goal-${verdict.tone}"><strong>${formatMinutes(week.period.worked_minutes)}</strong><span>of ${formatMinutes(week.period.target_minutes)} goal</span><span class="goal-state">${verdict.label}</span>${partial ? '<small>Full week · outside-range days included</small>' : ''}</div></li>`
+		return `<li class="goal-week"><div class="goal-week-name"><strong>Week of</strong><time datetime="${week.start_date}">${escapeHtml(formatCivilDay(week.start_date))}</time></div>${cells}<div class="goal-week-total goal-${verdict.tone}"><strong>${formatMinutes(week.period.worked_minutes)}</strong><span>of ${formatMinutes(week.period.target_minutes)} ${targetName.toLowerCase()}</span><span class="goal-state">${verdict.label}</span>${partial ? '<small>Full week · outside-range days included</small>' : ''}</div></li>`
 	}).join('')
 	const weeklyRows = trend.weeks.map((week) => `<tr><th scope="row">${week.start_date} – ${week.end_date}</th><td>${formatMinutes(week.period.worked_minutes)}</td><td>${formatMinutes(week.period.target_minutes)}</td><td>${weeklyVerdict(week, today).label}</td></tr>`).join('')
 	const total = trend.days.reduce((sum, day) => sum + day.period.worked_minutes, 0)
-	const switcher = `<fieldset class="track-switch history-switch"><legend>History view</legend><div class="track-options">${Object.entries(historyViews).map(([value, label]) => `<label><input class="sr-only" type="radio" name="history_view" value="${value}" aria-controls="history-visual" data-focus-key="history:${value}"${history.view === value ? ' checked' : ''}><span><span class="track-check" aria-hidden="true">✓</span>${label}</span></label>`).join('')}</div></fieldset>`
+	const switcher = `<fieldset class="track-switch history-switch"><legend>History view</legend><div class="track-options">${Object.entries(historyViews(targetName)).map(([value, label]) => `<label><input class="sr-only" type="radio" name="history_view" value="${value}" aria-controls="history-visual" data-focus-key="history:${value}"${history.view === value ? ' checked' : ''}><span><span class="track-check" aria-hidden="true">✓</span>${label}</span></label>`).join('')}</div></fieldset>`
 	const visual = history.view === 'comparison'
 		? renderGoalComparison(trend, today, selection, history, selectedDate, history.week ?? isoWeekStart(selectedDate))
 		: history.view === 'progress'
 			? renderWeeklyProgress(trend, today)
 			: `<div class="goal-heading" aria-hidden="true"><span></span>${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Full week'].map((day) => `<span>${day}</span>`).join('')}</div><ol class="goal-weeks" role="list">${rows}</ol>`
-	return `<div class="goal-calendar">${switcher}<p class="guidance">${trend.start_date} – ${trend.end_date} · Work goals use the full track, without Project or Executor filters.</p><div class="goal-scores"><div>${rate(completedDays, 'days')}</div><div>${rate(completedWeeks, 'weeks')}</div><div><strong>${formatMinutes(total)}</strong><span>Work recorded in this range</span></div></div><p class="goal-legend"><span class="goal-met">✓ Goal met</span><span class="goal-short">↓ Below goal</span><span>No goal / day off</span><span class="goal-pending">In progress / upcoming</span></p><div id="history-visual" data-history-view="${history.view}">${visual}</div><p class="guidance">Rates include only completed days and full weeks inside this range with a goal. Today and the current week stay in progress. Days off and half-days adjust goals. Weekend Work counts toward the weekly goal. Full-week charts and totals include days outside this range. No recorded activity counts as zero; record coverage is not known.</p><details><summary>View weekly values</summary><div class="table-scroll"><table><caption>Full Monday–Sunday Work totals, including days outside the selected range</caption><thead><tr><th scope="col">Week</th><th scope="col">Worked</th><th scope="col">Goal</th><th scope="col">Status</th></tr></thead><tbody>${weeklyRows}</tbody></table></div></details></div>`
+	return `<div class="goal-calendar">${switcher}<p class="guidance">${trend.start_date} – ${trend.end_date} · Work ${targetName.toLowerCase()}s use the full track, without Project or Executor filters.</p><div class="goal-scores"><div>${rate(completedDays, 'days')}</div><div>${rate(completedWeeks, 'weeks')}</div><div><strong>${formatMinutes(total)}</strong><span>Work recorded in this range</span></div></div><p class="goal-legend">${legend}<span class="goal-pending">In progress / upcoming</span></p><div id="history-visual" data-history-view="${history.view}">${visual}</div><p class="guidance">Rates include only completed days and full weeks inside this range with a positive ${targetName.toLowerCase()}. Today and the current week stay in progress. ${limited ? 'Current group schedules and date exceptions apply to past dates.' : 'Days off and half-days adjust goals. Weekend Work counts toward the weekly goal.'} Full-week charts and totals include days outside this range. No recorded activity counts as zero; record coverage is not known.</p><details><summary>View weekly values</summary><div class="table-scroll"><table><caption>Full Monday–Sunday Work totals, including days outside the selected range</caption><thead><tr><th scope="col">Week</th><th scope="col">Worked</th><th scope="col">${targetName}</th><th scope="col">Status</th></tr></thead><tbody>${weeklyRows}</tbody></table></div></details></div>`
 }
 
 function renderTrendData(trend: Trend, timezone: string, asOf: string, selectedDate: string, track: Track, history: HistorySelection, selection: DashboardSelection): string {
@@ -790,7 +804,8 @@ function renderTrend(
 	history: HistorySelection,
 ): string {
 	const goals = selection.track === 'work' && panel.state !== 'unavailable' && panel.data.days[0]?.period.status !== 'ACTIVITY'
-	return `<section aria-labelledby="trend-title"><div class="section-heading"><div><p class="eyebrow">${goals ? 'Work · Historical goals' : 'Independent, non-stacked series'}</p><h2 id="trend-title">${goals ? historyViews[history.view] : 'Activity trend'}</h2></div>${renderRange(selection)}</div>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : renderTrendData(panel.data, timezone, asOf, selectedDate, selection.track ?? 'all', history, selection)}</section>`
+	const targetName = goals && panel.data.days[0]?.period.status === 'LIMIT' ? 'Limit' : 'Goal'
+	return `<section aria-labelledby="trend-title"><div class="section-heading"><div><p class="eyebrow">${goals ? `Work · Historical ${targetName.toLowerCase()}s` : 'Independent, non-stacked series'}</p><h2 id="trend-title">${goals ? historyViews(targetName)[history.view] : 'Activity trend'}</h2></div>${renderRange(selection)}</div>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : renderTrendData(panel.data, timezone, asOf, selectedDate, selection.track ?? 'all', history, selection)}</section>`
 }
 
 /* ---------- Executors ---------- */
@@ -874,7 +889,7 @@ export function renderDashboardContent(
 	} else if (page === 'history') {
 		content = renderGroups(report, page) + renderTrend(report.trend, selection, report.timezone, report.as_of, selectedDate, history)
 	} else if (page === 'activity') {
-		content = `${renderActivityDate(report, selection, history)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report.timeline, report.timezone, report.as_of)}${renderExecutors(report.executors, report.timezone)}`
+		content = `${renderActivityDate(report, selection, history)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report)}${renderExecutors(report.executors, report.timezone)}`
 	} else {
 		content = report.groups ? renderGroups(report, page) : renderTimeOff(report)
 	}
