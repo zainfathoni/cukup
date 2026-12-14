@@ -250,6 +250,16 @@ describe('project groups', () => {
 		expect(renderDashboardContent(work, { ...selection, track: 'work' })).toContain('No projects assigned yet')
 	})
 
+	test('shows the limits of an empty Play group that replaces the default allowance', () => {
+		const rules = parseGroups([{ name: 'Studio', track: 'play', projects: [], limit: 'soft', minutes: [30, 60, 0, 0, 0, 0, 0] }])
+		const play = { ...selection, track: 'play' as const }
+		const html = renderDashboardContent(buildDashboardReport(fixture().store, play, now, rules), play)
+		expect(html).toContain('No projects assigned yet')
+		expect(html).toContain('Studio · Today: 0m recorded; Limit 30m')
+		expect(html).toContain('Studio · This week: 0m recorded; Limit 1h 30m')
+		expect(html).toContain('Today: 1h 45m recorded; Combined limit 30m')
+	})
+
 	test('keeps archived activity in All and History without moving it to Play', () => {
 		const rules = configuredProjectRules(`${import.meta.dir}/../../config/cukup.sqlite`)
 		const { store, events } = fixture()
@@ -291,10 +301,46 @@ describe('project groups', () => {
 		const overview = renderDashboardContent(report, selection)
 		expect(overview).toContain('1h 45m · Limit 1h 40m<strong class="group-warning">Warning: 5m over the limit</strong>')
 		expect(overview).toContain('45m · Limit 40m<span class="group-reminder">Reminder: 5m over the limit</span>')
+		expect(overview).toContain('aria-label="A · Today: 1h 45m recorded; Limit 1h 40m"')
+		expect(overview).toContain('aria-label="B · This week: 45m recorded; Limit 1h 50m"')
+		expect(overview.match(/class="group-meter"/g)).toHaveLength(4)
+		expect(overview).toContain('Today: 1h 45m recorded; Soft limit 5h 20m · upper limit 6h 20m')
+		expect(overview).toContain('Current week: 1h 45m recorded; Soft limit 25h 20m · upper limit 32h 20m')
+		const work = { ...selection, track: 'work' as const }
+		expect(renderDashboardContent(buildDashboardReport(store, work, now, rules), work)).toContain('35m remaining')
 		const saturday = buildDashboardReport(store, selection, now + 5 * 86_400_000, rules)
 		expect(saturday.groups).toMatchObject({ data: [{ today_limit: 50, week: 105 }, { today_limit: 0, week: 45 }] })
+		expect(renderDashboardContent(saturday, selection).match(/class="group-meter"/g)).toHaveLength(3)
 		const sunday = buildDashboardReport(store, selection, now + 6 * 86_400_000, rules)
 		expect(sunday.groups).toMatchObject({ data: [{ today_limit: 0 }, { today_limit: 70 }] })
+	})
+
+	test('Play keeps the default weekend allowance without an active Play limit', () => {
+		const rules = parseGroups([
+			{ name: 'Old', track: 'play', projects: ['alpha'], archived: true },
+			{ name: 'Current', track: 'play', projects: ['beta'] },
+		])
+		const play = { ...selection, track: 'play' as const }
+		const saturday = now + 5 * 86_400_000
+		const html = renderDashboardContent(buildDashboardReport(fixture().store, play, saturday, rules), play)
+		expect(html).toContain('Today: 0m recorded; Soft limit 3h 0m · upper limit 4h 0m')
+		expect(html).toContain('Current week: 45m recorded; Soft limit 21h 0m · upper limit 28h 0m')
+	})
+
+	test('Overview filters both the combined limit and recorded time by track', () => {
+		const { store } = fixture()
+		const rules = parseGroups([
+			{ name: 'A', track: 'work', projects: ['alpha'], limit: 'hard', minutes: [100, 0, 0, 0, 0, 0, 0] },
+			{ name: 'B', track: 'play', projects: ['beta'], limit: 'soft', minutes: [45, 0, 0, 0, 0, 0, 0] },
+		])
+		function overview(track: 'work' | 'play' | 'all') {
+			const selected = { ...selection, track }
+			return renderDashboardContent(buildDashboardReport(store, selected, now, rules), selected)
+		}
+		expect(overview('work')).toContain('Today: 1h 45m recorded; Combined limit 1h 40m')
+		expect(overview('play')).toContain('Today: 45m recorded; Combined limit 45m')
+		expect(overview('play')).toContain('AT LIMIT')
+		expect(overview('all')).toContain('Today: 1h 45m recorded; Combined limit 2h 25m')
 	})
 
 	test('rejects conflicting project ownership and invalid schedules', () => {

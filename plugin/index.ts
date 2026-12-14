@@ -313,10 +313,14 @@ export default function (amp: PluginAPI) {
 
 	amp.registerTool({
 		name: 'work_hours_groups', title: 'Cukup project groups',
-		description: 'Read with no arguments first. To edit, send the revision, zero-based index and complete replacement group. Use the array length as index to add. Preserve unchanged fields. Archive instead of deleting. Hard warns firmly and soft gives a reminder. Both keep counting. Changes require human approval and apply to all dates.',
+		description: 'Read groups and default Play limits with no arguments first. Send the current revision with either play_defaults alone or a zero-based index and complete group. Use the array length as index to add. Preserve unchanged fields. Archive instead of deleting. Hard warns firmly and soft gives a reminder. Both keep counting. Changes require human approval and apply to all dates.',
 		inputSchema: {
 			type: 'object', additionalProperties: false, properties: {
 				revision: { type: 'integer' }, index: { type: 'integer' },
+				play_defaults: { type: 'object', additionalProperties: false, required: ['soft', 'upper'],
+					description: 'Daily minutes for Play and All when no active Play group has a limit. Upper must be at least soft.',
+					properties: { soft: { type: 'integer', minimum: 1, maximum: 1440 }, upper: { type: 'integer', minimum: 1, maximum: 1440 } },
+				},
 				group: { type: 'object', additionalProperties: false, required: ['name', 'track', 'projects'], properties: {
 					name: { type: 'string' }, track: { type: 'string', enum: ['work', 'play'] }, archived: { type: 'boolean' },
 					projects: { type: 'array', items: { type: 'string' }, description: 'Exact project slugs without the owner.' },
@@ -326,28 +330,38 @@ export default function (amp: PluginAPI) {
 				} },
 			},
 		},
-		execute: async ({ revision, index, group }, { ui, signal }) => {
+		execute: async ({ revision, index, group, play_defaults }, { ui, signal }) => {
 			if (!client) throw new Error('Set CUKUP_SERVICE_URL to your Cukup API origin.')
 			const settings = await client.groupSettings(await tokenProvider.getToken())
 			if (!settings) return 'This service has no group settings. Enable project groups on the service first.'
-			if (group === undefined) return JSON.stringify(settings)
-			if (revision !== settings.revision || typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > settings.groups.length) {
-				throw new Error('Read groups again. Use the current revision and group index.')
+			if (group === undefined && play_defaults === undefined) return JSON.stringify(settings)
+			if (revision !== settings.revision) throw new Error('Read groups again. Use the current revision.')
+			let change, message, subject
+			if (play_defaults !== undefined) {
+				if (!settings.play_defaults) throw new Error('Update the Cukup service to edit Play defaults.')
+				if (group !== undefined || index !== undefined) throw new Error('Edit Play defaults separately from groups.')
+				change = { revision, play_defaults }
+				subject = 'Play defaults'
+				message = `Daily Play limits in minutes, including weekends. Active Play group limits take precedence.\n\nBefore: ${JSON.stringify(settings.play_defaults)}\n\nAfter: ${JSON.stringify(play_defaults)}`
+			} else {
+				if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > settings.groups.length) throw new Error('Use the current group index.')
+				change = { revision, index, group }
+				subject = `group ${index}`
+				message = `Before: ${JSON.stringify(settings.groups[index] ?? 'New group')}\n\nAfter: ${JSON.stringify(group)}\n\nMinutes run Monday through Sunday. Changes apply to all dates. Recorded turns stay intact.`
 			}
 			const userID = amp.system.user?.id
 			if (!userID) throw new Error('Sign in to Amp to approve group changes.')
 			let approvedBy: string | undefined
 			const approved = await ui.confirm({
-				title: 'Save Cukup group?', confirmButtonText: 'Save group', requireHuman: true,
-				message: `Before: ${JSON.stringify(settings.groups[index] ?? 'New group')}\n\nAfter: ${JSON.stringify(group)}\n\nMinutes run Monday through Sunday. Changes apply to all dates. Recorded turns stay intact.`,
+				title: `Save Cukup ${subject}?`, confirmButtonText: 'Save changes', requireHuman: true, message,
 				onAnswered: ({ responder }) => { approvedBy = responder?.userID },
 			})
 			if (!approved || approvedBy !== userID) return 'No group changed. The signed-in Amp user must approve.'
 			signal?.throwIfAborted()
 			const token = await tokenProvider.getToken()
 			signal?.throwIfAborted()
-			const saved = await client.saveGroup(token, { revision, index, group })
-			return `Cukup saved group ${index} at revision ${saved}.`
+			const saved = await client.saveGroup(token, change)
+			return `Cukup saved ${subject} at revision ${saved}.`
 		},
 	})
 

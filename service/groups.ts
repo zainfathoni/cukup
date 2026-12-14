@@ -14,7 +14,9 @@ export type ProjectGroup = {
 	dates?: Record<string, number>
 }
 
-export type ProjectGroups = { groups: ProjectGroup[]; byProject: Map<string, ProjectGroup> }
+export type PlayDefaults = { soft: number; upper: number }
+export const defaultPlayMinutes: PlayDefaults = { soft: 180, upper: 240 }
+export type ProjectGroups = { groups: ProjectGroup[]; byProject: Map<string, ProjectGroup>; play_defaults: PlayDefaults }
 export type ProjectRules = ReadonlySet<string> | ProjectGroups
 
 export function configuredProjectRules(databasePath: string, seed?: string): ProjectRules {
@@ -31,8 +33,13 @@ export function configuredProjectRules(databasePath: string, seed?: string): Pro
 	return rules
 }
 
-function validMinutes(value: unknown): boolean {
+function validMinutes(value: unknown): value is number {
 	return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1440
+}
+
+export function validPlayDefaults(value: unknown): value is PlayDefaults {
+	return !!value && typeof value === 'object' && 'soft' in value && 'upper' in value &&
+		validMinutes(value.soft) && value.soft > 0 && validMinutes(value.upper) && value.upper >= value.soft
 }
 
 export function parseGroups(input: unknown): ProjectGroups {
@@ -66,7 +73,7 @@ export function parseGroups(input: unknown): ProjectGroups {
 			throw new Error(`${location}: expected dates with valid daily limits`)
 		}
 	}
-	return { groups: input, byProject }
+	return { groups: input, byProject, play_defaults: defaultPlayMinutes }
 }
 
 export function projectTrack(slug: string | undefined | null, rules?: ProjectRules): 'work' | 'play' | 'archived' {

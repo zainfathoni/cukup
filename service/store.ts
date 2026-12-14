@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { parseGroups, type ProjectGroups } from './groups.ts'
+import { parseGroups, validPlayDefaults, type ProjectGroups } from './groups.ts'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { generateBearerToken, hashBearerToken, type IssuedToken } from './auth.ts'
@@ -107,6 +107,9 @@ export class ServiceStore {
 			this.#migrateThreadCounting()
 			this.#database.exec(`CREATE TABLE IF NOT EXISTS project_groups (
 				singleton INTEGER PRIMARY KEY CHECK (singleton = 1), revision INTEGER NOT NULL, body TEXT NOT NULL
+			)`)
+			this.#database.exec(`CREATE TABLE IF NOT EXISTS play_defaults (
+				singleton INTEGER PRIMARY KEY CHECK (singleton = 1), soft INTEGER NOT NULL, upper INTEGER NOT NULL
 			)`)
 		} catch (error) {
 			this.#database.close()
@@ -393,27 +396,44 @@ export class ServiceStore {
 	}
 
 	groupSettings() {
-		const row = this.#database.query<{ revision: number; body: string }, []>(
-			'SELECT revision, body FROM project_groups WHERE singleton = 1',
+		const row = this.#database.query<{ revision: number; body: string; soft: number | null; upper: number | null }, []>(
+			'SELECT revision, body, soft, upper FROM project_groups LEFT JOIN play_defaults USING (singleton) WHERE singleton = 1',
 		).get()
-		return row ? { revision: row.revision, ...parseGroups(JSON.parse(row.body)) } : undefined
+		if (!row) return undefined
+		const settings = parseGroups(JSON.parse(row.body))
+		if (row.soft !== null && row.upper !== null) settings.play_defaults = { soft: row.soft, upper: row.upper }
+		return { revision: row.revision, ...settings }
 	}
 
 	saveGroup(change: unknown) {
 		const current = this.groupSettings()
-		if (!current || !change || typeof change !== 'object' || !('revision' in change) ||
-			!('index' in change) || !('group' in change) || typeof change.index !== 'number' ||
-			!Number.isInteger(change.index) || change.index < 0 || change.index > current.groups.length) {
+		if (!current || !change || typeof change !== 'object' || !('revision' in change)) {
 			return { error: 'Invalid group change.', status: 400 } as const
 		}
 		const next: unknown[] = current.groups
-		next[change.index] = change.group
-		try { parseGroups(next) } catch (error) {
-			return { error: (error as Error).message, status: 400 } as const
+		let defaults = current.play_defaults
+		if ('play_defaults' in change) {
+			if ('group' in change || 'index' in change || !validPlayDefaults(change.play_defaults)) {
+				return { error: 'Use 1 to 1440 whole minutes. The upper limit must be at least the soft limit.', status: 400 } as const
+			}
+			defaults = change.play_defaults
+		} else {
+			if (!('index' in change) || !('group' in change) || typeof change.index !== 'number' ||
+				!Number.isInteger(change.index) || change.index < 0 || change.index > current.groups.length) {
+				return { error: 'Invalid group change.', status: 400 } as const
+			}
+			next[change.index] = change.group
+			try { parseGroups(next) } catch (error) {
+				return { error: (error as Error).message, status: 400 } as const
+			}
 		}
-		if (change.revision !== current.revision || !this.#database.query(
-			'UPDATE project_groups SET body = ?, revision = revision + 1 WHERE revision = ?',
-		).run(JSON.stringify(next), current.revision).changes) {
+		const save = this.#database.transaction(() => {
+			if (!this.#database.query('UPDATE project_groups SET body = ?, revision = revision + 1 WHERE revision = ?')
+				.run(JSON.stringify(next), current.revision).changes) return false
+			if ('play_defaults' in change) this.#database.query('INSERT OR REPLACE INTO play_defaults VALUES (1, ?, ?)').run(defaults.soft, defaults.upper)
+			return true
+		})
+		if (change.revision !== current.revision || !save.immediate()) {
 			return { error: 'Groups changed. Reload the latest settings before you edit.', status: 409 } as const
 		}
 		return { status: 200, revision: current.revision + 1 } as const

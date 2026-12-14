@@ -1,3 +1,5 @@
+import type { PlayDefaults } from '../groups.ts'
+
 export type Panel<T> =
 	| { state: 'ready'; data: T }
 	| { state: 'stale'; data: T; last_successful_at: string; message: string }
@@ -18,6 +20,18 @@ export type LimitPeriod = {
 	target_minutes: number
 	upper_limit_minutes: number
 	difference_minutes: number
+}
+
+export function withPlayAllowance(minutes: number, workTarget: number, days: 1 | 7, defaults: PlayDefaults): LimitPeriod {
+	const softLimit = workTarget + days * defaults.soft
+	const upperLimit = workTarget + days * defaults.upper
+	return {
+		status: minutes > upperLimit ? 'EXCEEDED' : minutes > softLimit ? 'TOLERANCE' : 'WITHIN',
+		worked_minutes: minutes,
+		target_minutes: softLimit,
+		upper_limit_minutes: upperLimit,
+		difference_minutes: Math.abs(minutes - (minutes > upperLimit ? upperLimit : softLimit)),
+	}
 }
 
 export type ActivityPeriod = TargetPeriod | LimitPeriod | {
@@ -131,6 +145,7 @@ export type GroupReport = {
 }
 
 export type DashboardReport = {
+	play_defaults?: PlayDefaults
 	groups?: Panel<GroupReport[]>
 	schema_version: 1
 	track?: Track

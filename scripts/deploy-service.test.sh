@@ -669,9 +669,11 @@ for (const table of ["auth_tokens", "source_owners", "events", "target_overrides
   db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY); INSERT INTO ${table} VALUES ("preserved")`);
 }
 db.exec("PRAGMA user_version = 4");
-if (process.argv[2] === "populated") {
+if (["populated", "groups-only", "empty-defaults"].includes(process.argv[2])) {
   db.exec("CREATE TABLE project_groups (singleton INTEGER PRIMARY KEY, revision INTEGER, body TEXT)");
   db.query("INSERT INTO project_groups VALUES (1, 3, ?)").run(JSON.stringify([{ name: "Edited", track: "work", projects: [] }]));
+  if (process.argv[2] !== "groups-only") db.exec("CREATE TABLE play_defaults (singleton INTEGER PRIMARY KEY, soft INTEGER, upper INTEGER)");
+  if (process.argv[2] === "populated") db.exec("INSERT INTO play_defaults VALUES (1, 95, 130)");
 }
 if (process.argv[2] !== "legacy") {
   db.exec(`
@@ -690,7 +692,9 @@ db.close();
 ' "$root/sqlite/pre.sqlite" "$kind"
 	cp "$root/sqlite/pre.sqlite" "$root/sqlite/candidate.sqlite"
 	cp "$root/sqlite/pre.sqlite" "$root/sqlite/rollback.sqlite"
-	if [[ "$kind" != populated ]]; then
+	if [[ "$kind" == groups-only ]]; then
+		mutate_counting_fixture candidate 'CREATE TABLE play_defaults (singleton INTEGER PRIMARY KEY, soft INTEGER, upper INTEGER)'
+	elif [[ "$kind" != populated && "$kind" != empty-defaults ]]; then
 		mutate_counting_fixture candidate "CREATE TABLE project_groups (singleton INTEGER PRIMARY KEY, revision INTEGER, body TEXT); INSERT INTO project_groups VALUES (1, 1, '[{\"name\":\"Initial\",\"track\":\"work\",\"projects\":[]}]')"
 	fi
 }
@@ -703,7 +707,7 @@ try { db.exec(process.argv[2]); } finally { db.close(); }
 ' "$root/sqlite/$1.sqlite" "$2"
 }
 
-for kind in legacy empty populated partial; do
+for kind in legacy empty populated partial groups-only empty-defaults; do
 	reset_counting_fixture "$kind"
 	TEST_SQLITE_DIRECTORY="$root/sqlite" run_operator "$root/counting-deploy-summary" deploy
 	grep -Fq 'success' "$root/counting-deploy-summary"
@@ -732,6 +736,14 @@ mutate_counting_fixture candidate 'INSERT INTO thread_counting VALUES ("new-thre
 TEST_SQLITE_DIRECTORY="$root/sqlite" run_operator "$root/counting-added-summary" deploy
 grep -Fq 'success' "$root/counting-added-summary"
 
+for edit in 'UPDATE project_groups SET revision = 4' \
+	"UPDATE project_groups SET revision = 5, body = json_set(body, '\$[0].name', 'Renamed')"; do
+	reset_counting_fixture populated
+	mutate_counting_fixture candidate "$edit; UPDATE play_defaults SET soft = 120, upper = 150"
+	TEST_SQLITE_DIRECTORY="$root/sqlite" run_operator "$root/play-edit-summary" deploy
+	grep -Fq 'success' "$root/play-edit-summary"
+done
+
 # First-time extension creation does not require those tables in an older backup.
 reset_counting_fixture legacy
 mutate_counting_fixture candidate 'CREATE TABLE thread_counting_schema (singleton INTEGER PRIMARY KEY, version INTEGER NOT NULL); INSERT INTO thread_counting_schema VALUES (1, 1); CREATE TABLE thread_counting (thread_key TEXT PRIMARY KEY, mode TEXT); INSERT INTO thread_counting VALUES ("new-thread", "excluded"); CREATE TABLE session_threads (source_instance TEXT, session_id TEXT, thread_key TEXT, PRIMARY KEY (source_instance, session_id)); INSERT INTO session_threads VALUES ("source", "session", "new-thread")'
@@ -740,6 +752,16 @@ grep -Fq 'success' "$root/counting-first-summary"
 
 for mutation in \
 	'DELETE FROM thread_counting' \
+	'DROP TABLE play_defaults' \
+	'DELETE FROM play_defaults' \
+	'UPDATE project_groups SET revision = 4; DELETE FROM play_defaults' \
+	"UPDATE project_groups SET revision = 4, body = json_set(body, '\$[0].name', 'Renamed'); UPDATE play_defaults SET soft = 180, upper = 240" \
+	'UPDATE project_groups SET revision = 4; UPDATE play_defaults SET soft = 0' \
+	'UPDATE project_groups SET revision = 4; UPDATE play_defaults SET upper = 94' \
+	'UPDATE project_groups SET revision = 4; UPDATE play_defaults SET upper = 1441' \
+	'UPDATE project_groups SET revision = 4; UPDATE play_defaults SET soft = 1.5' \
+	'UPDATE play_defaults SET soft = 90' \
+	'UPDATE play_defaults SET upper = 150' \
 	'DELETE FROM project_groups' \
 	'UPDATE project_groups SET revision = 1' \
 	"UPDATE project_groups SET body = json_set(body, '\$[0].name', 'Reset')" \

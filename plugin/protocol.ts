@@ -255,10 +255,10 @@ export class CukupServiceClient {
 		if (response.status === 404) return undefined
 		const body = await responseJSON(response)
 		if (!isRecord(body) || !isMinutes(body.revision) || !Array.isArray(body.groups)) throw new ServiceRequestError('protocol', false)
-		return { revision: body.revision, groups: body.groups as unknown[] }
+		return { revision: body.revision, groups: body.groups as unknown[], play_defaults: body.play_defaults }
 	}
 
-	async saveGroup(token: string, change: { revision: number; index: number; group: unknown }) {
+	async saveGroup(token: string, change: { revision: number; index: number; group: unknown } | { revision: number; play_defaults: unknown }) {
 		const response = await this.#request('/v1/groups', token, { method: 'PUT', body: JSON.stringify(change) })
 		const body = await responseJSON(response)
 		if (!isRecord(body) || body.revision !== change.revision + 1) throw new ServiceRequestError('protocol', false)
