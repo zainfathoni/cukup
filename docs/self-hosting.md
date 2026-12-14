@@ -119,6 +119,8 @@ To enable groups, put `groups.json` next to the SQLite database (`/var/lib/cukup
 
 Select **Edit groups** on Overview, History or Schedule. Select an existing group or **New group**. In Amp, ask Cukup to change the group with `work_hours_groups`. Check the old and new settings before you approve. Both editors use the same database. If someone saves a change while you edit, reload the settings and apply your change again.
 
+Select **Play defaults** or ask Amp to change the daily Play limits. The soft limit starts at 180 minutes and the upper limit at 240 minutes. Use 1 to 1440 whole minutes for each. Set both to the same value for no tolerance. Overview uses these limits every day, including weekends, and adds them to Work for All. If an active Play group has a limit, Overview uses the Play group limits instead. Cukup keeps counting in all cases.
+
 This example uses fictional projects. The first group takes Wednesday off on one date. The second works on Saturdays and one Sunday.
 
 ```json

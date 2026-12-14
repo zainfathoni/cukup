@@ -138,6 +138,15 @@ describe('work-hours plugin', () => {
 			responder = 'owner'
 			expect(await editor.execute(edit, context as never)).toContain('revision 2')
 			expect(previews.at(-1)).toMatchObject({ requireHuman: true, message: expect.stringContaining('Studio') })
+			const defaults = { revision: 2, play_defaults: { soft: 95, upper: 130 } }
+			responder = 'contributor'
+			expect(await editor.execute(defaults, context as never)).toContain('No group changed')
+			expect(service.groupSettings()?.play_defaults).toEqual({ soft: 180, upper: 240 })
+			responder = 'owner'
+			expect(await editor.execute(defaults, context as never)).toContain('Play defaults at revision 3')
+			expect(previews.at(-1)).toMatchObject({ requireHuman: true, message: expect.stringContaining('95') })
+			expect(await editor.execute({}, context as never)).toContain('"play_defaults":{"soft":95,"upper":130}')
+			await expect(editor.execute(defaults, context as never)).rejects.toThrow('current revision')
 			expect(service.groupSettings()?.groups).toEqual([edit.group])
 			const local = new Database(join(stateHome, 'amp-work-hours', 'state.sqlite'), { readonly: true })
 			try {

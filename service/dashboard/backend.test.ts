@@ -127,6 +127,27 @@ describe('host and authentication boundaries', () => {
 			expect((await read('/v1/work-plan?week=2026-08-31')).days).toHaveLength(7)
 		} finally { store.close() }
 	})
+	test('Play defaults persist across group edits and stale forms cannot overwrite them', async () => {
+		const { app, store } = fixture()
+		try {
+			store.seedGroups(parseGroups([]))
+			const cookie = await dashboardSession(app)
+			const save = (soft: string, upper: string) => app.fetch(request('cukup.dev', '/app/groups', {
+				method: 'POST', headers: { cookie, origin: 'https://cukup.dev' },
+				body: new URLSearchParams({ index: 'play-defaults', revision: '1', soft, upper }),
+			}))
+			for (const [soft, upper] of [['0','90'], ['61','60'], ['1.5','120'], ['90','1441']] as const) {
+				expect((await save(soft, upper)).status).toBe(400)
+			}
+			expect((await save('95', '130')).status).toBe(303)
+			expect((await save('80', '130')).status).toBe(409)
+			expect(store.saveGroup({ revision: 2, index: 0, group: { name: 'Studio', projects: [], track: 'work' } }).status).toBe(200)
+			const overview = await (await app.fetch(request('cukup.dev', '/app?track=play', { headers: { cookie } }))).text()
+			expect(overview).toContain('Soft limit 1h 35m · upper limit 2h 10m')
+			expect(overview).toContain('Soft limit 11h 5m · upper limit 15h 10m')
+		} finally { store.close() }
+	})
+
 	test('the group editor requires a session, same origin and the current revision', async () => {
 		const { app, store, token } = fixture()
 		store.seedGroups(parseGroups([{ name: 'Studio', projects: ['studio'], track: 'work' }]))

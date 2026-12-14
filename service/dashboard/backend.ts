@@ -155,7 +155,7 @@ export class DashboardBackend {
 			if (!change) return html(renderGroupEditor(settings, url, form, 'Enter each date once, followed by minutes.'), 400)
 			const result = this.#store.saveGroup(change)
 			if (result.status !== 200) return html(renderGroupEditor(settings, url, form, result.error), result.status)
-			return redirect(`/app/groups?index=${change.index}&saved=1`, [])
+			return redirect(`/app/groups?index=${change.index ?? 'play-defaults'}&saved=1`, [])
 		}
 		const navigation = navigationFromUrl(url)
 		if (navigation) {

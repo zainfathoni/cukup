@@ -11,7 +11,7 @@ import type {
 	Track,
 	Trend,
 } from './report.ts'
-import { effectiveTimelineDate, isoWeekStart, reportTimelineDate, sameIsoWeek } from './report.ts'
+import { effectiveTimelineDate, isoWeekStart, reportTimelineDate, sameIsoWeek, withPlayAllowance } from './report.ts'
 import { activityUrl, dashboardPages, dashboardUrl, type DashboardNavigation, type DashboardPage, type HistorySelection } from './navigation.ts'
 
 const chartWidth = 960
@@ -122,15 +122,14 @@ function weekdayIndex(date: string): number | null {
  * Worked-versus-target meter drawn as SVG geometry. The Content Security Policy
  * forbids inline style attributes, so proportions become element attributes.
  */
-function verdictMeter(period: ActivityPeriod, label: string): string {
-	const upper = 'upper_limit_minutes' in period ? period.upper_limit_minutes : undefined
-	if (period.target_minutes === 0 && upper === undefined) return ''
-	const scale = Math.max(period.worked_minutes, upper ?? period.target_minutes, 1) * 1.1
+function timeMeter(minutes: number, target: number, label: string, policy: string, upper?: number): string {
+	if (target === 0 && upper === undefined) return ''
+	const scale = Math.max(minutes, upper ?? target, 1) * 1.1
 	const inner = meterWidth - 4
-	const worked = Math.max(0, Math.min(inner, (period.worked_minutes / scale) * inner))
-	const targetX = 2 + (period.target_minutes / scale) * inner
+	const worked = Math.max(0, Math.min(inner, (minutes / scale) * inner))
+	const targetX = 2 + (target / scale) * inner
 	const upperX = upper === undefined ? undefined : 2 + (upper / scale) * inner
-	const description = `${formatMinutes(period.worked_minutes)} recorded; ${periodPresentation(period).policy}`
+	const description = `${formatMinutes(minutes)} recorded; ${policy}`
 	const upperMark = upperX === undefined ? '' : `<line class="meter-upper" x1="${upperX.toFixed(2)}" y1="0" x2="${upperX.toFixed(2)}" y2="${meterHeight}" vector-effect="non-scaling-stroke"></line>`
 	return `<svg class="verdict-meter" viewBox="0 0 ${meterWidth} ${meterHeight}" role="img" aria-label="${escapeHtml(`${label}: ${description}`)}" preserveAspectRatio="none"><rect class="meter-track" x="1" y="1" width="${meterWidth - 2}" height="${meterHeight - 2}" rx="8" vector-effect="non-scaling-stroke"></rect><rect class="meter-fill" x="2" y="2" width="${worked.toFixed(2)}" height="${meterHeight - 4}" rx="7" vector-effect="non-scaling-stroke"></rect><line class="meter-target" x1="${targetX.toFixed(2)}" y1="0" x2="${targetX.toFixed(2)}" y2="${meterHeight}" vector-effect="non-scaling-stroke"></line>${upperMark}</svg>`
 }
@@ -167,12 +166,18 @@ function periodPresentation(period: ActivityPeriod): { tone: string; label: stri
 	}
 }
 
-function verdictCard(label: string, period: ActivityPeriod): string {
-	const display = periodPresentation(period)
+function verdictCard(label: string, period: ActivityPeriod, combined?: number): string {
+	const difference = (combined ?? 0) - period.worked_minutes
+	const display = combined === undefined ? periodPresentation(period) : {
+		tone: difference < 0 ? 'over' : 'complete',
+		label: difference < 0 ? 'OVER LIMIT' : difference === 0 ? 'AT LIMIT' : 'WITHIN LIMIT',
+		caption: difference < 0 ? `${formatMinutes(-difference)} over the limit` : `${formatMinutes(difference)} remaining`,
+		policy: `Combined limit ${formatMinutes(combined)}`,
+	}
 	return `<article class="verdict status-${display.tone}">
 		<p class="verdict-label"><span>${escapeHtml(label)}</span><span class="verdict-stamp"><span class="status-mark" aria-hidden="true"></span>${display.label}</span></p>
 		<p><span class="verdict-figure">${formatMinutes(period.worked_minutes)}</span></p>
-		${verdictMeter(period, label)}
+		${timeMeter(period.worked_minutes, combined ?? period.target_minutes, label, display.policy, 'upper_limit_minutes' in period ? period.upper_limit_minutes : undefined)}
 		<p class="verdict-caption">${display.caption}</p>
 		<p class="verdict-target">${display.policy}</p>
 	</article>`
@@ -186,11 +191,22 @@ function panelNotice<T>(panel: Panel<T>): string {
 	return `<div class="panel-notice stale" role="status"><strong>Stale data.</strong> ${escapeHtml(panel.message)} Last successful update <time datetime="${escapeHtml(panel.last_successful_at)}">${escapeHtml(panel.last_successful_at)}</time>.</div>`
 }
 
-function renderOverall(panel: DashboardReport['overall'], track: Track, grouped: boolean): string {
+function renderOverall({ overall: panel, groups: grouped, play_defaults }: DashboardReport, track: Track): string {
+	const limited = grouped && grouped.state !== 'unavailable'
+		? grouped.data.filter(group => !group.archived && group.limit && (track === 'all' || group.track === track))
+		: []
+	const defaultPlay = grouped && grouped.state !== 'unavailable' && track !== 'work' && !limited.some(group => group.track === 'play') ? play_defaults : undefined
+	function card(label: string, period: ActivityPeriod, days: 1 | 7) {
+		const key = days === 1 ? 'today_limit' : 'week_limit'
+		const combined = limited.reduce((total, group) => total + (group[key] ?? 0), 0)
+		if (defaultPlay) return verdictCard(label, withPlayAllowance(period.worked_minutes, combined, days, defaultPlay))
+		return verdictCard(label, period, limited.length ? combined : undefined)
+	}
 	return `<section class="hero" aria-labelledby="summary-title">
 		<div class="section-heading"><div><p class="eyebrow">${track === 'all' ? 'Authoritative, globally unioned' : 'Overlaps merged within this track'}</p><h2 id="summary-title">${track === 'all' ? 'Working time' : track === 'work' ? 'Work activity' : 'Play activity'}</h2></div></div>
 		${panelNotice(panel)}
-		${panel.state === 'unavailable' ? '' : `<div class="verdict-grid">${verdictCard('Today', panel.data.today)}${verdictCard('Current week', panel.data.week)}</div>`}
+		${panel.state === 'unavailable' ? '' : `<div class="verdict-grid">${card('Today', panel.data.today, 1)}${card('Current week', panel.data.week, 7)}</div>`}
+		${defaultPlay ? `<p class="guidance">${track === 'all' ? 'All adds the daily Play allowance to active Work limits.' : 'Play uses the same limits every day until you set a Play group limit.'} <a href="/app/groups?index=play-defaults">Edit Play defaults</a></p>` : limited.length ? '<p class="guidance">The bars include all time in this view. Only active groups add to the limit. Each group keeps its own warnings and reminders.</p>' : ''}
 		${grouped ? '' : `<p class="guidance">${track === 'work' ? 'Work goal: 8 hours Monday–Friday, none on weekends. Date overrides adjust the goal.' : track === 'play' ? 'Play is optional: a soft limit of 3 hours each day, with tolerance up to 4 hours, including weekends.' : 'All has limits, not a goal to reach. Its limits add the Play allowance to the Work goal. Play cannot fill a Work shortfall.'} Weekly totals do not carry unused daily allowance forward.</p>`}
 	</section>`
 }
@@ -467,7 +483,7 @@ function renderTimelineData(timeline: Timeline, timezone: string, asOf: string):
 	const equivalents = timeline.intervals.length
 		? `<ol class="text-equivalent">${timeline.intervals.map((interval) => `<li>${formatTimestamp(interval.start, timezone)}–${formatTimestamp(interval.end, timezone)}; concurrency ${interval.concurrency}</li>`).join('')}</ol>`
 		: '<p>No activity intervals recorded today.</p>'
-	const guidance = timeline.day_period.status === 'ACTIVITY' ? 'Limits apply to groups only.' : `Goals and limits apply to the selected track for ${escapeHtml(timeline.date)} and its full Monday–Sunday ${escapeHtml(timeline.week)} week, not separate project or executor quotas.`
+	const guidance = timeline.day_period.status === 'ACTIVITY' ? 'See Overview for combined limits and group warnings.' : `Goals and limits apply to the selected track for ${escapeHtml(timeline.date)} and its full Monday–Sunday ${escapeHtml(timeline.week)} week, not separate project or executor quotas.`
 	return `<div class="verdict-grid activity-period-grid">${verdictCard('Selected day', timeline.day_period)}${verdictCard('Selected ISO week', timeline.week_period)}</div><p class="guidance">Timeline worked totals follow the Project and Executor filters. ${guidance}</p><ul class="chart-legend"><li><span class="block-swatch" aria-hidden="true"></span>Single-source evidence</li><li><span class="block-swatch concurrent" aria-hidden="true"></span>Concurrent evidence</li><li><span class="block-swatch project" aria-hidden="true"></span>Project lane</li><li><span class="block-swatch executor" aria-hidden="true"></span>Executor lane</li></ul><p class="guidance">Lanes share one clock. Bars are unioned inside a lane, so a project lane and an executor lane that line up vertically describe the same minutes and must not be added.</p><p class="scroll-hint">Scroll the chart horizontally to see the full day.</p><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable current-day timeline">${renderGantt(timeline, timezone, asOf)}</div><details><summary>Timeline text equivalent</summary><h4>All selected activity</h4>${equivalents}${laneEquivalent(timeline.lanes, 'project', timezone)}${laneEquivalent(timeline.lanes, 'executor', timezone)}</details>`
 }
 
@@ -803,21 +819,28 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 	const row = (label: string, value: string) => `<div><dt>${label}</dt><dd>${value}</dd></div>`
 	const cards = groups.map(group => {
 		const kind = group.archived ? 'Archived' : group.limit === 'hard' ? 'Hard limit' : group.limit === 'soft' ? 'Soft limit' : 'No limit'
-		function usage(minutes: number, limit?: number): string {
-			if (limit === undefined) return formatMinutes(minutes)
+		function usage(label: string, minutes: number, limit?: number): string {
+			if (limit === undefined) return row(label, formatMinutes(minutes))
 			const allowance = limit === 0 ? 'Off' : `Limit ${formatMinutes(limit)}`
 			const text = `${formatMinutes(minutes)} · ${allowance}`
-			if (minutes <= limit) return text
-			const excess = formatMinutes(minutes - limit)
-			return group.limit === 'hard'
-				? `${text}<strong class="group-warning">Warning: ${excess} over the limit</strong>`
-				: `${text}<span class="group-reminder">Reminder: ${excess} over the limit</span>`
+			const hard = group.limit === 'hard'
+			const tone = minutes <= limit ? 'complete' : hard ? 'over' : 'under'
+			const meter = timeMeter(minutes, limit, `${group.name} · ${label}`, allowance)
+			let notice = ''
+			if (minutes > limit) {
+				const excess = formatMinutes(minutes - limit)
+				notice = hard
+					? `<strong class="group-warning">Warning: ${excess} over the limit</strong>`
+					: `<span class="group-reminder">Reminder: ${excess} over the limit</span>`
+			}
+			return `<div class="status-${tone}"><dt>${label}</dt><dd>${text}${notice}</dd>${meter ? `<dd class="group-meter">${meter}</dd>` : ''}</div>`
 		}
 		const projects = group.projects.length ? escapeHtml(group.projects.join(', ')) : 'No projects assigned yet'
-		const rows = !group.projects.length && page !== 'schedule' ? ''
+		const showRows = group.projects.length > 0 || page === 'schedule' || (page === 'overview' && group.limit)
+		const rows = !showRows ? ''
 			: page === 'history' ? row(`${escapeHtml(group.start_date)}<span class="group-range">to ${escapeHtml(group.end_date)}</span>`, formatMinutes(group.range))
 			: page === 'schedule' ? group.schedule.map(day => row(formatCivilDay(day.date), day.minutes ? formatMinutes(day.minutes) : 'Off')).join('')
-			: row('Today', usage(group.today, group.today_limit)) + row('This week', usage(group.week, group.week_limit))
+			: usage('Today', group.today, group.today_limit) + usage('This week', group.week, group.week_limit)
 		return `<article class="executor-card"><h3>${escapeHtml(group.name)} · ${kind}</h3><dl>${row(group.track === 'work' ? 'Work' : 'Play', projects)}${rows}</dl></article>`
 	}).join('')
 	const note = page === 'history' ? 'All includes archived groups. Work and Play exclude them.'
@@ -847,8 +870,7 @@ export function renderDashboardContent(
 	if ((page !== 'schedule' || report.groups) && track !== (report.track ?? 'all')) {
 		content = `<div class="panel-notice" role="status" aria-busy="${refreshing}">${refreshing ? 'Loading selected track…' : 'Selected track could not be loaded. <button type="button" class="button" data-action="refresh" data-focus-key="retry-track">Retry</button>'}</div>`
 	} else if (page === 'overview') {
-		content = `${renderOverall(report.overall, track, !!report.groups)}<div class="overview-actions"><a class="button" href="${escapeHtml(dashboardUrl('history', selection, history))}">Explore history</a><a class="button" href="${escapeHtml(dashboardUrl('activity', selection, history))}">Inspect activity</a></div>${report.groups ? '' : renderNextTimeOff(report, selection, history)}`
-		content = renderGroups(report, page) + content
+		content = `${renderOverall(report, track)}${renderGroups(report, page)}<div class="overview-actions"><a class="button" href="${escapeHtml(dashboardUrl('history', selection, history))}">Explore history</a><a class="button" href="${escapeHtml(dashboardUrl('activity', selection, history))}">Inspect activity</a></div>${report.groups ? '' : renderNextTimeOff(report, selection, history)}`
 	} else if (page === 'history') {
 		content = renderGroups(report, page) + renderTrend(report.trend, selection, report.timezone, report.as_of, selectedDate, history)
 	} else if (page === 'activity') {

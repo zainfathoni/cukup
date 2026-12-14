@@ -134,7 +134,7 @@ async function authenticatedResponse(
 	if (url.pathname === '/v1/groups') {
 		const settings = store.groupSettings()
 		if (!settings) return json({ error: 'groups_not_enabled' }, 404)
-		if (request.method === 'GET') return json({ revision: settings.revision, groups: settings.groups })
+		if (request.method === 'GET') return json({ revision: settings.revision, groups: settings.groups, play_defaults: settings.play_defaults })
 		if (request.method !== 'PUT') return json({ error: 'method_not_allowed' }, 405, { allow: 'GET, PUT' })
 		if (!isJsonRequest(request)) return json({ error: 'unsupported_media_type' }, 415)
 		const body = await requestBody(request)

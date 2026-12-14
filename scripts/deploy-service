@@ -271,10 +271,24 @@ verify_preservation() {
 	[[ "$backup_base" =~ ^[0-9A-Za-z-]+$ ]] || return 1
 	# Older v4 backups have no extensions. Discover tables before preparing
 	# SQL: SQLite resolves even an unselected CASE branch's table references.
-	tables="$(remote "sudo -n sqlite3 -readonly '$CUKUP_BACKUP_DIRECTORY/$backup_base.sqlite' \"SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_counting_schema', 'thread_counting', 'session_threads', 'project_groups') ORDER BY name;\"" 2>/dev/null)" || return 1
+	tables="$(remote "sudo -n sqlite3 -readonly '$CUKUP_BACKUP_DIRECTORY/$backup_base.sqlite' \"SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_counting_schema', 'thread_counting', 'session_threads', 'project_groups', 'play_defaults') ORDER BY name;\"" 2>/dev/null)" || return 1
 	while IFS= read -r table; do
 		case "$table" in
 			'') continue ;;
+			play_defaults)
+				# Each revision can change a group or Play defaults, never both.
+				extension_checks+="SELECT EXISTS(SELECT 1 FROM pre.project_groups p
+					JOIN main.project_groups g USING (singleton)
+					LEFT JOIN pre.play_defaults old USING (singleton)
+					LEFT JOIN main.play_defaults current USING (singleton)
+					WHERE (old.singleton IS NOT NULL AND current.singleton IS NULL)
+					OR (current.singleton IS NOT NULL AND (typeof(current.soft) != 'integer'
+						OR typeof(current.upper) != 'integer' OR current.soft < 1
+						OR current.upper < current.soft OR current.upper > 1440))
+					OR ((current.soft IS NOT old.soft OR current.upper IS NOT old.upper)
+						AND g.revision < p.revision + 1 + (g.body != p.body)));"
+				expected+=$'\n0'
+				continue ;;
 			project_groups)
 				# Edits during rollout increment the revision. Equal revisions must match exactly.
 				extension_checks+="SELECT EXISTS(SELECT 1 FROM pre.project_groups p WHERE NOT EXISTS (

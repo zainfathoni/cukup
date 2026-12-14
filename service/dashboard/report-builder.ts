@@ -11,8 +11,9 @@ import {
 	type Interval,
 } from '../aggregation.ts'
 import { SERVICE_TIMEZONE } from '../config.ts'
-import { projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
+import { defaultPlayMinutes, projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
 import type { AttributedStoredWorkEvent, StoredWorkEvent } from '../types.ts'
+import { withPlayAllowance } from './report.ts'
 import type {
 	ActivityInterval,
 	ActivityPeriod,
@@ -186,6 +187,7 @@ export function buildDashboardReport(
 				: summarizeIntervals(unionIntervals(intervals()), track, nowMs, targets(), false),
 		),
 		...(groups && {
+			play_defaults: groups.play_defaults,
 			groups: buildPanel('Group totals are unavailable.', () =>
 				buildGroupReports(currentIntervals(sessions(), nowMs, 'all', groups), groups, selection, nowMs)),
 		}),
@@ -352,15 +354,7 @@ export function trackPeriod(
 		}
 	}
 	if (track === 'work') return periodStatus(minutes * 60_000, workTarget * 60_000)
-	const softLimit = workTarget + days * 180
-	const upperLimit = workTarget + days * 240
-	return {
-		status: minutes > upperLimit ? 'EXCEEDED' : minutes > softLimit ? 'TOLERANCE' : 'WITHIN',
-		worked_minutes: minutes,
-		target_minutes: softLimit,
-		upper_limit_minutes: upperLimit,
-		difference_minutes: Math.abs(minutes - (minutes > upperLimit ? upperLimit : softLimit)),
-	}
+	return withPlayAllowance(minutes, workTarget, days, defaultPlayMinutes)
 }
 
 function availableDashboardLabelsForWeek(
