@@ -35,6 +35,10 @@ export function withPlayAllowance(minutes: number, workTarget: number, days: 1 |
 }
 
 export type ActivityPeriod = TargetPeriod | LimitPeriod | {
+	status: 'LIMIT'
+	worked_minutes: number
+	target_minutes: number
+} | {
 	status: 'ACTIVITY'
 	worked_minutes: number
 	target_minutes: 0
@@ -94,8 +98,8 @@ export type DayBreakdown = {
 }
 
 /**
- * Unioned detail for one track and day. Work has a goal; Play and All have
- * limits. Project and Executor Activity can overlap and must not be added.
+ * Unioned detail for one track and day. Project and Executor Activity can
+ * overlap and must not be added.
  */
 export type DayDetail = {
 	date: string
@@ -145,7 +149,6 @@ export type GroupReport = {
 }
 
 export type DashboardReport = {
-	play_defaults?: PlayDefaults
 	groups?: Panel<GroupReport[]>
 	schema_version: 1
 	track?: Track

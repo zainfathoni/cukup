@@ -206,6 +206,38 @@ describe('dashboard selection validation', () => {
 
 describe('project groups', () => {
 	const selection: DashboardSelection = { projects: [], executors: [], range: { preset: 7 } }
+	test('Activity counts each selected group once across the selected ISO week', () => {
+		const rules = parseGroups([
+			{ name: 'A', track: 'work', projects: ['alpha', 'notes'], limit: 'hard', minutes: [60, 0, 0, 0, 0, 0, 30], dates: { '2026-08-31': 80 } },
+			{ name: 'B', track: 'work', projects: ['beta'], limit: 'soft', minutes: [20, 0, 0, 0, 0, 10, 0] },
+		])
+		const { store } = fixture()
+		const filters = { ...selection, projects: ['alpha', 'notes'], executors: ['machine-a'], timeline_date: '2026-08-31' }
+		const later = now + 7 * 86_400_000
+		const report = buildDashboardReport(store, filters, later, rules)
+		const html = renderDashboardContent(report, filters, false, false, { page: 'activity', history: { view: 'calendar' } })
+		expect(html).toContain('Selected day: 1h 15m recorded; Combined limit 1h 20m')
+		expect(html).toContain('Selected ISO week: 1h 15m recorded; Combined limit 1h 50m')
+		const both = buildDashboardReport(store, { ...filters, projects: ['alpha', 'beta'] }, later, rules)
+		expect(both.timeline).toMatchObject({ data: { day_period: { target_minutes: 100 }, week_period: { target_minutes: 140 } } })
+	})
+	test('all three Work views compare unfiltered totals with ceilings, excluding days off', () => {
+		const rules = parseGroups([
+			{ name: 'A', track: 'work', projects: ['alpha'], limit: 'hard', minutes: [60, 0, 0, 0, 0, 0, 5] },
+			{ name: 'B', track: 'work', projects: ['beta'], limit: 'soft', minutes: [40, 0, 0, 0, 0, 0, 0] },
+		])
+		const filters: DashboardSelection = { ...selection, track: 'work', projects: ['beta'], range: { preset: 'custom', start_date: '2026-08-31', end_date: '2026-09-06' } }
+		const report = buildDashboardReport(fixture().store, filters, now + 7 * 86_400_000, rules)
+		for (const view of ['calendar', 'comparison', 'progress'] as const) {
+			const html = renderDashboardContent(report, filters, false, false, { page: 'history', history: { view } })
+			expect(html).toContain(`data-history-view="${view}"`)
+			expect(html).toContain('1 of 2 completed days within limit')
+			expect(html).toContain('1 of 1 completed weeks within limit')
+			expect(html).not.toContain('Goal met')
+			if (view === 'calendar') expect(html).toContain('1h 45m. Limit 1h 40m. Over limit.')
+		}
+	})
+
 	test('merges overlapping active groups in Work', () => {
 		const rules = parseGroups([
 			{ name: 'BTA', track: 'work', projects: ['bta', 'bta-notes'] },
