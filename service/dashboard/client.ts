@@ -174,6 +174,9 @@ export function startDashboard(
 		}
 		const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null
 		if (!button) return
+		if (button.dataset.groupProjects) {
+			void controller.setFilter('projects', JSON.parse(button.dataset.groupProjects), button.ariaPressed !== 'true')
+		}
 		if (button.dataset.historyWeek) view.showHistory('comparison', button.dataset.historyWeek)
 		if (button.dataset.action === 'refresh') void controller.refresh()
 		if (button.dataset.action === 'apply-range') {

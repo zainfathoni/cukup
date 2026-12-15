@@ -166,6 +166,18 @@ describe('dashboard interactions', () => {
 		})
 	})
 
+	test('toggles a group in one request and preserves other filters', async () => {
+		const { controller, transport } = setup()
+		await controller.setFilter('executors', 'amp-orb', true)
+		await controller.setFilter('projects', ['Unassigned', 'cukup'], true)
+		const group = ['cukup', 'personal-site']
+		await controller.setFilter('projects', group, true)
+		await controller.setFilter('projects', group, false)
+		expect(transport.requests).toHaveLength(4)
+		expect(transport.requests[2]?.projects).toEqual(['Unassigned', 'cukup', 'personal-site'])
+		expect(transport.requests[3]).toMatchObject({ projects: ['Unassigned'], executors: ['amp-orb'] })
+	})
+
 	test('coalesces filter changes made while a report request is in flight', async () => {
 		let finishFirst: ((report: DashboardReport) => void) | undefined
 		const requests: DashboardSelection[] = []
