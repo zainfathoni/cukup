@@ -148,16 +148,19 @@ export class DashboardController {
 		}
 	}
 
-	async setFilter(kind: 'projects' | 'executors', value: string, checked: boolean): Promise<void> {
+	async setFilter(kind: 'projects' | 'executors', value: string | string[], checked: boolean): Promise<void> {
+		const changes = Array.isArray(value) ? value : [value]
 		const values = new Set(this.selection[kind])
 		const available = kind === 'projects' ? this.report.available_projects : this.report.available_executors
 		const optionsAreCurrent = sameIsoWeek(
 			effectiveTimelineDate(this.report, this.selection),
 			reportTimelineDate(this.report),
 		)
-		if (checked && (this.filtersBlocked || !optionsAreCurrent || !available.includes(value))) return
-		if (checked) values.add(value)
-		else values.delete(value)
+		if (checked && (this.filtersBlocked || !optionsAreCurrent || changes.some(item => !available.includes(item)))) return
+		for (const item of changes) {
+			if (checked) values.add(item)
+			else values.delete(item)
+		}
 		this.selection = { ...this.selection, [kind]: [...values] }
 		await this.refresh()
 	}

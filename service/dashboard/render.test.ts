@@ -206,6 +206,19 @@ describe('dashboard rendering', () => {
 		expect(html).toContain('<h4>By project</h4>')
 	})
 
+	test('group toggles reflect manual selections and only include projects available this week', () => {
+		const report = structuredClone(mockDashboardReport)
+		report.groups = { state: 'ready', data: [{
+			name: 'A & B', track: 'work', archived: true, projects: ['cukup', 'other', 'personal-site'],
+			today: 0, week: 0, range: 0, start_date: '2026-08-31', end_date: '2026-08-31', schedule: [],
+		}] }
+		const html = renderDashboardContent(report, { ...selection, projects: ['cukup'] }, false, false, activity)
+		expect(html).toContain('data-group-projects="[&quot;cukup&quot;,&quot;personal-site&quot;]"')
+		expect(html).toContain('aria-pressed="mixed"')
+		expect(html).toContain('A &amp; B · Archived <small>1/2</small>')
+		expect(html).toContain('Ungrouped <small>0/2</small>')
+	})
+
 	test('groups only visible project lanes in both the chart and the text equivalent', () => {
 		const report = structuredClone(mockDashboardReport)
 		const base = { track: 'work' as const, archived: false, today: 0, week: 0, range: 0, start_date: '2026-08-31', end_date: '2026-08-31', schedule: [] }

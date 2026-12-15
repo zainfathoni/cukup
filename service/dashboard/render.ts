@@ -297,6 +297,25 @@ function filterGroup(
 		.join('')}</div></fieldset>`
 }
 
+function groupFilters(report: DashboardReport, selected: string[], disabled: boolean): string {
+	const groups = report.groups
+	if (!groups || groups.state === 'unavailable' || !groups.data.length) return ''
+	const remaining = new Set(report.available_projects)
+	const buttons: string[] = []
+	function addButton(label: string, color: string, projects: string[]) {
+		if (!projects.length) return
+		const count = projects.filter(project => selected.includes(project)).length
+		const pressed = count === projects.length ? 'true' : count ? 'mixed' : 'false'
+		buttons.push(`<button type="button" data-group-projects="${escapeHtml(JSON.stringify(projects))}" data-focus-key="group:${escapeHtml(label)}" aria-pressed="${pressed}"><span aria-hidden="true" class="group-dot color-${color}"></span>${escapeHtml(label)} <small>${count}/${projects.length}</small></button>`)
+	}
+	for (const group of groups.data) {
+		const projects = group.projects.filter(project => remaining.delete(project))
+		addButton(group.name + (group.archived ? ' · Archived' : ''), group.color ?? 'sky', projects)
+	}
+	addButton('Ungrouped', 'neutral', [...remaining])
+	return buttons.length ? `<fieldset class="group-filters"${disabled ? ' disabled' : ''}><legend>Project groups</legend><div class="filter-options">${buttons.join('')}</div></fieldset>` : ''
+}
+
 function renderFilters(
 	report: DashboardReport,
 	selection: DashboardSelection,
@@ -307,7 +326,7 @@ function renderFilters(
 	return `<section class="filters" aria-labelledby="filters-title">
 		<div class="section-heading"><div><p class="eyebrow">Filtered activity view</p><h2 id="filters-title">Filters</h2></div><button type="button" class="button" data-action="refresh" data-focus-key="refresh" ${refreshing ? 'disabled aria-disabled="true"' : ''}>${refreshing ? 'Refreshing…' : 'Refresh now'}</button></div>
 		<p class="guidance"><strong>Options reflect activity in the selected ISO week.</strong> Choosing a day in another week clears filters. Activity is non-additive: concurrent project and executor values overlap and must not be added. Multiple values within a filter use OR; project and executor filters combine with AND. These filters do not change the track summary or its day-by-day totals.</p>
-		<div class="filter-grid">${filterGroup('Projects', 'projects', report.available_projects, selection.projects, disabled)}${filterGroup('Executors', 'executors', report.available_executors, selection.executors, disabled)}</div>
+		<div class="filter-grid">${groupFilters(report, selection.projects, disabled)}${filterGroup('Projects', 'projects', report.available_projects, selection.projects, disabled)}${filterGroup('Executors', 'executors', report.available_executors, selection.executors, disabled)}</div>
 	</section>`
 }
 
