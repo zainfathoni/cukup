@@ -1,3 +1,4 @@
+import type { GroupColor } from '../group-colors.ts'
 import type { PlayDefaults } from '../groups.ts'
 
 export type Panel<T> =
@@ -134,6 +135,7 @@ export type ExecutorSummary = {
 
 export type GroupReport = {
 	name: string
+	color?: GroupColor
 	projects: string[]
 	track: 'work' | 'play'
 	archived: boolean

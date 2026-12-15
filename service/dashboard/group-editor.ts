@@ -1,3 +1,4 @@
+import { defaultGroupColor, groupColors } from '../group-colors.ts'
 import type { ProjectGroups } from '../groups.ts'
 import { escapeHtml } from './render.ts'
 
@@ -22,6 +23,7 @@ export function groupChange(form: URLSearchParams) {
 		index: Number(form.get('index') || NaN), revision,
 		group: {
 			name: form.get('name')?.trim(), track: form.get('track'), archived: form.has('archived'),
+			...(form.has('color') && { color: form.get('color') }),
 			projects: form.get('projects')?.split(/[,\s]+/).filter(Boolean),
 			...(limit !== '' && { limit, minutes: days.map(day => Number(form.get(day) || NaN)), dates }),
 		},
@@ -37,6 +39,7 @@ export function renderGroupEditor(settings: ProjectGroups & { revision: number }
 	const group = groups[index]
 	const field = (key: string, fallback = '') => escapeHtml(draft?.get(key) ?? fallback)
 	const track = field('track', group?.track)
+	const color = field('color', group?.color ?? defaultGroupColor(index))
 	const limit = field('limit', group?.limit)
 	const archived = draft ? draft.has('archived') : group?.archived
 	const links = [...groups, undefined].map((g, i) => `<a href="/app/groups?index=${i}"${!play && index === i ? ' aria-current="page"' : ''}>${g ? escapeHtml(g.name) + (g.archived ? ' · Archived' : '') : '+ New group'}</a>`).join('')
@@ -54,8 +57,11 @@ export function renderGroupEditor(settings: ProjectGroups & { revision: number }
 	<button class="button" type="submit">Save Play defaults</button>` : `
 	<div class="group-fields"><label>Name<input name="name" required maxlength="80" value="${field('name', group?.name)}"></label>
 	<label>Track<select name="track" required><option value="">Choose a track</option><option value="work"${track === 'work' ? ' selected' : ''}>Work</option><option value="play"${track === 'play' ? ' selected' : ''}>Play</option></select></label></div>
+	<fieldset class="group-colors"><legend>Group color</legend>
+	${groupColors.map(choice => `<label class="color-${choice}"><input type="radio" name="color" value="${choice}" required${choice === color ? ' checked' : ''}><span class="group-dot" aria-hidden="true"></span>${choice}</label>`).join('')}
+	</fieldset>
 	<label>Project slugs, separated by commas<input name="projects" value="${field('projects', group?.projects.join(', '))}"></label>
-	<p class="guidance">Use each slug once. Changes apply to all dates. Unlisted projects count as Play.</p>
+	<p class="guidance">Each project can belong to only one group, including archived groups. Changes apply to all dates. Unlisted projects count as Play.</p>
 	<label>Daily limit<select name="limit"><option value="">No limit</option><option value="hard"${limit === 'hard' ? ' selected' : ''}>Hard · firm warning</option><option value="soft"${limit === 'soft' ? ' selected' : ''}>Soft · gentle reminder</option></select></label>
 	<p class="guidance">For a limit, enter minutes for all seven days. Use 0 for a day off. Cukup keeps counting. No limit clears the schedule.</p>
 	<div class="group-fields">${days.map((day, i) => `<label>${day}<input type="number" min="0" max="1440" name="${day}" value="${field(day, group?.minutes?.[i]?.toString())}"></label>`).join('')}</div>

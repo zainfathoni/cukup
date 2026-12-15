@@ -156,17 +156,27 @@ describe('host and authentication boundaries', () => {
 		const cookie = await dashboardSession(app)
 		const get = (url: string) => app.fetch(request('cukup.dev', url, { headers: { cookie } }))
 		expect(await (await get(path)).text()).toContain('Edit Studio')
-		const post = (origin: string) => app.fetch(request('cukup.dev', path, {
+		const post = (origin: string, fields: Record<string, string> = {}) => app.fetch(request('cukup.dev', path, {
 			method: 'POST', headers: { cookie, origin }, body: new URLSearchParams({
 				revision: '1', index: '0', name: 'Studio', track: 'play', projects: 'studio', limit: 'soft',
 				Mon: '0', Tue: '0', Wed: '0', Thu: '0', Fri: '0', Sat: '30', Sun: '60', dates: '2026-09-06 0',
+				color: 'rose', ...fields,
 			}),
 		}))
 		expect((await post('https://example.com')).status).toBe(400)
+		expect((await post('https://cukup.dev', { color: 'unknown' })).status).toBe(400)
+		expect((await post('https://cukup.dev', { projects: 'studio, studio' })).status).toBe(400)
+		const conflict = await post('https://cukup.dev', { index: '1', name: 'Old', archived: 'on' })
+		expect(conflict.status).toBe(400)
+		const draft = await conflict.text()
+		expect(draft).toContain('Use “studio” only once. It appears in both Studio and Old.')
+		expect(draft).toContain('value="rose" required checked')
+		expect(store.groupSettings()?.revision).toBe(1)
 		expect((await post('https://cukup.dev')).status).toBe(303)
 		expect((await post('https://cukup.dev')).status).toBe(409)
+		expect(await (await get(path)).text()).toContain('value="rose" required checked')
 		const api = await app.fetch(request('api.cukup.dev', '/v1/groups', { headers: { authorization: `Bearer ${token}` } }))
-		expect(await api.json()).toMatchObject({ revision: 2, groups: [{ track: 'play', dates: { '2026-09-06': 0 } }] })
+		expect(await api.json()).toMatchObject({ revision: 2, groups: [{ track: 'play', color: 'rose', dates: { '2026-09-06': 0 } }] })
 		expect(await (await get('/app?track=play')).text()).toContain('Studio · Soft limit')
 		store.close()
 	})

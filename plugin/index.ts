@@ -6,6 +6,7 @@ import type {
 } from '@ampcode/plugin'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
+import { groupColors } from '../service/group-colors.ts'
 import {
 	createFileTokenProvider,
 	createOidcTokenProvider,
@@ -323,6 +324,7 @@ export default function (amp: PluginAPI) {
 				},
 				group: { type: 'object', additionalProperties: false, required: ['name', 'track', 'projects'], properties: {
 					name: { type: 'string' }, track: { type: 'string', enum: ['work', 'play'] }, archived: { type: 'boolean' },
+					color: { type: 'string', enum: [...groupColors] },
 					projects: { type: 'array', items: { type: 'string' }, description: 'Exact project slugs without the owner.' },
 					limit: { type: 'string', enum: ['hard', 'soft'] },
 					minutes: { type: 'array', items: { type: 'integer' }, description: 'Required with limit. Seven daily limits, Monday through Sunday. Zero means off.' },

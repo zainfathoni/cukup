@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { configuredWorkProjects, isCanonicalProjectSlug } from './config.ts'
+import { groupColors, type GroupColor } from './group-colors.ts'
 import { parseTargetOverrideDate } from './protocol.ts'
 
 export type ProjectGroup = {
 	name: string
+	color?: GroupColor
 	track: 'work' | 'play'
 	projects: string[]
 	archived?: boolean
@@ -49,7 +51,7 @@ export function parseGroups(input: unknown): ProjectGroups {
 	for (const [index, group] of input.entries()) {
 		const location = `Group ${index + 1}`
 		if (!group || typeof group !== 'object' ||
-			Object.keys(group).some(key => !['name', 'track', 'projects', 'archived', 'limit', 'minutes', 'dates'].includes(key)) ||
+			Object.keys(group).some(key => !['name', 'color', 'track', 'projects', 'archived', 'limit', 'minutes', 'dates'].includes(key)) ||
 			typeof group.name !== 'string' || !group.name.trim() || group.name.length > 80 || /[\x00-\x1f]/.test(group.name) || group.name !== group.name.trim() || names.has(group.name) ||
 			(group.track !== 'work' && group.track !== 'play') ||
 			(group.archived !== undefined && typeof group.archived !== 'boolean') ||
@@ -57,9 +59,17 @@ export function parseGroups(input: unknown): ProjectGroups {
 			throw new Error(`${location}: expected a unique name, track and projects`)
 		}
 		names.add(group.name)
+		if (group.color !== undefined && !groupColors.includes(group.color)) {
+			throw new Error(`${location}: choose a color from the palette.`)
+		}
 		for (const slug of group.projects) {
-			if (typeof slug !== 'string' || !isCanonicalProjectSlug(slug) || byProject.has(slug)) {
-				throw new Error(`${location}: each canonical project slug must occur only once`)
+			if (typeof slug !== 'string' || !isCanonicalProjectSlug(slug)) {
+				throw new Error(`${location}: enter a valid project slug.`)
+			}
+			const owner = byProject.get(slug)
+			if (owner) {
+				if (owner === group) throw new Error(`List “${slug}” only once in ${group.name}.`)
+				throw new Error(`Use “${slug}” only once. It appears in both ${owner.name} and ${group.name}.`)
 			}
 			byProject.set(slug, group)
 		}

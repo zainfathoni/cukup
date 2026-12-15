@@ -333,7 +333,7 @@ function zonedCivilDate(value: string, timezone: string): string {
 	return `${part('year')}-${part('month')}-${part('day')}`
 }
 
-type LaneSection = { label: string; lanes: TimelineLane[]; tag?: string }
+type LaneSection = { label: string; lanes: TimelineLane[]; tag?: string; color?: GroupReport['color'] | 'neutral' }
 
 function laneSections(lanes: TimelineLane[], groups?: GroupReport[]): LaneSection[] {
 	const projects = lanes.filter(lane => lane.kind === 'project')
@@ -346,9 +346,9 @@ function laneSections(lanes: TimelineLane[], groups?: GroupReport[]): LaneSectio
 			if (!members.length) continue
 			for (const lane of members) remaining.delete(lane)
 			const tag = group.archived ? 'Archived' : group.track === 'work' ? 'Work' : 'Play'
-			sections.push({ label: group.name, tag, lanes: members })
+			sections.push({ label: group.name, tag, lanes: members, color: group.color })
 		}
-		if (remaining.size) sections.push({ label: 'Ungrouped', tag: 'Play', lanes: [...remaining] })
+		if (remaining.size) sections.push({ label: 'Ungrouped', tag: 'Play', lanes: [...remaining], color: 'neutral' })
 	} else if (projects.length) {
 		sections.push({ label: 'By project', lanes: projects })
 	}
@@ -359,13 +359,13 @@ function laneSections(lanes: TimelineLane[], groups?: GroupReport[]): LaneSectio
 type GanttRow =
 	| { kind: 'union' }
 	| { kind: 'group'; section: LaneSection }
-	| { kind: 'lane'; lane: TimelineLane; indent: boolean }
+	| { kind: 'lane'; lane: TimelineLane; section: LaneSection }
 
 function ganttRows(sections: LaneSection[]): GanttRow[] {
 	const rows: GanttRow[] = [{ kind: 'union' }]
 	for (const section of sections) {
 		rows.push({ kind: 'group', section })
-		for (const lane of section.lanes) rows.push({ kind: 'lane', lane, indent: !!section.tag })
+		for (const lane of section.lanes) rows.push({ kind: 'lane', lane, section })
 	}
 	return rows
 }
@@ -434,12 +434,12 @@ function renderGantt(timeline: Timeline, timezone: string, asOf: string, section
 		.map((row, index) => {
 			const top = tops[index]!
 			if (row.kind === 'group') {
-				const { label, tag, lanes } = row.section
+				const { label, tag, lanes, color } = row.section
 				if (!tag) return `<text class="gantt-group" x="0" y="${top + 16}">${escapeHtml(label)}</text>`
-				return `<rect class="gantt-band" y="${top + 2}" width="${ganttRight}" height="${groupRowHeight - 4}" rx="4"></rect>
+				return `<g class="color-${color ?? 'sky'}"><rect class="gantt-band" y="${top + 2}" width="${ganttRight}" height="${groupRowHeight - 4}" rx="4"></rect>
 					<rect class="gantt-project" x="2" y="${top + 3}" width="3" height="${groupRowHeight + lanes.length * laneRowHeight - 6}" rx="1.5"></rect>
 					<text class="gantt-label gantt-union-label" x="10" y="${top + 16}">${escapeHtml(truncate(label, 14))}<title>${escapeHtml(label)}</title></text>
-					<text class="gantt-group" x="${laneGutter - 12}" y="${top + 16}" text-anchor="end">${tag}</text>`
+					<text class="gantt-group" x="${laneGutter - 12}" y="${top + 16}" text-anchor="end">${tag}</text></g>`
 			}
 			const stripe = `<rect class="gantt-track" x="${laneGutter}" y="${top + 2}" width="${plotWidth}" height="${rowHeight(row) - 4}" rx="4"></rect>`
 			if (row.kind === 'union') {
@@ -465,13 +465,14 @@ function renderGantt(timeline: Timeline, timezone: string, asOf: string, section
 						interval.end,
 						top + 6,
 						laneRowHeight - 12,
-						`gantt-bar gantt-${row.lane.kind}`,
+						`gantt-bar gantt-${row.lane.kind}${row.section.color ? ` color-${row.section.color}` : ''}`,
 						`${row.lane.label}: ${formatClock(interval.start, timezone)}–${formatClock(interval.end, timezone)}`,
 						timezone,
 					),
 				)
 				.join('')
-			return `${stripe}<text class="gantt-label" x="${row.indent ? 18 : 0}" y="${top + 16}">${escapeHtml(truncate(row.lane.label, row.indent ? 15 : laneLabelChars))}<title>${escapeHtml(row.lane.label)}</title></text><text class="gantt-total" x="${laneGutter - 12}" y="${top + 16}" text-anchor="end">${formatMinutes(row.lane.minutes)}</text>${bars}`
+			const indent = !!row.section.tag
+			return `${stripe}<text class="gantt-label" x="${indent ? 18 : 0}" y="${top + 16}">${escapeHtml(truncate(row.lane.label, indent ? 15 : laneLabelChars))}<title>${escapeHtml(row.lane.label)}</title></text><text class="gantt-total" x="${laneGutter - 12}" y="${top + 16}" text-anchor="end">${formatMinutes(row.lane.minutes)}</text>${bars}`
 		})
 		.join('')
 
@@ -879,7 +880,7 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 			: page === 'history' ? row(`${escapeHtml(group.start_date)}<span class="group-range">to ${escapeHtml(group.end_date)}</span>`, formatMinutes(group.range))
 			: page === 'schedule' ? group.schedule.map(day => row(formatCivilDay(day.date), day.minutes ? formatMinutes(day.minutes) : 'Off')).join('')
 			: usage('Today', group.today, group.today_limit) + usage('This week', group.week, group.week_limit)
-		return `<article class="executor-card"><h3>${escapeHtml(group.name)} · ${kind}</h3><dl>${row(group.track === 'work' ? 'Work' : 'Play', projects)}${rows}</dl></article>`
+		return `<article class="executor-card"><h3><span aria-hidden="true" class="group-dot color-${group.color ?? 'sky'}"></span>${escapeHtml(group.name)} · ${kind}</h3><dl>${row(group.track === 'work' ? 'Work' : 'Play', projects)}${rows}</dl></article>`
 	}).join('')
 	const note = page === 'history' ? 'All includes archived groups. Work and Play exclude them.'
 		: page === 'schedule' ? 'This week in Jakarta. Each group has its own days off.'

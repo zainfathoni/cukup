@@ -210,10 +210,12 @@ describe('dashboard rendering', () => {
 		const report = structuredClone(mockDashboardReport)
 		const base = { track: 'work' as const, archived: false, today: 0, week: 0, range: 0, start_date: '2026-08-31', end_date: '2026-08-31', schedule: [] }
 		report.groups = { state: 'ready', data: [
-			{ ...base, name: 'A & B', projects: ['personal-site', 'cukup'] },
+			{ ...base, name: 'A & B', color: 'teal', projects: ['personal-site', 'cukup'] },
 			{ ...base, name: 'Hidden', projects: ['other'] },
 		] }
 		const html = renderDashboardContent(report, selection, false, false, activity)
+		expect(html).toContain('class="gantt-bar gantt-project color-teal"')
+		expect(html).toContain('class="gantt-bar gantt-project color-neutral"')
 		expect(html).toMatch(/>A &amp; B<title>.*?>Work<.*?>cukup<title>.*?>personal-site<title>.*?>Ungrouped<title>.*?>Play<.*?>By executor</s)
 		expect(html).toMatch(/<h4>A &amp; B · Work<\/h4>.*?<strong>cukup<.*?<strong>personal-site<.*?<h4>Ungrouped · Play<\/h4>/s)
 		expect(html).not.toContain('Hidden')

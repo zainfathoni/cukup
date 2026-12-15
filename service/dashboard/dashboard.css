@@ -3,10 +3,10 @@
    No inline style attributes anywhere; the CSP forbids them. */
 
 .group-editor { max-width: 54rem; margin: 2rem auto; padding-inline: 1rem; }
-.group-editor form, .group-editor label:not(:has([type=checkbox])) { display: grid; gap: .4rem; min-width: 0; }
+.group-editor form, .group-editor label:not(:has([type=checkbox], [type=radio])) { display: grid; gap: .4rem; min-width: 0; }
 .group-editor form { gap: .85rem; margin-top: 1rem; }
 .group-editor .guidance { margin: 0; }
-.group-editor :is(input:not([type=checkbox]), select, textarea) { width: 100%; min-width: 0; padding: .55rem; color: var(--ink); background: var(--card); border: var(--border); border-radius: .5rem; font: inherit; }
+.group-editor :is(input:not([type=checkbox], [type=radio]), select, textarea) { width: 100%; min-width: 0; padding: .55rem; color: var(--ink); background: var(--card); border: var(--border); border-radius: .5rem; font: inherit; }
 .group-editor button { justify-self: start; }
 .group-editor nav { display: flex; margin-block: 1rem; overflow-wrap: anywhere; }
 .group-editor h2 { overflow-wrap: anywhere; }
@@ -15,6 +15,51 @@
 .group-fields { display: flex; flex-wrap: wrap; gap: .6rem; }
 .group-fields label { flex: 1 1 4.8rem; }
 .group-fields:first-of-type label { flex-basis: 14rem; }
+
+.color-sky { --group-color: var(--sky); }
+.color-violet { --group-color: #b99af5; }
+.color-teal { --group-color: #40c4b3; }
+.color-rose { --group-color: var(--rose); }
+.color-peach { --group-color: var(--peach); }
+.color-lime { --group-color: #bfd65b; }
+.color-neutral { --group-color: var(--ink-3); }
+
+.group-dot {
+	display: inline-block;
+	width: 1em;
+	height: 1em;
+	border: 1px solid var(--ink);
+	border-radius: 50%;
+	background: var(--group-color);
+	vertical-align: middle;
+	margin-right: .4em;
+}
+
+.group-colors {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .45rem;
+	min-width: 0;
+	margin: 0;
+	padding: .4rem 0 0;
+	border: 0;
+}
+
+.group-colors label {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: 1 1 7rem;
+	padding: .6rem .25rem;
+	border: 2px solid transparent;
+	border-radius: .5rem;
+	background: var(--card);
+	text-transform: capitalize;
+	cursor: pointer;
+}
+
+.group-colors label:has(:checked) { border-color: var(--ink); }
+.group-colors input { accent-color: var(--ink); margin: 0 .5rem 0 0; }
 
 :root {
 	color-scheme: light dark;
@@ -948,11 +993,11 @@ svg text {
 }
 
 .gantt-project {
-	fill: var(--sky);
+	fill: var(--group-color, var(--sky));
 }
 
 .gantt-band {
-	fill: var(--sky);
+	fill: var(--group-color);
 	opacity: 0.13;
 }
 
@@ -1038,6 +1083,10 @@ svg text {
 
 .block-swatch.project {
 	background: var(--sky);
+}
+
+section:has(.gantt-band) .block-swatch.project {
+	background: linear-gradient(90deg, var(--sky) 33%, #b99af5 33% 66%, #40c4b3 66%);
 }
 
 .block-swatch.executor {

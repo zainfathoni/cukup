@@ -11,6 +11,7 @@ import {
 	type Interval,
 } from '../aggregation.ts'
 import { SERVICE_TIMEZONE } from '../config.ts'
+import { defaultGroupColor } from '../group-colors.ts'
 import { defaultPlayMinutes, projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
 import type { AttributedStoredWorkEvent, StoredWorkEvent } from '../types.ts'
 import { withPlayAllowance } from './report.ts'
@@ -228,7 +229,7 @@ function buildGroupReports(
 		lane.push(interval)
 		intervals.set(group.name, lane)
 	}
-	return rules.groups.map(group => {
+	return rules.groups.map((group, index) => {
 		const union = unionIntervals(intervals.get(group.name) ?? [])
 		const [daily, weekly, history] = bounds.map(bound => dayStatistics(union, [bound])[0]!.minutes)
 		const schedule = group.archived || !group.minutes ? [] : week.map((date, i) => ({
@@ -237,6 +238,7 @@ function buildGroupReports(
 		const weekLimit = schedule.reduce((total, day) => total + day.minutes, 0)
 		return {
 			name: group.name, projects: group.projects, track: group.track, archived: !!group.archived,
+			color: group.color ?? defaultGroupColor(index),
 			today: daily!, week: weekly!, range: history!, schedule,
 			start_date: civilDateString(range.start), end_date: civilDateString(range.end),
 			...(schedule.length && {
