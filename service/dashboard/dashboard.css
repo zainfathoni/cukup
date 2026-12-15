@@ -951,6 +951,11 @@ svg text {
 	fill: var(--sky);
 }
 
+.gantt-band {
+	fill: var(--sky);
+	opacity: 0.13;
+}
+
 .gantt-executor {
 	fill: var(--mint);
 }

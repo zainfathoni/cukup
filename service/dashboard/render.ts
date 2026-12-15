@@ -5,6 +5,7 @@ import type {
 	DayBreakdown,
 	DayDetail,
 	ExecutorSummary,
+	GroupReport,
 	Panel,
 	Timeline,
 	TimelineLane,
@@ -332,21 +333,39 @@ function zonedCivilDate(value: string, timezone: string): string {
 	return `${part('year')}-${part('month')}-${part('day')}`
 }
 
+type LaneSection = { label: string; lanes: TimelineLane[]; tag?: string }
+
+function laneSections(lanes: TimelineLane[], groups?: GroupReport[]): LaneSection[] {
+	const projects = lanes.filter(lane => lane.kind === 'project')
+	const executors = lanes.filter(lane => lane.kind === 'executor')
+	const sections: LaneSection[] = []
+	if (groups?.length) {
+		const remaining = new Set(projects)
+		for (const group of groups) {
+			const members = projects.filter(lane => group.projects.includes(lane.label))
+			if (!members.length) continue
+			for (const lane of members) remaining.delete(lane)
+			const tag = group.archived ? 'Archived' : group.track === 'work' ? 'Work' : 'Play'
+			sections.push({ label: group.name, tag, lanes: members })
+		}
+		if (remaining.size) sections.push({ label: 'Ungrouped', tag: 'Play', lanes: [...remaining] })
+	} else if (projects.length) {
+		sections.push({ label: 'By project', lanes: projects })
+	}
+	if (executors.length) sections.push({ label: 'By executor', lanes: executors })
+	return sections
+}
+
 type GanttRow =
 	| { kind: 'union' }
-	| { kind: 'group'; label: string }
-	| { kind: 'lane'; lane: TimelineLane }
+	| { kind: 'group'; section: LaneSection }
+	| { kind: 'lane'; lane: TimelineLane; indent: boolean }
 
-function ganttRows(lanes: readonly TimelineLane[]): GanttRow[] {
+function ganttRows(sections: LaneSection[]): GanttRow[] {
 	const rows: GanttRow[] = [{ kind: 'union' }]
-	for (const [kind, heading] of [
-		['project', 'By project'],
-		['executor', 'By executor'],
-	] as const) {
-		const group = lanes.filter((lane) => lane.kind === kind)
-		if (group.length === 0) continue
-		rows.push({ kind: 'group', label: heading })
-		for (const lane of group) rows.push({ kind: 'lane', lane })
+	for (const section of sections) {
+		rows.push({ kind: 'group', section })
+		for (const lane of section.lanes) rows.push({ kind: 'lane', lane, indent: !!section.tag })
 	}
 	return rows
 }
@@ -374,8 +393,8 @@ function ganttBar(
 	return `<rect class="${className}" x="${x.toFixed(2)}" y="${top}" width="${width.toFixed(2)}" height="${height}" rx="4"><title>${escapeHtml(title)}</title></rect>`
 }
 
-function renderGantt(timeline: Timeline, timezone: string, asOf: string): string {
-	const rows = ganttRows(timeline.lanes)
+function renderGantt(timeline: Timeline, timezone: string, asOf: string, sections: LaneSection[]): string {
+	const rows = ganttRows(sections)
 	const plotTop = ganttTopAxis
 	const plotWidth = ganttRight - laneGutter
 	const tops: number[] = []
@@ -415,7 +434,12 @@ function renderGantt(timeline: Timeline, timezone: string, asOf: string): string
 		.map((row, index) => {
 			const top = tops[index]!
 			if (row.kind === 'group') {
-				return `<text class="gantt-group" x="0" y="${top + 16}">${escapeHtml(row.label)}</text>`
+				const { label, tag, lanes } = row.section
+				if (!tag) return `<text class="gantt-group" x="0" y="${top + 16}">${escapeHtml(label)}</text>`
+				return `<rect class="gantt-band" y="${top + 2}" width="${ganttRight}" height="${groupRowHeight - 4}" rx="4"></rect>
+					<rect class="gantt-project" x="2" y="${top + 3}" width="3" height="${groupRowHeight + lanes.length * laneRowHeight - 6}" rx="1.5"></rect>
+					<text class="gantt-label gantt-union-label" x="10" y="${top + 16}">${escapeHtml(truncate(label, 14))}<title>${escapeHtml(label)}</title></text>
+					<text class="gantt-group" x="${laneGutter - 12}" y="${top + 16}" text-anchor="end">${tag}</text>`
 			}
 			const stripe = `<rect class="gantt-track" x="${laneGutter}" y="${top + 2}" width="${plotWidth}" height="${rowHeight(row) - 4}" rx="4"></rect>`
 			if (row.kind === 'union') {
@@ -447,7 +471,7 @@ function renderGantt(timeline: Timeline, timezone: string, asOf: string): string
 					),
 				)
 				.join('')
-			return `${stripe}<text class="gantt-label" x="0" y="${top + 16}">${escapeHtml(truncate(row.lane.label, laneLabelChars))}<title>${escapeHtml(row.lane.label)}</title></text><text class="gantt-total" x="${laneGutter - 12}" y="${top + 16}" text-anchor="end">${formatMinutes(row.lane.minutes)}</text>${bars}`
+			return `${stripe}<text class="gantt-label" x="${row.indent ? 18 : 0}" y="${top + 16}">${escapeHtml(truncate(row.lane.label, row.indent ? 15 : laneLabelChars))}<title>${escapeHtml(row.lane.label)}</title></text><text class="gantt-total" x="${laneGutter - 12}" y="${top + 16}" text-anchor="end">${formatMinutes(row.lane.minutes)}</text>${bars}`
 		})
 		.join('')
 
@@ -459,11 +483,9 @@ function renderGantt(timeline: Timeline, timezone: string, asOf: string): string
 	return `<svg class="gantt-chart" viewBox="0 0 ${chartWidth} ${height}" role="img" aria-labelledby="timeline-svg-title timeline-svg-desc"><title id="timeline-svg-title">Current-day activity timeline</title><desc id="timeline-svg-desc">Gantt lanes across a 24-hour ${escapeHtml(timezone)} day. The top lane is every selected interval unioned, shaded where raw evidence was concurrent. Below it, one lane per project and one lane per executor: bars are unioned within a lane, so overlap is only visible where bars in different lanes line up vertically. Project and executor lanes describe the same time and must not be added. The daily table below lists every value.</desc><rect class="gantt-plot" x="${laneGutter}" y="${plotTop}" width="${plotWidth}" height="${plotHeight}" rx="6"></rect>${gridlines}${future}${body}${empty}${baseline}${ticks}</svg>`
 }
 
-function laneEquivalent(lanes: readonly TimelineLane[], kind: TimelineLane['kind'], timezone: string): string {
-	const group = lanes.filter((lane) => lane.kind === kind)
-	if (group.length === 0) return ''
-	const heading = kind === 'project' ? 'By project' : 'By executor'
-	const items = group
+function laneEquivalent({ label, tag, lanes }: LaneSection, timezone: string): string {
+	const heading = escapeHtml(label) + (tag ? ` · ${tag}` : '')
+	const items = lanes
 		.map(
 			(lane) =>
 				`<li><strong>${escapeHtml(lane.label)}</strong> · ${formatMinutes(lane.minutes)} · ${lane.intervals
@@ -474,18 +496,19 @@ function laneEquivalent(lanes: readonly TimelineLane[], kind: TimelineLane['kind
 	return `<h4>${heading}</h4><ul class="text-equivalent">${items}</ul>`
 }
 
-function renderTimelineData(timeline: Timeline, timezone: string, asOf: string, grouped: boolean): string {
+function renderTimelineData(timeline: Timeline, timezone: string, asOf: string, grouped: DashboardReport['groups']): string {
+	const sections = laneSections(timeline.lanes, grouped?.state === 'unavailable' ? undefined : grouped?.data)
 	const equivalents = timeline.intervals.length
 		? `<ol class="text-equivalent">${timeline.intervals.map((interval) => `<li>${formatTimestamp(interval.start, timezone)}–${formatTimestamp(interval.end, timezone)}; concurrency ${interval.concurrency}</li>`).join('')}</ol>`
 		: '<p>No activity intervals recorded today.</p>'
 	const guidance = timeline.day_period.status === 'ACTIVITY' ? 'No limit applies to the selected projects.'
 		: grouped ? 'Each selected group adds its limit once. Executor filters only change recorded time.'
 		: `Goals and limits apply to the selected track for ${escapeHtml(timeline.date)} and its full Monday–Sunday ${escapeHtml(timeline.week)} week, not separate project or executor quotas.`
-	return `<div class="verdict-grid activity-period-grid">${verdictCard('Selected day', timeline.day_period)}${verdictCard('Selected ISO week', timeline.week_period)}</div><p class="guidance">Timeline worked totals follow the Project and Executor filters. ${guidance}</p><ul class="chart-legend"><li><span class="block-swatch" aria-hidden="true"></span>Single-source evidence</li><li><span class="block-swatch concurrent" aria-hidden="true"></span>Concurrent evidence</li><li><span class="block-swatch project" aria-hidden="true"></span>Project lane</li><li><span class="block-swatch executor" aria-hidden="true"></span>Executor lane</li></ul><p class="guidance">Lanes share one clock. Bars are unioned inside a lane, so a project lane and an executor lane that line up vertically describe the same minutes and must not be added.</p><p class="scroll-hint">Scroll the chart horizontally to see the full day.</p><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable current-day timeline">${renderGantt(timeline, timezone, asOf)}</div><details><summary>Timeline text equivalent</summary><h4>All selected activity</h4>${equivalents}${laneEquivalent(timeline.lanes, 'project', timezone)}${laneEquivalent(timeline.lanes, 'executor', timezone)}</details>`
+	return `<div class="verdict-grid activity-period-grid">${verdictCard('Selected day', timeline.day_period)}${verdictCard('Selected ISO week', timeline.week_period)}</div><p class="guidance">Timeline worked totals follow the Project and Executor filters. ${guidance}</p><ul class="chart-legend"><li><span class="block-swatch" aria-hidden="true"></span>Single-source evidence</li><li><span class="block-swatch concurrent" aria-hidden="true"></span>Concurrent evidence</li><li><span class="block-swatch project" aria-hidden="true"></span>Project lane</li><li><span class="block-swatch executor" aria-hidden="true"></span>Executor lane</li></ul><p class="guidance">Lanes share one clock. Bars are unioned inside a lane, so a project lane and an executor lane that line up vertically describe the same minutes and must not be added.</p><p class="scroll-hint">Scroll the chart horizontally to see the full day.</p><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable current-day timeline">${renderGantt(timeline, timezone, asOf, sections)}</div><details><summary>Timeline text equivalent</summary><h4>All selected activity</h4>${equivalents}${sections.map(section => laneEquivalent(section, timezone)).join('')}</details>`
 }
 
 function renderTimeline({ timeline: panel, timezone, as_of, groups }: DashboardReport): string {
-	return `<section aria-labelledby="timeline-title"><div class="section-heading"><div><p class="eyebrow">Selected day · ${escapeHtml(timezone)}</p><h2 id="timeline-title" tabindex="-1">Activity timeline</h2></div></div>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : renderTimelineData(panel.data, timezone, as_of, !!groups)}</section>`
+	return `<section aria-labelledby="timeline-title"><div class="section-heading"><div><p class="eyebrow">Selected day · ${escapeHtml(timezone)}</p><h2 id="timeline-title" tabindex="-1">Activity timeline</h2></div></div>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : renderTimelineData(panel.data, timezone, as_of, groups)}</section>`
 }
 
 /* ---------- Trend ---------- */
