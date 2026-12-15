@@ -62,6 +62,17 @@ async function verifyRevokedChain(host: string) {
 	throw new Error('All revoked-chain attempts timed out.')
 }
 
+async function verifyValidChain() {
+	for (const delay of [0, 2_000, 5_000]) {
+		if (delay) await Bun.sleep(delay)
+		const response = await fetch('https://example.com', { redirect: 'error', signal: AbortSignal.timeout(15_000) })
+		console.log(`Valid TLS control returned HTTP ${response.status}.`)
+		await response.body?.cancel()
+		if (response.status === 200) return
+	}
+	throw new Error('Valid TLS control did not return HTTP 200 after three attempts.')
+}
+
 const identity = { revision: Bun.revision, sha256: hash, sqlite: true }
 if (live) {
 	console.log(JSON.stringify(identity))
@@ -70,8 +81,6 @@ if (live) {
 	for (const host of ['dv-g3b-emudhra.we-have-a-problem.com', 'dv-g3b-aaa-emudhra.we-have-a-problem.com']) {
 		await verifyRevokedChain(host)
 	}
-	console.log('Checking valid TLS control')
-	const control = await fetch('https://example.com', { redirect: 'error', signal: AbortSignal.timeout(15_000) })
-	if (control.status !== 200) throw new Error('Valid TLS control check failed.')
+	await verifyValidChain()
 	console.log(JSON.stringify({ ...identity, revokedChainsRejected: 2, controlStatus: 200 }))
 }
