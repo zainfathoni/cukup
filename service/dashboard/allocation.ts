@@ -15,9 +15,9 @@ export function allocateDays(intervals: readonly (Interval & { project: string }
 	return days.map(({ startMs, endMs }, i) => {
 		const rows = [...groups, undefined].map(group => ({
 			name: group?.name, color: group ? group.color ?? defaultGroupColor(rules.groups.indexOf(group)) : undefined,
-			policy: group && policyOn(group, dates[i]!), ms: 0, share: 0, allocated: 0, overlap: 0,
+			policy: group && policyOn(group, dates[i]!), ms: 0, share: 0, projectOverlap: 0,
 			sharedShare: 0,
-			projects: Object.create(null) as Record<string, { ms: number; shared: number }>,
+			projects: Object.create(null) as Record<string, number>,
 		}))
 		let time = startMs
 		while (time < endMs) {
@@ -29,7 +29,7 @@ export function allocateDays(intervals: readonly (Interval & { project: string }
 			}
 			const next = Math.min(endMs, boundaries[cursor]?.time ?? Infinity)
 			const lanes = new Map<number, string[]>()
-			// A track filter must not give the selected group credit for another track's share.
+			// The all-groups chart marks overlap even if another track is hidden.
 			const activeGroups = new Set([...active.keys()].map(project => rules.byProject.get(project)))
 			for (const project of active.keys()) {
 				if (track !== 'all' && projectTrack(project, rules) !== track) continue
@@ -41,15 +41,13 @@ export function allocateDays(intervals: readonly (Interval & { project: string }
 			for (const [index, projects] of lanes) {
 				const row = rows[index]!
 				row.ms += next - time
-				row.allocated += (next - time) / activeGroups.size
 				const shared = activeGroups.size > 1 ? next - time : 0
-				row.overlap += shared
 				row.sharedShare += shared / lanes.size
 				row.share += (next - time) / lanes.size
+				if (projects.length > 1) row.projectOverlap += next - time
 				for (const project of projects) {
-					const part = row.projects[project] ??= { ms: 0, shared: 0 }
-					part.ms += (next - time) / projects.length
-					part.shared += shared / projects.length
+					// Keep even a fully overlapping project in the Activity drill-down.
+					row.projects[project] = (row.projects[project] ?? 0) + (projects.length === 1 ? next - time : 0)
 				}
 			}
 			time = next

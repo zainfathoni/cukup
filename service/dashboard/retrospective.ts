@@ -33,37 +33,32 @@ export function retrospective(trend: Trend, groups: GroupReport[], selection: Da
 		const rows = day.allocation!.filter(row => !group || row.name === group.name)
 		const parts: Parts = new Map()
 		const policies = rows.flatMap(r => r.policy ? [r.policy] : [])
-		let ms = 0, rest = 0, outside = 0, allocated = 0, overlap = 0
+		let ms = 0, rest = 0, outside = 0
 		for (const row of rows) {
 			if (!row.policy) outside += group ? row.ms : row.share
 			else if (!row.policy.minutes && !row.policy.upper) rest += row.ms
 			if (!row.ms || scheduled && !row.policy?.minutes && !row.policy?.upper) continue
-			if (row.policy) {
-				allocated += row.allocated
-				overlap += row.overlap
-			}
 			ms += group ? row.ms : row.share
 			if (group) {
 				for (const [project, value] of Object.entries(row.projects)) {
 					colors.set(project, defaultGroupColor(group.projects.indexOf(project)))
-					parts.set(project, value)
+					parts.set(project, { ms: value, shared: 0 })
 				}
+				if (row.projectOverlap) parts.set('', { ms: row.projectOverlap, shared: row.projectOverlap })
 			} else {
 				const key = row.name ?? ''
 				colors.set(key, row.color ?? 'neutral')
 				parts.set(key, { ms: row.share, shared: row.sharedShare })
 			}
 		}
-		return { date: day.date, parts, ms, rest, outside, policies, allocated, overlap }
+		return { date: day.date, parts, ms, rest, outside, policies }
 	})
 	function sum(items: typeof days) {
 		const kinds = new Set<string>()
 		const parts: Parts = new Map()
-		let ms = 0, rest = 0, outside = 0, target = 0, upper = 0, allocated = 0, overlap = 0
+		let ms = 0, rest = 0, outside = 0, target = 0, upper = 0
 		for (const d of items) {
 			ms += d.ms
-			allocated += d.allocated
-			overlap += d.overlap
 			rest += d.rest
 			outside += d.outside
 			for (const [key, value] of d.parts) {
@@ -81,15 +76,17 @@ export function retrospective(trend: Trend, groups: GroupReport[], selection: Da
 		const kind = kinds.size === 1 ? [...kinds][0] : undefined
 		const label = !kind ? kinds.size ? 'Mixed policies' : 'No commitment' : `${kind} ${formatMinutes(target)}${kind === 'Range' ? ` to ${formatMinutes(upper)}` : ''}`
 		const shared = [...parts.values()].reduce((n, part) => n + part.shared, 0)
-		return { ms, rest, outside, parts, target, upper, kind, label, allocated, overlap, shared, start: items[0]!.date, end: items.at(-1)!.date }
+		return { ms, rest, outside, parts, target, upper, kind, label, shared, start: items[0]!.date, end: items.at(-1)!.date }
 	}
 	const total = sum(days)
+	const keys = [...colors.keys()]
+	if (group && total.shared) keys.splice(1, 0, '')
+	const partLabel = (key: string) => group ? key ? `${key} only` : group.projects.length === 2 ? 'Both projects' : 'Multiple projects' : key || 'Ungrouped'
 	const counted = (b: typeof total) => b.ms - (scheduled ? 0 : b.outside)
 	function comparison(b: typeof total) {
 		if (!group || !b.kind || !b.upper) return ''
 		const value = counted(b)
 		if (trend.first_project_date && b.start < trend.first_project_date) return ' · Incomplete records'
-		if (b.overlap) return ` · ${duration(b.allocated)} with shared time split`
 		if (b.kind !== 'Target' && value > b.upper * 60000) return ` · ${duration(value - b.upper * 60000)} above limit`
 		if (b.kind !== 'Limit' && value >= b.target * 60000) return value === b.target * 60000 || b.kind === 'Range' ? ' · Target met' : ` · ${duration(value - b.target * 60000)} above target`
 		if (b.end >= today) return b.start > today ? ' · Upcoming' : ' · In progress'
@@ -106,27 +103,27 @@ export function retrospective(trend: Trend, groups: GroupReport[], selection: Da
 	const chart = bars.map(b => {
 		const height = (ms: number) => 150 * ms / (history.percent ? b.ms || 1 : scale * 60000)
 		let y = 158
-		const stack = [...colors.keys()].map(key => {
+		const stack = keys.map(key => {
 			const part = b.parts.get(key)
 			if (!part) return ''
 			const h = height(part.ms)
 			y -= h
-			return `<rect class="color-${colors.get(key)}" x="6" y="${y}" width="32" height="${h}"/>` +
+			return `<rect class="color-${colors.get(key) ?? 'neutral'}" x="6" y="${y}" width="32" height="${h}"/>` +
 				(part.shared ? `<rect fill="url(#shared-time)" x="6" y="${y}" width="32" height="${height(part.shared)}"/>` : '')
 		}).join('')
 		const marks = !history.percent && b.kind ? [...new Set([b.target, b.upper])].map(t => `<path d="M0 ${158-height(t*60000)}h44"/>`).join('') : ''
 		const range = b.start === b.end ? b.start : `${b.start} to ${b.end}`
 		const desc = `${range}: ${duration(b.ms)} including ${duration(b.shared)} shared · ${b.label}${comparison(b)}`
-		const url = step === 'day' ? dashboardUrl('activity', { ...selection, timeline_date: b.start, projects: group ? [...b.parts.keys()] : [], executors: [] }, history)
+		const url = step === 'day' ? dashboardUrl('activity', { ...selection, timeline_date: b.start, projects: group ? [...b.parts.keys()].filter(Boolean) : [], executors: [] }, history)
 			: dashboardUrl('history', { ...selection, range: { preset: 'custom', start_date: b.start, end_date: b.end } }, { ...history, step: 'day' })
 		return `<a href="${esc(url)}" aria-label="${esc(desc)}" title="${esc(desc)}"><svg viewBox="0 0 44 162" preserveAspectRatio="none" aria-hidden="true">${stack}${marks}</svg>${shortDate(b.start)}</a>`
 	}).join('')
-	const legend = [...colors].map(([key, color]) => `<span><i class="group-dot color-${color}"></i>${esc(key || 'Ungrouped')}</span>`).join('')
+	const legend = keys.map(key => `<span><i class="group-dot ${group && !key ? 'shared-key' : `color-${colors.get(key)}`}"></i>${esc(partLabel(key))}${group ? ` · ${duration(total.parts.get(key)!.ms)}` : ''}</span>`).join('')
 	const controls = (['day','week','month'] as const).map(s => link(s, { step: s }, step === s)).join('') +
 		link('Hours', { percent: false }, !history.percent) + link('Share', { percent: true }, !!history.percent)
-	const values = bars.map(b => `<tr><th>${b.start} to ${b.end}</th><td>${duration(b.ms)}</td><td>${b.label}${comparison(b)}</td>${[...colors.keys()].map(key => {
+	const values = bars.map(b => `<tr><th>${b.start} to ${b.end}</th><td>${duration(b.ms)}</td><td>${b.label}${comparison(b)}</td>${keys.map(key => {
 		const { ms, shared } = b.parts.get(key) ?? { ms: 0, shared: 0 }
-		return `<td>${history.percent ? `${Math.round(100 * ms / (b.ms || 1))}%` : duration(ms)}${shared ? ` (${duration(shared)} shared)` : ''}</td>`
+		return `<td>${history.percent ? `${Math.round(100 * ms / (b.ms || 1))}%` : duration(ms)}${!group && shared ? ` (${duration(shared)} shared)` : ''}</td>`
 	}).join('')}</tr>`).join('')
 	const daily = days.map(d => {
 		const day = sum([d])
@@ -153,12 +150,11 @@ export function retrospective(trend: Trend, groups: GroupReport[], selection: Da
 		${periods.length ? `<details><summary>View a full commitment, including past groups</summary><nav>${periods.join('')}</nav></details>` : ''}
 		<h3>${esc(group?.name ?? 'All groups')} · ${duration(total.ms)} recorded</h3>
 		<p>${total.start} to ${total.end} · ${total.label}${comparison(total)}</p>
-		${group && total.overlap ? `<p>Of ${duration(counted(total))} within commitments, ${duration(total.overlap)} overlapped other activity. <strong>${duration(total.allocated)} estimated</strong> if each active group gets an equal share. This includes Play and treats ungrouped activity as one group. The chart shows full group time.</p>` : ''}
 		${trend.first_project_date && total.start < trend.first_project_date ? `<p class="guidance">Project labels began ${trend.first_project_date}. Earlier records are incomplete.</p>` : ''}
 		${group ? `<p class="guidance">${duration(total.rest)} on rest days or days off · ${duration(total.outside)} outside commitments.</p><nav>${link('All days', { scheduled: false }, !scheduled)}${link('Scheduled days only', { scheduled: true }, !!scheduled)}</nav>` : ''}
-		<nav aria-label="Chart scale">${controls}</nav><div class="retro-key">${legend}${total.shared ? `<span><i class="group-dot shared-key"></i>Overlap with other groups · ${duration(total.shared)} included</span>` : ''}</div>
+		<nav aria-label="Chart scale">${controls}</nav><div class="retro-key">${legend}${!group && total.shared ? `<span><i class="group-dot shared-key"></i>Overlap with other groups · ${duration(total.shared)} included</span>` : ''}</div>
 		<svg width="0" height="0" aria-hidden="true"><defs><pattern id="shared-time" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M-1 1L1 -1M0 6L6 0M5 7L7 5" stroke="white" stroke-width="2"/></pattern></defs></svg>
-		<div class="retro-bars">${chart}</div><p class="guidance">${history.percent ? 'Each bar shows shares of recorded time.' : `Scale: 0 to ${formatMinutes(Math.ceil(scale))}. Marks show compatible schedules.`} Select a bar for detail. Shared time is split equally between active ${group ? 'projects' : 'groups'}. Periods stop at the selected dates.</p>
-		${cumulative}<details><summary>Chart values and daily schedule</summary><div class="table-scroll"><table><thead><tr><th>Period</th><th>Recorded</th><th>Schedule</th>${[...colors.keys()].map(key=>`<th>${esc(key || 'Ungrouped')}</th>`).join('')}</tr></thead><tbody>${values}</tbody></table><table><thead><tr><th>Date</th><th>Recorded</th><th>Schedule</th></tr></thead><tbody>${daily}</tbody></table></div></details>
+		<div class="retro-bars">${chart}</div><p class="guidance">${history.percent ? 'Each bar shows shares of recorded time.' : `Scale: 0 to ${formatMinutes(Math.ceil(scale))}. Marks show compatible schedules.`} Select a bar for detail. ${group ? 'Overlap counts once. Only projects in this group affect the chart.' : 'Shared time is split equally between active groups.'} Periods stop at the selected dates.</p>
+		${cumulative}<details><summary>Chart values and daily schedule</summary><div class="table-scroll"><table><thead><tr><th>Period</th><th>Recorded</th><th>Schedule</th>${keys.map(key=>`<th>${esc(partLabel(key))}</th>`).join('')}</tr></thead><tbody>${values}</tbody></table><table><thead><tr><th>Date</th><th>Recorded</th><th>Schedule</th></tr></thead><tbody>${daily}</tbody></table></div></details>
 		<p class="guidance">Working Time estimates collaboration. Missing project labels can leave gaps. Group totals include shared time and must not be added.</p></div>`
 }

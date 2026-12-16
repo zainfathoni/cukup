@@ -205,21 +205,22 @@ describe('dashboard selection validation', () => {
 })
 
 describe('project groups', () => {
-	test('Work and All show the same group overlap even when Play is hidden', () => {
+	test.each([true, false])('Count simultaneous projects once, in the same group: %s', together => {
 		const { store } = fixture()
-		const rules = parseGroups([{ name: 'Studio', track: 'work', projects: ['alpha'],
+		const rules = parseGroups([{ name: 'Studio', track: 'work', projects: together ? ['alpha', 'beta'] : ['alpha'],
 			periods: [{ start: '2026-08-31', limit: 'minimum', minutes: Array(7).fill(90) }] }])
 		for (const track of ['work', 'all'] as const) {
 			const selection = { track, projects: [], executors: [], range: { preset: 7 as const } }
 			const report = buildDashboardReport(store, selection, now, rules)
 			if (report.trend.state !== 'ready') throw Error('Missing History')
 			const row = report.trend.data.days.at(-1)!.allocation![0]!
-			expect(row).toMatchObject({ ms: 105 * minute, overlap: 45 * minute, allocated: 82.5 * minute,
-				projects: { alpha: { ms: 105 * minute, shared: 45 * minute } } })
+			expect(row.ms).toBe(105 * minute)
+			expect(row.projectOverlap).toBe(together ? 45 * minute : 0)
+			expect(row.projects.alpha).toBe((together ? 60 : 105) * minute)
 			const html = renderDashboardContent(report, selection, false, false, { page: 'history', history: { view: 'calendar', group: 'Studio' } })
-			expect(html).toContain('1h 45m including 45m shared')
-			expect(html).toContain('fill="url(#shared-time)"')
-			expect(html).toContain('1h 23m estimated')
+			expect(html.includes('Both projects · 45m')).toBe(together)
+			expect(html.includes('fill="url(#shared-time)"')).toBe(together)
+			expect(html).not.toContain('Overlap with other groups')
 		}
 	})
 	test('History uses inclusive commitments and counts shared time once', () => {
