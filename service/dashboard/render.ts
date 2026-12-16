@@ -137,7 +137,8 @@ function timeMeter(minutes: number, target: number, label: string, policy: strin
 }
 
 function periodPresentation(period: ActivityPeriod): { tone: string; label: string; caption: string; policy: string } {
-	if (period.status === 'ACTIVITY') return { tone: 'neutral', label: 'RECORDED', caption: '', policy: 'No limit for this selection' }
+	if (period.status === 'ACTIVITY') return { tone: 'neutral', label: 'RECORDED', caption: '',
+		policy: period.target_minutes ? `Schedule ${formatMinutes(period.target_minutes)} · no combined comparison` : 'No combined comparison' }
 	if (period.status === 'LIMIT') {
 		const difference = period.target_minutes - period.worked_minutes
 		return {
@@ -182,7 +183,7 @@ function verdictCard(label: string, period: ActivityPeriod): string {
 	return `<article class="verdict status-${display.tone}">
 		<p class="verdict-label"><span>${escapeHtml(label)}</span><span class="verdict-stamp"><span class="status-mark" aria-hidden="true"></span>${display.label}</span></p>
 		<p><span class="verdict-figure">${formatMinutes(period.worked_minutes)}</span></p>
-		${timeMeter(period.worked_minutes, period.target_minutes, label, display.policy, 'upper_limit_minutes' in period ? period.upper_limit_minutes : undefined)}
+		${period.status === 'ACTIVITY' ? '' : timeMeter(period.worked_minutes, period.target_minutes, label, display.policy, 'upper_limit_minutes' in period ? period.upper_limit_minutes : undefined)}
 		<p class="verdict-caption">${display.caption}</p>
 		<p class="verdict-target">${display.policy}</p>
 	</article>`
@@ -196,14 +197,14 @@ function panelNotice<T>(panel: Panel<T>): string {
 	return `<div class="panel-notice stale" role="status"><strong>Stale data.</strong> ${escapeHtml(panel.message)} Last successful update <time datetime="${escapeHtml(panel.last_successful_at)}">${escapeHtml(panel.last_successful_at)}</time>.</div>`
 }
 
-function renderOverall({ overall: panel, groups: grouped }: DashboardReport, track: Track): string {
+function renderOverall({ overall: panel, groups: grouped, read_only }: DashboardReport, track: Track): string {
 	const today = panel.state !== 'unavailable' ? panel.data.today : undefined
 	const defaultPlay = grouped && today && 'upper_limit_minutes' in today
 	return `<section class="hero" aria-labelledby="summary-title">
 		<div class="section-heading"><div><p class="eyebrow">${track === 'all' ? 'Authoritative, globally unioned' : 'Overlaps merged within this track'}</p><h2 id="summary-title">${track === 'all' ? 'Working time' : track === 'work' ? 'Work activity' : 'Play activity'}</h2></div></div>
 		${panelNotice(panel)}
 		${panel.state === 'unavailable' ? '' : `<div class="verdict-grid">${verdictCard('Today', panel.data.today)}${verdictCard('Current week', panel.data.week)}</div>`}
-		${defaultPlay ? `<p class="guidance">${track === 'all' ? 'All adds the daily Play allowance to active Work limits.' : 'Play uses the same limits every day until you set a Play group limit.'} <a href="/app/groups?index=play-defaults">Edit Play defaults</a></p>` : today?.status === 'LIMIT' ? '<p class="guidance">The bars include all time in this view. Only active groups add to the limit. Each group keeps its own warnings and reminders.</p>' : ''}
+		${defaultPlay ? `<p class="guidance">${track === 'all' ? 'All adds the daily Play allowance to active Work limits.' : 'Play uses the same limits every day until you set a Play group limit.'}${read_only ? '' : ' <a href="/app/groups?index=play-defaults">Edit Play defaults</a>'}</p>` : today?.status === 'LIMIT' ? '<p class="guidance">The bars include all time in this view. Only active groups add to the limit. Each group keeps its own warnings and reminders.</p>' : ''}
 		${grouped ? '' : `<p class="guidance">${track === 'work' ? 'Work goal: 8 hours Monday–Friday, none on weekends. Date overrides adjust the goal.' : track === 'play' ? 'Play is optional: a soft limit of 3 hours each day, with tolerance up to 4 hours, including weekends.' : 'All has limits, not a goal to reach. Its limits add the Play allowance to the Work goal. Play cannot fill a Work shortfall.'} Weekly totals do not carry unused daily allowance forward.</p>`}
 	</section>`
 }
@@ -522,7 +523,7 @@ function renderTimelineData(timeline: Timeline, timezone: string, asOf: string, 
 	const equivalents = timeline.intervals.length
 		? `<ol class="text-equivalent">${timeline.intervals.map((interval) => `<li>${formatTimestamp(interval.start, timezone)}–${formatTimestamp(interval.end, timezone)}; concurrency ${interval.concurrency}</li>`).join('')}</ol>`
 		: '<p>No activity intervals recorded today.</p>'
-	const guidance = timeline.day_period.status === 'ACTIVITY' ? 'No limit applies to the selected projects.'
+	const guidance = timeline.day_period.status === 'ACTIVITY' ? 'Select a group in History to compare its time with its schedule.'
 		: grouped ? 'Each selected group adds its limit once. Executor filters only change recorded time.'
 		: `Goals and limits apply to the selected track for ${escapeHtml(timeline.date)} and its full Monday–Sunday ${escapeHtml(timeline.week)} week, not separate project or executor quotas.`
 	return `<div class="verdict-grid activity-period-grid">${verdictCard('Selected day', timeline.day_period)}${verdictCard('Selected ISO week', timeline.week_period)}</div><p class="guidance">Timeline worked totals follow the Project and Executor filters. ${guidance}</p><ul class="chart-legend"><li><span class="block-swatch" aria-hidden="true"></span>Single-source evidence</li><li><span class="block-swatch concurrent" aria-hidden="true"></span>Concurrent evidence</li><li><span class="block-swatch project" aria-hidden="true"></span>Project lane</li><li><span class="block-swatch executor" aria-hidden="true"></span>Executor lane</li></ul><p class="guidance">Lanes share one clock. Bars are unioned inside a lane, so a project lane and an executor lane that line up vertically describe the same minutes and must not be added.</p><p class="scroll-hint">Scroll the chart horizontally to see the full day.</p><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable current-day timeline">${renderGantt(timeline, timezone, asOf, sections)}</div><details><summary>Timeline text equivalent</summary><h4>All selected activity</h4>${equivalents}${sections.map(section => laneEquivalent(section, timezone)).join('')}</details>`
@@ -581,12 +582,11 @@ function dayCard(day: DayDetail, timezone: string): string {
  * timeline. Columns are Monday-started weeks and intensity is quartered against
  * the busiest day. The daily values table carries the same numbers.
  */
-function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDate: string, track: Track, selection: DashboardSelection, history: HistorySelection): string {
+function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDate: string, track: Track, selection: DashboardSelection, history: HistorySelection, group?: string): string {
 	if (days.length === 0) return ''
 	const first = weekdayIndex(days[0]!.date)
 	if (first === null) return ''
 	const selectedWeek = selectedDate === undefined ? undefined : isoWeekStart(selectedDate)
-	const group = days[0]?.allocation?.find(row => row.name && row.name === history.group)?.name
 	const cellsData = days.map(day => {
 		const row = group && day.allocation?.find(r => r.name === group)
 		if (!row) return { minutes: day.period.worked_minutes }
@@ -622,7 +622,8 @@ function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDat
 			if (row) {
 				const label = `${day.date} · ${row.policy?.state ?? 'Outside commitment'} · ${excluded ? 'Excluded' : formatMinutes(minutes)}`
 				const url = dashboardUrl('activity', { ...selection, projects: Object.keys(row.projects), executors: [], timeline_date: day.date }, history)
-				return `<li><a class="heat-cell heat-${level}${inSelectedWeek ? ' heat-selected-week' : ''}" href="${escapeHtml(url)}" aria-label="${label}"></a><div class="heat-tip${anchor}" aria-hidden="true">${label}</div></li>`
+				const action = excluded || !row.ms ? 'role="img"' : `href="${escapeHtml(url)}"`
+				return `<li><a class="heat-cell heat-${level}${inSelectedWeek ? ' heat-selected-week' : ''}" ${action} aria-label="${label}"></a><div class="heat-tip${anchor}" aria-hidden="true">${label}</div></li>`
 			}
 			return `<li><a class="heat-cell heat-${level}${inSelectedWeek ? ' heat-selected-week' : ''}${selected ? ' heat-selected' : ''}" data-timeline-date="${escapeHtml(day.date)}" data-focus-key="timeline:${escapeHtml(day.date)}" href="${escapeHtml(activityUrl(selection, day.date, selectedDate, history))}" aria-label="Inspect ${escapeHtml(formatCivilDay(day.date))} in the activity timeline"></a><div class="heat-tip status-${periodPresentation(day.period).tone}${anchor}" aria-hidden="true">${dayCard(day, timezone)}</div></li>`
 		})
@@ -959,12 +960,14 @@ export function renderDashboardContent(
 		if (dated && trend && groups && trend.days[0]?.allocation) {
 			content = `<section><div class="section-heading"><h2 id="retro-title">Time by group</h2>${renderRange(selection)}</div>${panelNotice(report.trend)}${retrospective(trend, groups, selection, history, zonedCivilDate(report.as_of, report.timezone))}</section>`
 		}
-		const focused = dated && trend && trend.days[0]?.allocation?.some(row => row.name && row.name === history.group)
+		const focused = groups && trend && dated ? trend.days[0]?.allocation?.find(row => row.name === groups[Number(history.group)]?.name)?.name : undefined
 		if (!focused) content += renderGroups(report, page)
-		if (dated && trend) {
-			const scope = focused ? escapeHtml(history.group!) : track === 'all' ? 'All activity' : track === 'work' ? 'Work' : 'Play'
-			content += `<section><h2 id="trend-title">${scope} · daily activity</h2>${renderHeatmap(trend.days, report.timezone, selectedDate, track, selection, history)}</section>`
-		} else content += renderTrend(report.trend, selection, report.timezone, report.as_of, selectedDate, history)
+		if (!dated || !trend) {
+			content += renderTrend(report.trend, selection, report.timezone, report.as_of, selectedDate, history)
+		} else if (!focused || (trend.first_project_date && trend.end_date >= trend.first_project_date)) {
+			const scope = focused ? escapeHtml(focused) : track === 'all' ? 'All activity' : track === 'work' ? 'Work' : 'Play'
+			content += `<section><h2 id="trend-title">${scope} · daily activity</h2>${renderHeatmap(trend.days, report.timezone, selectedDate, track, selection, history, focused)}</section>`
+		}
 	} else if (page === 'activity') {
 		content = `${renderActivityDate(report, selection, history)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report)}${renderExecutors(report.executors, report.timezone)}`
 	} else {

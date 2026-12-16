@@ -20,6 +20,8 @@ export function createDemoHandler(assets: DemoAssets, previewGroups?: () => Proj
 
 	return async (request) => {
 		const url = new URL(request.url)
+		// Keep previously shared fictional Atlas links working.
+		if (url.searchParams.get('group') === 'Atlas') url.searchParams.set('group', '0')
 		const path = url.pathname
 		const nonce = randomBytes(18).toString('base64url')
 		function response(body: string, status = 200, type = 'application/json; charset=utf-8', extra: Record<string, string> = {}): Response {
@@ -87,7 +89,7 @@ export function createDemoHandler(assets: DemoAssets, previewGroups?: () => Proj
 			const document = renderDashboardDocument(reportFor(selection), selection, nonce, navigation)
 				.replace(/<title>([^<]+) · Cukup<\/title>/, '<title>$1 · Cukup public demo — dummy data</title>')
 				.replace(/<form class="session-actions"[^>]*>[\s\S]*?<\/form>/, '')
-				.replace('<body>', `<body><aside class="demo-notice" aria-label="Public demo notice"><p><strong>Public demo · Dummy data only.</strong> All projects, executors, sessions, and time off are invented. No sign-in, live account, or production database is connected.</p><p>Frozen demo date: <time datetime="${DEMO_DATE}">${DEMO_DATE}</time>, 23:00 Asia/Jakarta. Explore 90 days of history (${DEMO_HISTORY_START}–${DEMO_DATE}). ${help}</p><a href="/app/history?track=work&amp;range=custom&amp;start=${DEMO_HISTORY_START}&amp;end=2026-08-16&amp;group=Atlas&amp;step=week">See how Atlas counted overlapping projects</a></aside>`)
+				.replace('<body>', `<body><aside class="demo-notice" aria-label="Public demo notice"><p><strong>Public demo · Dummy data only.</strong> All projects, executors, sessions, and time off are invented. No sign-in, live account, or production database is connected.</p><p>Frozen demo date: <time datetime="${DEMO_DATE}">${DEMO_DATE}</time>, 23:00 Asia/Jakarta. Explore 90 days of history (${DEMO_HISTORY_START}–${DEMO_DATE}). ${help}</p><a href="/app/history?track=work&amp;range=custom&amp;start=${DEMO_HISTORY_START}&amp;end=2026-08-16&amp;group=0&amp;step=week">See how Atlas counted overlapping projects</a></aside>`)
 			return response(document, 200, 'text/html; charset=utf-8')
 		}
 		return error('not_found', 404)

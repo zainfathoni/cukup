@@ -110,6 +110,9 @@ export function parseGroups(input: unknown, today = jakartaDate.format(Date.now(
 					throw new Error(`${location}: enter ordered, non-overlapping dates.`)
 				}
 				last = p.end ?? '9999-12-31'
+				if (group.track === 'play' && (p.limit === 'minimum' || p.limit === 'range')) {
+					throw new Error(`${location}: Play is optional. Choose a soft or hard limit.`)
+				}
 				if (!['minimum', 'range', 'hard', 'soft'].includes(p.limit) || !Array.isArray(p.minutes) || p.minutes.length !== 7 || !p.minutes.every(validMinutes) ||
 					(p.limit === 'range' ? !Array.isArray(p.upper) || p.upper.length !== 7 || !p.upper.every((n: number, i: number) => validMinutes(n) && n >= p.minutes[i]) : p.upper !== undefined)) {
 					throw new Error(`${location}: check the policy and seven daily values. Each maximum must cover its minimum.`)

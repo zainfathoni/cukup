@@ -43,7 +43,7 @@ export type ActivityPeriod = TargetPeriod | LimitPeriod | {
 } | {
 	status: 'ACTIVITY'
 	worked_minutes: number
-	target_minutes: 0
+	target_minutes: number
 }
 
 export type Track = 'work' | 'play' | 'all'
@@ -105,6 +105,7 @@ export type DayBreakdown = {
  */
 export type DayDetail = {
 	allocation?: ReturnType<typeof allocateDays>[number]
+	missing_project?: boolean
 	date: string
 	period: ActivityPeriod
 	interval_count: number

@@ -168,6 +168,8 @@ export function buildDashboardReport(
 	const intervals = () => computed ??= currentIntervals(
 		sessions(), nowMs, track, workProjects,
 	)
+	let rules: PeriodRules
+	const periods = () => rules ??= groups ? comparisonRules(groups, sessions(), nowMs) : targets()
 	let labels: DashboardLabels = { projects: [], executors: [] }
 	try {
 		labels = availableDashboardLabelsForWeek(intervals(), selection, nowMs)
@@ -186,7 +188,7 @@ export function buildDashboardReport(
 			// SQLite attributes every event through its source owner. Standalone stores can have a separate summary source.
 			track === 'all' && !snapshot && !groups
 				? buildTrackSummary(store, track, nowMs)
-				: summarizeIntervals(unionIntervals(intervals()), track, nowMs, groups ?? targets(), false),
+				: summarizeIntervals(unionIntervals(intervals()), track, nowMs, periods(), false),
 		),
 		...(groups && {
 			groups: buildPanel('Group totals are unavailable.', () =>
@@ -199,11 +201,11 @@ export function buildDashboardReport(
 				.map(([date, target_minutes]) => ({ date, target_minutes })),
 		),
 		timeline: buildPanel('Activity timeline is unavailable.', () =>
-			buildTimeline(intervals(), selection, nowMs, groups ?? targets()),
+			buildTimeline(intervals(), selection, nowMs, periods()),
 		),
 		trend: buildPanel('Activity trend is unavailable.', () => {
 			const allTracks = groups && track !== 'all' ? currentIntervals(sessions(), nowMs, 'all', groups) : intervals()
-			const trend = buildTrend(intervals(), selection, nowMs, groups ?? targets(), allTracks)
+			const trend = buildTrend(intervals(), selection, nowMs, periods(), allTracks)
 			if (groups) {
 				const first = sessions().reduce((ms, s) => s.slug ? Math.min(ms, s.startMs) : ms, Infinity)
 				if (Number.isFinite(first)) trend.first_project_date = civilDateString(localDateAt(first, SERVICE_TIMEZONE))
@@ -354,7 +356,28 @@ function dailyActivity(intervals: readonly Interval[], startMs: number): string 
 	return buckets.join('')
 }
 
-type PeriodRules = ReadonlyMap<string, number> | ProjectGroups | undefined
+type PeriodRules = ReadonlyMap<string, number> | (ProjectGroups & { outside: Map<string, Set<string>> }) | undefined
+
+// Index only activity without a matching schedule, once for all report panels.
+function comparisonRules(groups: ProjectGroups, sessions: ReturnType<typeof sessionHistory>, now: number) {
+	const outside = new Map<string, Set<string>>()
+	for (const { slug, startMs, endMs } of sessions) {
+		const end = Math.min(endMs, now)
+		if (end <= startMs) continue
+		const group = slug && groups.byProject.get(slug)
+		if (group && group.track !== 'work') continue
+		if (slug && !group) continue
+		const last = civilDayNumber(localDateAt(end - 1, SERVICE_TIMEZONE))
+		for (let day = localDateAt(startMs, SERVICE_TIMEZONE); civilDayNumber(day) <= last; day = addDays(day, 1)) {
+			const key = civilDateString(day)
+			if (group && policyOn(group, key)) continue
+			const projects = outside.get(key) ?? new Set<string>()
+			projects.add(slug ?? 'Unassigned')
+			outside.set(key, projects)
+		}
+	}
+	return { ...groups, outside }
+}
 
 /** Unlike limits, minimum goals cannot be offset by unrelated capacity. */
 export function trackPeriod(
@@ -371,13 +394,19 @@ export function trackPeriod(
 		const selected = projects.length ? active.filter(group => group.projects.some(slug => projects.includes(slug))) : active
 		const includesPlay = track !== 'work' && (!projects.length || projects.some(slug => projectTrack(slug, overrides) === 'play'))
 		const kinds = new Set<string>()
+		const minimumGroups = new Set<string>()
+		let incomplete = false
 		let defaultDays = 0
 		let limit = 0
 		for (let offset = 0; offset < days; offset++) {
 			const key = civilDateString(addDays(date, offset))
+			for (const slug of overrides.outside.get(key) ?? []) {
+				if (!projects.length || projects.includes(slug) || slug === 'Unassigned') incomplete = true
+			}
 			for (const group of selected) {
 				const p = policyOn(group, key)
 				if (!p) continue
+				if (p.limit === 'minimum') minimumGroups.add(group.name)
 				kinds.add(p.limit === 'hard' || p.limit === 'soft' ? 'limit' : p.limit)
 				limit += p.minutes
 			}
@@ -386,7 +415,13 @@ export function trackPeriod(
 				kinds.add('limit')
 			}
 		}
-		if (kinds.size !== 1 || kinds.has('range')) return { status: 'ACTIVITY', worked_minutes: minutes, target_minutes: 0 }
+		// A track total cannot establish that each separate commitment was met.
+		if (kinds.size !== 1 || kinds.has('range')) {
+			return { status: 'ACTIVITY', worked_minutes: minutes, target_minutes: 0 }
+		}
+		if (minimumGroups.size > 1 || (incomplete && track !== 'play')) {
+			return { status: 'ACTIVITY', worked_minutes: minutes, target_minutes: limit }
+		}
 		if (kinds.has('minimum')) return periodStatus(minutes * 60_000, limit * 60_000)
 		if (defaultDays) return withPlayAllowance(minutes, limit, defaultDays, overrides.play_defaults)
 		return { status: 'LIMIT', worked_minutes: minutes, target_minutes: limit }
@@ -705,6 +740,7 @@ function buildDayDetails(
 		const statistics = overall[index]!
 		return {
 			allocation: allocation?.[index],
+			...(targetOverrides && 'groups' in targetOverrides && targetOverrides.outside.get(civilDateString(date))?.has('Unassigned') && { missing_project: true }),
 			date: civilDateString(date),
 			period: trackPeriod(track, statistics.minutes, date, targetOverrides),
 			interval_count: statistics.count,

@@ -153,7 +153,7 @@ export class DashboardBackend {
 			const form = new URLSearchParams(text)
 			const change = groupChange(form, settings, this.#store.targetOverrides())
 			if (!change) return html(renderGroupEditor(settings, url, form, 'Check the first day and enter each exception once, followed by minutes.'), 400)
-			const result = this.#store.saveGroup(change)
+			const result = this.#store.saveGroup(change, form.has('correctSchedule'))
 			if (result.status !== 200) return html(renderGroupEditor(settings, url, form, result.error), result.status)
 			return redirect(`/app/groups?index=${change.index ?? 'play-defaults'}&saved=1`, [])
 		}

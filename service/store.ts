@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite'
+import { isDeepStrictEqual } from 'node:util'
 import { parseGroups, validPlayDefaults, type ProjectGroups } from './groups.ts'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -405,7 +406,7 @@ export class ServiceStore {
 		return { revision: row.revision, ...settings }
 	}
 
-	saveGroup(change: unknown) {
+	saveGroup(change: unknown, correctSchedule = false) {
 		const current = this.groupSettings()
 		if (!current || !change || typeof change !== 'object' || !('revision' in change)) {
 			return { error: 'Invalid group change.', status: 400 } as const
@@ -422,11 +423,19 @@ export class ServiceStore {
 				!Number.isInteger(change.index) || change.index < 0 || change.index > current.groups.length) {
 				return { error: 'Invalid group change.', status: 400 } as const
 			}
-			if (current.groups[change.index]?.periods && !(change.group && typeof change.group === 'object' && 'periods' in change.group)) {
-				return { error: 'Keep the dated schedules. Reload this group before editing.', status: 400 } as const
-			}
+			const previous = current.groups[change.index]?.periods
 			next[change.index] = change.group
-			try { parseGroups(next) } catch (error) {
+			try {
+				const periods = parseGroups(next).groups[change.index]!.periods
+				if (previous && (!periods || periods.length < previous.length)) {
+					return { error: 'Keep all dated schedules. Reload this group before editing.', status: 400 } as const
+				}
+				if (!correctSchedule && previous?.some(old => !periods?.some(p =>
+					isDeepStrictEqual({ ...old, end: old.end ?? p.end, dates: { ...old.dates }, upper: old.upper },
+						{ ...p, end: p.end, dates: { ...p.dates }, upper: p.upper })))) {
+					return { error: 'Keep existing periods and exceptions. To correct a schedule, confirm the change in the group editor.', status: 400 } as const
+				}
+			} catch (error) {
 				return { error: (error as Error).message, status: 400 } as const
 			}
 		}

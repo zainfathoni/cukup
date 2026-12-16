@@ -20,6 +20,12 @@ Permit an authenticated plugin workflow to change one Asia/Jakarta date's target
 
 Overrides change targets, not worked time or evidence. They do not create Project or Executor quotas.
 
+## History chart and schedule addendum
+
+For display only, divide each interval equally among the visible groups active at that time. This keeps the height of a stacked bar equal to elapsed time. Do not use these shares for targets, saved totals, or estimates of attention. A selected group counts its full time and shows simultaneous projects in one shared segment. Compare a minimum only with activity covered by that commitment.
+
+The owner can correct a dated schedule in the group editor after explicit confirmation. A plugin update can close an open period or add periods. It must preserve existing schedules and exceptions.
+
 ## Considered alternatives
 
 - Reject paths, Git remotes, and package names as project identity. They are not approved project classifications.
@@ -30,7 +36,7 @@ Overrides change targets, not worked time or evidence. They do not create Projec
 
 ## Consequences
 
-Keep dashboard filters out of URLs and logs because they contain project and machine labels. Do not add analytics or sensitive logging.
+Use the saved group index in History links so that group names stay out of URLs and logs. Keep project and machine labels out of logs. The older Activity filter links still use labels as described in [dashboard operations](../dashboard-service.md). Do not add analytics or sensitive logging.
 
 Keep mixed v1/v2 replay available after v2 emission. A rollback must preserve queued evidence, ownership, and historical meaning.
 

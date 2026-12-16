@@ -61,7 +61,11 @@ describe('public demo handler', () => {
 	test('shows archived project overlap without applying the new limit to earlier dates', async () => {
 		const html = await (await request('/app')).text()
 		expect(html).not.toContain('/app/groups')
+		expect(await (await request('/app?track=play')).text()).not.toContain('/app/groups')
 		const link = html.match(/href="([^"]+)">See how Atlas/)![1]!.replaceAll('&amp;', '&')
+		expect(link).not.toContain('Atlas')
+		const daily = await (await request(link.replace('step=week', 'step=day'))).text()
+		expect(daily).not.toMatch(/<a [^>]*date=2026-08-06[^>]*aria-label="2026-08-06/)
 		const history = await (await request(link)).text()
 		expect(history).toContain('Both projects ·')
 		expect(history).toContain('fill="url(#shared-time)"')
@@ -70,6 +74,8 @@ describe('public demo handler', () => {
 		const days = ready(data.trend).days
 		const day = (date: string) => days.find(d => d.date === date)!
 		expect(day('2026-08-06').allocation![0]!.policy?.state).toBe('Day off')
+		expect(day('2026-08-12').allocation![0]!.policy?.minutes).toBe(240)
+		expect(day('2026-08-14').allocation![0]!.policy?.minutes).toBe(480)
 		expect(day('2026-08-12').period.target_minutes).toBe(240)
 		expect(day('2026-08-14').period.target_minutes).toBe(480)
 		expect(day('2026-08-16').allocation![0]!.policy?.state).toBe('Rest day')

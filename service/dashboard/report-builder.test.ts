@@ -205,6 +205,28 @@ describe('dashboard selection validation', () => {
 })
 
 describe('project groups', () => {
+	test('unrelated minutes cannot complete a dated minimum', () => {
+		const rules = parseGroups([
+			{ name: 'Old', track: 'work', projects: ['other'], periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(90) }] },
+			{ name: 'Future', track: 'work', projects: ['alpha', 'beta'], periods: [{ start: '2026-09-01', limit: 'hard', minutes: Array(7).fill(60) }] },
+		])
+		const report = buildDashboardReport(fixture().store, { track: 'work', projects: [], executors: [], range: { preset: 7 } }, now, rules)
+		const recorded = { worked_minutes: 105, status: 'ACTIVITY' }
+		expect(report.overall).toMatchObject({ data: { today: recorded } })
+		expect(report.timeline).toMatchObject({ data: { day_period: recorded } })
+		if (report.trend.state !== 'ready') throw Error('Missing History')
+		expect(report.trend.data.days.at(-1)!.period).toMatchObject(recorded)
+	})
+	test('unlabelled history cannot establish a shortfall', () => {
+		const { store, events } = fixture()
+		for (const event of events) delete event.projectSlug
+		const rules = parseGroups([{ name: 'Studio', track: 'work', projects: ['alpha'], periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(90) }] }])
+		const selection = { track: 'work' as const, projects: [], executors: [], range: { preset: 7 as const } }
+		const report = buildDashboardReport(store, selection, now, rules)
+		const html = renderDashboardContent(report, selection, false, false, { page: 'history', history: { view: 'calendar', group: '0' } })
+		expect(html).toContain('Incomplete records')
+		expect(html).not.toContain('below target')
+	})
 	test.each([true, false])('Count simultaneous projects once, in the same group: %s', together => {
 		const { store } = fixture()
 		const rules = parseGroups([{ name: 'Studio', track: 'work', projects: together ? ['alpha', 'beta'] : ['alpha'],
@@ -217,7 +239,7 @@ describe('project groups', () => {
 			expect(row.ms).toBe(105 * minute)
 			expect(row.projectOverlap).toBe(together ? 45 * minute : 0)
 			expect(row.projects.alpha).toBe((together ? 60 : 105) * minute)
-			const html = renderDashboardContent(report, selection, false, false, { page: 'history', history: { view: 'calendar', group: 'Studio' } })
+			const html = renderDashboardContent(report, selection, false, false, { page: 'history', history: { view: 'calendar', group: '0' } })
 			expect(html.includes('Both projects · 45m')).toBe(together)
 			expect(html.includes('fill="url(#shared-time)"')).toBe(together)
 			expect(html).not.toContain('Overlap with other groups')
@@ -233,6 +255,7 @@ describe('project groups', () => {
 		const report = buildDashboardReport(store, { track: 'work', projects: [], executors: [], range: { preset: 'custom', start_date: '2026-08-31', end_date: '2026-09-03' } }, now, rules)
 		if (report.trend.state !== 'ready') throw Error('Missing History')
 		const { days, weeks } = report.trend.data
+		expect(days.map(d => d.allocation!.find(row => row.policy)?.policy?.minutes)).toEqual([480, 0, 480, 480])
 		expect(days.map(d => d.period.target_minutes)).toEqual([480, 0, 480, 480])
 		expect(weeks[0]!.period.status).toBe('ACTIVITY')
 		expect(days[0]!.allocation?.map(a => [a.name, a.ms, a.share])).toEqual([['Old', 105 * minute, 82.5 * minute], ['New', 45 * minute, 22.5 * minute]])

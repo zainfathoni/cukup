@@ -17,6 +17,14 @@ test('dated commitments survive editor changes and report past days off to Amp',
 		const period = { start: '2025-09-01', end: '2025-09-03', limit: 'minimum', minutes: [480,480,480,480,480,0,0], dates: { '2025-09-02': 0 } }
 		serviceStore.seedGroups(parseGroups([{ ...group, periods: [period] }]))
 		expect(serviceStore.saveGroup({ index: 0, revision: 1, group }).status).toBe(400)
+		const later = { ...period, start: '2025-10-01', end: '2025-10-31', dates: {} }
+		const save = (periods: unknown[]) => serviceStore.saveGroup({ index: 0, revision: 1, group: { ...group, periods } })
+		expect(save([later]).status).toBe(400)
+		expect(save([{ ...period, dates: {} }, later]).status).toBe(400)
+		expect(save([period, later]).status).toBe(200)
+		for (const limit of ['minimum', 'range']) {
+			expect(() => parseGroups([{ ...group, track: 'play', periods: [{ ...period, limit }] }])).toThrow('Play')
+		}
 		const plan = await readWorkPlan({ client, tokenProvider: { getToken: async () => token }, date: period.start })
 		expect(plan).toContain('minimum 8h 00m · Day off · minimum 8h 00m · No commitment')
 		expect(parseGroups([{ ...group, periods: [period] }], period.end).groups[0]!.archived).toBe(false)

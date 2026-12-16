@@ -195,6 +195,20 @@ export function startDashboard(
 }
 
 if (typeof document !== 'undefined') {
+	const track = document.querySelector<HTMLSelectElement>('.group-editor select[name=track]')
+	const policy = document.querySelector<HTMLSelectElement>('.group-editor select[name=limit]')
+	if (track && policy) {
+		const updatePolicies = () => {
+			const play = track.value === 'play'
+			for (const option of policy.querySelectorAll<HTMLOptionElement>('option[value=minimum], option[value=range]')) {
+				option.hidden = option.disabled = play
+				if (play && option.selected) policy.value = ''
+			}
+			policy.closest('form')!.querySelector('details')!.hidden = play
+		}
+		track.addEventListener('change', updatePolicies)
+		updatePolicies()
+	}
 	const root = document.querySelector<HTMLElement>('#dashboard-app')
 	const data = document.querySelector<HTMLScriptElement>('#dashboard-data')
 	if (root && data?.textContent) startDashboard(root, JSON.parse(data.textContent) as InitialData)

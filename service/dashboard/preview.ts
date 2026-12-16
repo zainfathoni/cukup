@@ -57,7 +57,7 @@ Bun.serve({
 			if (request.method !== 'GET' && request.method !== 'POST') return new Response(null, { status: 405 })
 			const form = request.method === 'POST' ? new URLSearchParams(await request.text()) : undefined
 			const change = form && groupChange(form, store.groupSettings()!, store.targetOverrides())
-			const result = change ? store.saveGroup(change) : form && { status: 400, error: 'Enter each date once, followed by minutes.' }
+			const result = change ? store.saveGroup(change, form?.has('correctSchedule')) : form && { status: 400, error: 'Enter each date once, followed by minutes.' }
 			if (result?.status === 200) return new Response(null, { status: 303, headers: { location: `/app/groups?index=${change?.index ?? 'play-defaults'}&saved=1` } })
 			const page = renderGroupEditor(store.groupSettings()!, url, form, result?.error)
 			return new Response(page.replace('<main class="group-editor">', '<main class="group-editor"><p>Sample groups only. Changes last until the preview restarts. <a href="/app/activity">View activity</a></p>'), {

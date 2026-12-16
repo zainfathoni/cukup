@@ -28,7 +28,7 @@ export function navigationFromUrl(url: URL): DashboardNavigation | undefined {
 	return {
 		page,
 		history: {
-			...(group && { group }),
+			...(group && /^\d+$/.test(group) && { group }),
 			...(step === 'day' || step === 'week' || step === 'month' ? { step } : {}),
 			...(url.searchParams.has('percent') && { percent: true }),
 			...(url.searchParams.has('scheduled') && { scheduled: true }),
