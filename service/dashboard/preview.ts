@@ -2,10 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseGroups } from '../groups.ts'
 import { ServiceStore } from '../store.ts'
 import { DashboardBackend } from './backend.ts'
-import { createDemoStore } from './demo-data.ts'
+import { createDemoStore, demoGroups } from './demo-data.ts'
 import { createDemoHandler } from './demo.ts'
 import { EXPLAINER_ROUTES, loadExplainerAssets } from './explainer.ts'
 import { groupChange, renderGroupEditor } from './group-editor.ts'
@@ -27,11 +26,7 @@ process.on('exit', () => {
 	store.close()
 	rmSync(directory, { recursive: true })
 })
-store.seedGroups(parseGroups([
-	{ name: 'Studio', track: 'work', projects: ['paper-kite'], limit: 'hard', minutes: [300, 300, 300, 300, 300, 0, 0] },
-	{ name: 'Garden', track: 'work', projects: ['lantern-garden'], limit: 'hard', minutes: [180, 180, 180, 180, 180, 0, 0] },
-	{ name: 'Hobbies', track: 'play', projects: ['pixel-orchard', 'moon-melody'] },
-]))
+store.seedGroups(demoGroups(createDemoStore()))
 const demo = createDemoHandler({ css, javascript }, () => store.groupSettings()!)
 
 // Only this local preview imports auth. The public demo bundle never does.

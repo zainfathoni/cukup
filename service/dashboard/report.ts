@@ -155,6 +155,7 @@ export type GroupReport = {
 }
 
 export type DashboardReport = {
+	read_only?: boolean
 	groups?: Panel<GroupReport[]>
 	schema_version: 1
 	track?: Track

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { ProjectGroups } from '../groups.ts'
-import { createDemoStore, DEMO_DATE, DEMO_HISTORY_START, DEMO_NOW, DEMO_WORK_PROJECTS, demoInitialSelection } from './demo-data.ts'
+import { createDemoStore, DEMO_DATE, DEMO_HISTORY_START, DEMO_NOW, demoGroups, demoInitialSelection } from './demo-data.ts'
 import { availableDashboardLabels, buildDashboardReport, parseDashboardSelection } from './report-builder.ts'
 import { renderDashboardDocument } from './render.ts'
 import { navigationFromUrl, selectionFromUrl } from './navigation.ts'
@@ -12,8 +12,11 @@ const MAX_BODY_BYTES = 32 * 1024
 export function createDemoHandler(assets: DemoAssets, previewGroups?: () => ProjectGroups): (request: Request) => Promise<Response> {
 	const store = createDemoStore()
 	const labels = availableDashboardLabels(store)
-	const reportFor = (selection: Parameters<typeof buildDashboardReport>[1]) =>
-		buildDashboardReport(store, selection, DEMO_NOW, previewGroups?.() ?? DEMO_WORK_PROJECTS)
+	const groups = demoGroups(store)
+	const reportFor = (selection: Parameters<typeof buildDashboardReport>[1]) => ({
+		...buildDashboardReport(store, selection, DEMO_NOW, previewGroups?.() ?? groups),
+		read_only: !previewGroups,
+	})
 
 	return async (request) => {
 		const url = new URL(request.url)
@@ -84,7 +87,7 @@ export function createDemoHandler(assets: DemoAssets, previewGroups?: () => Proj
 			const document = renderDashboardDocument(reportFor(selection), selection, nonce, navigation)
 				.replace(/<title>([^<]+) · Cukup<\/title>/, '<title>$1 · Cukup public demo — dummy data</title>')
 				.replace(/<form class="session-actions"[^>]*>[\s\S]*?<\/form>/, '')
-				.replace('<body>', `<body><aside class="demo-notice" aria-label="Public demo notice"><p><strong>Public demo · Dummy data only.</strong> All projects, executors, sessions, and time off are invented. No sign-in, live account, or production database is connected.</p><p>Frozen demo date: <time datetime="${DEMO_DATE}">${DEMO_DATE}</time>, 23:00 Asia/Jakarta. Explore 90 days of history (${DEMO_HISTORY_START}–${DEMO_DATE}). ${help}</p></aside>`)
+				.replace('<body>', `<body><aside class="demo-notice" aria-label="Public demo notice"><p><strong>Public demo · Dummy data only.</strong> All projects, executors, sessions, and time off are invented. No sign-in, live account, or production database is connected.</p><p>Frozen demo date: <time datetime="${DEMO_DATE}">${DEMO_DATE}</time>, 23:00 Asia/Jakarta. Explore 90 days of history (${DEMO_HISTORY_START}–${DEMO_DATE}). ${help}</p><a href="/app/history?track=work&amp;range=custom&amp;start=${DEMO_HISTORY_START}&amp;end=2026-08-16&amp;group=Atlas&amp;step=week">See how Atlas counted overlapping projects</a></aside>`)
 			return response(document, 200, 'text/html; charset=utf-8')
 		}
 		return error('not_found', 404)

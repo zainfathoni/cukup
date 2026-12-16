@@ -925,7 +925,8 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 	const note = page === 'history' ? 'Each group counts its own time. Overlaps count once in the combined chart.'
 		: page === 'schedule' ? 'This week in Jakarta. Each group has its own days off.'
 		: 'Each group counts overlapping time once. Time continues to count after a warning or reminder.'
-	return `<section aria-labelledby="groups-title"><div class="section-heading"><h2 id="groups-title">${heading}</h2><a class="button" href="/app/groups">Edit groups</a></div>${panelNotice(panel)}<p class="guidance">${note}</p>${cards ? `<div class="executor-grid">${cards}</div>` : '<p>No active groups in this track.</p>'}</section>`
+	const edit = report.read_only ? '' : '<a class="button" href="/app/groups">Edit groups</a>'
+	return `<section aria-labelledby="groups-title"><div class="section-heading"><h2 id="groups-title">${heading}</h2>${edit}</div>${panelNotice(panel)}<p class="guidance">${note}</p>${cards ? `<div class="executor-grid">${cards}</div>` : '<p>No active groups in this track.</p>'}</section>`
 }
 
 /* ---------- Document ---------- */

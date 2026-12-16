@@ -8,7 +8,7 @@ The public demo runs at [demo.cukup.dev](https://demo.cukup.dev/). It uses a sep
 
 Cloudflare hosts the DNS records. The DNS-only CNAME `demo.cukup.dev` points to `cukup-demo.netlify.app`; the TXT record at `subdomain-owner-verification.cukup.dev` verifies ownership for Netlify. Netlify serves a Let's Encrypt certificate for `demo.cukup.dev` and redirects HTTP to HTTPS. These records do not change the private dashboard or API routing.
 
-The demo uses the real dashboard renderer, report builder, and controls with invented data. It starts on Work with 30 days selected. Its frozen date is August 31, 2026, at 23:00 Asia/Jakarta. The data covers 90 days and includes met and missed goals, concurrent sessions, half-days, and days off. The dummy-data notice remains visible when controls refresh the report.
+The demo uses the real dashboard renderer, report builder, and controls with invented data. It starts on Work with 30 days selected. Its frozen date is August 31, 2026, at 23:00 Asia/Jakarta. The notice links to Atlas, which had an eight-hour weekday target through August 16, with half-days and days off. Stripes show when both Atlas projects were active. Each minute counts once. Studio's six-hour weekday limit starts on August 17 and does not affect Atlas.
 
 The demo has no database, account credentials, OAuth routes, or ingestion routes. Its read-only report endpoint accepts selections, not event writes. No environment variables are required. Do not give this site production secrets or connect it to the private service.
 
@@ -18,7 +18,7 @@ For a local preview with the same data and handler, run `bun run service/dashboa
 
 ## How are the app pages split?
 
-With [project groups](self-hosting.md#project-groups), the owner can open **Edit groups** at `/app/groups`. Overview shows group limits, History shows activity and date ranges, and Schedule shows seven days per group. Only History → All shows archived group cards. The public demo has no editor.
+With [project groups](self-hosting.md#project-groups), the owner can open **Edit groups** at `/app/groups`. Overview shows current policies. History includes archived commitments for the selected dates. Schedule shows commitments for the current week. The public demo has no editor.
 
 Without groups, the private app and public demo use the same four pages:
 
