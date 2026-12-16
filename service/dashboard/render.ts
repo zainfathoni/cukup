@@ -269,7 +269,7 @@ function renderNextTimeOff(report: DashboardReport, selection: DashboardSelectio
 function renderActivityDate(report: DashboardReport, selection: DashboardSelection, history: HistorySelection): string {
 	const params = new URLSearchParams(dashboardUrl('activity', selection, history).split('?')[1])
 	// A date change can enter another week, so the form starts without old-week filters.
-	for (const key of ['date', 'project', 'executor']) params.delete(key)
+	for (const key of ['date', 'project_ref', 'executor_ref']) params.delete(key)
 	const hidden = [...params].map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`).join('')
 	return `<form class="activity-date" method="get" action="/app/activity">${hidden}<label>Activity date <input type="date" name="date" value="${effectiveTimelineDate(report, selection)}" required></label><button type="submit" class="button">View day</button><a href="${escapeHtml(activityUrl(selection, zonedCivilDate(report.as_of, report.timezone), effectiveTimelineDate(report, selection), history))}">Today</a><p class="guidance">Changing the date with this form clears activity filters.</p></form>`
 }
@@ -939,7 +939,8 @@ export function renderDashboardContent(
 	filtersDisabled = false,
 	navigation: DashboardNavigation = { page: 'overview', history: { view: 'calendar' } },
 ): string {
-	const { page, history } = navigation
+	const { page } = navigation
+	const history = { ...navigation.history, refs: report.filter_refs }
 	const visiblePanels: Panel<unknown>[] = page === 'overview' ? [report.overall, report.upcoming_time_off]
 		: page === 'history' ? [report.trend]
 			: page === 'activity' ? [report.timeline, report.executors] : [report.upcoming_time_off]

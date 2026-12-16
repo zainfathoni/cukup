@@ -7,7 +7,38 @@ import { WorkHoursStore, threadCountingKey } from '../plugin/store.ts'
 import { SyncEngine } from '../plugin/sync.ts'
 import { buildDashboardReport } from './dashboard/report-builder.ts'
 import { createLocalStack } from './fixture.ts'
-import { configuredProjectRules, parseGroups } from './groups.ts'
+import { configuredProjectRules, parseGroups, policyOn } from './groups.ts'
+
+test('closing an open schedule keeps exceptions effective in the replacement', async () => {
+	const stack = createLocalStack()
+	try {
+		const group = { name: 'Studio', track: 'work', projects: ['studio'] }
+		const dates = { '2026-10-01': 0, '2026-10-02': 240 }
+		const first = { start: '2026-09-01', limit: 'minimum', minutes: Array(7).fill(480), dates }
+		stack.serviceStore.seedGroups(parseGroups([{ ...group, periods: [first] }]))
+		const closed = { ...first, end: '2026-09-30' }
+		const save = (periods: unknown[]) => stack.serviceStore.saveGroup({ revision: 1, index: 0, group: { ...group, periods } })
+		expect(save([closed]).status).toBe(400)
+		expect(save([closed, { ...first, start: '2026-10-01', dates: { '2026-10-01': 0 } }]).status).toBe(400)
+		expect(save([closed, { ...first, start: '2026-10-01' }]).status).toBe(200)
+		const saved = stack.serviceStore.groupSettings()!.groups[0]!
+		expect(policyOn(saved, '2026-10-01')?.state).toBe('Day off')
+		expect(policyOn(saved, '2026-10-02')?.minutes).toBe(240)
+	} finally { await stack.close() }
+})
+
+test('legacy Play targets stay readable and inactive across unrelated saves', async () => {
+	const stack = createLocalStack()
+	try {
+		const settings = parseGroups([{ name: 'Play', track: 'play', projects: ['game'] }])
+		settings.groups[0]!.periods = [{ start: '2026-01-01', limit: 'minimum', minutes: Array(7).fill(60) }]
+		const store = stack.serviceStore
+		store.seedGroups(settings)
+		expect(policyOn(store.groupSettings()!.groups[0]!, '2026-10-01')).toBeUndefined()
+		expect(store.saveGroup({ revision: 1, index: 1, group: { name: 'Work', projects: [], track: 'work' } }).status).toBe(200)
+		expect(store.groupSettings()!.groups[0]!.periods).toEqual(settings.groups[0]!.periods)
+	} finally { await stack.close() }
+})
 
 test('dated commitments survive editor changes and report past days off to Amp', async () => {
 	const stack = createLocalStack()

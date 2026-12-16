@@ -419,7 +419,9 @@ export function trackPeriod(
 		if (kinds.size !== 1 || kinds.has('range')) {
 			return { status: 'ACTIVITY', worked_minutes: minutes, target_minutes: 0 }
 		}
-		if (minimumGroups.size > 1 || (incomplete && track !== 'play')) {
+		const mixedMinimum = minimumGroups.size > 0 && (minimumGroups.size > 1 || includesPlay ||
+			projects.some(slug => !minimumGroups.has(overrides.byProject.get(slug)?.name ?? '')))
+		if (mixedMinimum || (incomplete && track !== 'play')) {
 			return { status: 'ACTIVITY', worked_minutes: minutes, target_minutes: limit }
 		}
 		if (kinds.has('minimum')) return periodStatus(minutes * 60_000, limit * 60_000)

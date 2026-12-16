@@ -31,7 +31,9 @@ Without groups, the private app and public demo use the same four pages:
 | Activity | `/app/activity` | Selected day, Project and Executor filters, timeline, and sync details |
 | Schedule | `/app/schedule` | Read-only three-month Work calendar |
 
-Page links retain the track, date range, selected date, filters, and history view in the URL. Reload and browser Back restore that context. A day in History links to Activity. History goal rates always use the full Work track, regardless of Activity filters. Rates exclude today, the current week, days with no goal, and boundary weeks that are not fully inside the range.
+Page links retain the track, date range, selected date, filter references, and history view. Reload and browser Back restore that context. Links use opaque references instead of project and executor labels. After the primary dashboard session key changes, open Activity again and select the filters to replace old links. The server rejects unknown references instead of showing unfiltered activity.
+
+A day in History links to Activity. History goal rates always use the full Work track, regardless of Activity filters. Rates exclude today, the current week, days with no goal, and boundary weeks that are not fully inside the range.
 
 Signed-out visitors still see the public introduction at `/`. Signed-in visitors and successful sign-ins go to `/app`. All four private pages require the owner session. The public demo redirects `/` to `/app` without authentication.
 

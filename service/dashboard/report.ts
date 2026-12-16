@@ -158,6 +158,7 @@ export type GroupReport = {
 export type DashboardReport = {
 	read_only?: boolean
 	groups?: Panel<GroupReport[]>
+	filter_refs?: Record<'project' | 'executor', Record<string, string>>
 	schema_version: 1
 	track?: Track
 	as_of: string

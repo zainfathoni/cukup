@@ -401,7 +401,7 @@ export class ServiceStore {
 			'SELECT revision, body, soft, upper FROM project_groups LEFT JOIN play_defaults USING (singleton) WHERE singleton = 1',
 		).get()
 		if (!row) return undefined
-		const settings = parseGroups(JSON.parse(row.body))
+		const settings = parseGroups(JSON.parse(row.body), undefined, {})
 		if (row.soft !== null && row.upper !== null) settings.play_defaults = { soft: row.soft, upper: row.upper }
 		return { revision: row.revision, ...settings }
 	}
@@ -423,10 +423,12 @@ export class ServiceStore {
 				!Number.isInteger(change.index) || change.index < 0 || change.index > current.groups.length) {
 				return { error: 'Invalid group change.', status: 400 } as const
 			}
-			const previous = current.groups[change.index]?.periods
+			const original = current.groups[change.index]
+			const previous = original?.periods
 			next[change.index] = change.group
 			try {
-				const periods = parseGroups(next).groups[change.index]!.periods
+				const updated = parseGroups(next, undefined, { editedIndex: change.index }).groups[change.index]!
+				const periods = updated.periods
 				if (previous && (!periods || periods.length < previous.length)) {
 					return { error: 'Keep all dated schedules. Reload this group before editing.', status: 400 } as const
 				}
@@ -434,6 +436,17 @@ export class ServiceStore {
 					isDeepStrictEqual({ ...old, end: old.end ?? p.end, dates: { ...old.dates }, upper: old.upper },
 						{ ...p, end: p.end, dates: { ...p.dates }, upper: p.upper })))) {
 					return { error: 'Keep existing periods and exceptions. To correct a schedule, confirm the change in the group editor.', status: 400 } as const
+				}
+				if (!correctSchedule && original) {
+					for (const old of previous ?? [original]) {
+						for (const [date, minutes] of Object.entries(old.dates ?? {})) {
+							if ('start' in old && (date < old.start || (old.end && date > old.end))) continue
+							const replacement = periods ? periods.find(p => p.start <= date && (!p.end || date <= p.end)) : updated
+							if (replacement?.dates?.[date] !== minutes) {
+								return { error: `Keep the exception on ${date} in the schedule that covers it, or confirm a correction in the editor.`, status: 400 } as const
+							}
+						}
+					}
 				}
 			} catch (error) {
 				return { error: (error as Error).message, status: 400 } as const

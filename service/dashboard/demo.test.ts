@@ -65,6 +65,11 @@ describe('public demo handler', () => {
 		const link = html.match(/href="([^"]+)">See how Atlas/)![1]!.replaceAll('&amp;', '&')
 		expect(link).not.toContain('Atlas')
 		const daily = await (await request(link.replace('step=week', 'step=day'))).text()
+		const drill = daily.match(/href="(\/app\/activity\?[^" ]*date=2026-08-14[^" ]*)"/)![1]!.replaceAll('&amp;', '&')
+		expect(drill).not.toMatch(/sky-atlas|atlas-notes/)
+		const activity = await (await request(drill)).text()
+		expect(JSON.parse(activity.match(/<script id="dashboard-data"[^>]*>(.*?)<\/script>/)![1]!).selection.projects.sort()).toEqual(['atlas-notes', 'sky-atlas'])
+		expect((await request('/app/activity?project_ref=invalid')).status).toBe(400)
 		expect(daily).not.toMatch(/<a [^>]*date=2026-08-06[^>]*aria-label="2026-08-06/)
 		const history = await (await request(link)).text()
 		expect(history).toContain('Both projects ·')
@@ -164,7 +169,8 @@ describe('public demo handler', () => {
 			const actual = await response.json() as DashboardReport
 			expect(response.status).toBe(200)
 			const store = createDemoStore()
-			expect(actual).toEqual({ ...buildDashboardReport(store, selection, DEMO_NOW, demoGroups(store)), read_only: true })
+			expect(actual).toEqual({ ...buildDashboardReport(store, selection, DEMO_NOW, demoGroups(store)), read_only: true,
+				filter_refs: { project: expect.any(Object), executor: expect.any(Object) } })
 			expect(actual.track).toBe(track)
 			expect(ready(actual.timeline).date).toBe('2026-08-28')
 			expect(ready(actual.trend).days).toHaveLength(90)

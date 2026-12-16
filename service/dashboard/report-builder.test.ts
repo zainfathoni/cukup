@@ -205,6 +205,15 @@ describe('dashboard selection validation', () => {
 })
 
 describe('project groups', () => {
+	test.each(['play', 'archived'])('All cannot credit %s minutes to a Work minimum', source => {
+		const rules = parseGroups([
+			{ name: 'Work', track: 'work', projects: ['other'], periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(60) }] },
+			{ name: 'Extra', track: source === 'play' ? 'play' : 'work', archived: source === 'archived', projects: ['alpha'] },
+			{ name: 'Games', track: 'play', projects: ['game'], limit: 'hard', minutes: Array(7).fill(30) },
+		])
+		const report = buildDashboardReport(fixture().store, { track: 'all', projects: ['other', 'alpha'], executors: [], range: { preset: 7 } }, now, rules)
+		expect(report.timeline).toMatchObject({ data: { day_period: { status: 'ACTIVITY', worked_minutes: 105 }, week_period: { status: 'ACTIVITY' } } })
+	})
 	test('unrelated minutes cannot complete a dated minimum', () => {
 		const rules = parseGroups([
 			{ name: 'Old', track: 'work', projects: ['other'], periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(90) }] },

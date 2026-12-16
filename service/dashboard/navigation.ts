@@ -1,4 +1,4 @@
-import { sameIsoWeek, type DashboardSelection } from './report.ts'
+import { sameIsoWeek, type DashboardReport, type DashboardSelection } from './report.ts'
 
 export const dashboardPages = {
 	overview: { path: '/app', label: 'Overview', description: 'Today and this week, at a glance.' },
@@ -9,6 +9,7 @@ export const dashboardPages = {
 
 export type DashboardPage = keyof typeof dashboardPages
 export type HistorySelection = {
+	refs?: DashboardReport['filter_refs']
 	view: 'calendar' | 'comparison' | 'progress'
 	week?: string
 	group?: string
@@ -63,8 +64,12 @@ export function dashboardUrl(page: DashboardPage, selection: DashboardSelection,
 		params.set('end', selection.range.end_date)
 	}
 	if (selection.timeline_date !== undefined) params.set('date', selection.timeline_date)
-	for (const project of selection.projects) params.append('project', project)
-	for (const executor of selection.executors) params.append('executor', executor)
+	for (const kind of ['project', 'executor'] as const) {
+		for (const label of selection[`${kind}s`]) {
+			const refs = history.refs?.[kind]
+			if (refs && Object.hasOwn(refs, label)) params.append(`${kind}_ref`, refs[label]!)
+		}
+	}
 	if (history.view !== 'calendar') params.set('view', history.view)
 	if (history.week !== undefined) params.set('week', history.week)
 	if (history.group) params.set('group', history.group)

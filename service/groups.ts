@@ -17,6 +17,8 @@ export function policyOn(group: ProjectGroup, date: string) {
 	const schedule = group.periods ? group.periods.find(p => p.start <= date && (!p.end || p.end >= date))
 		: group.archived ? undefined : group
 	if (!schedule?.minutes || !schedule.limit) return undefined
+	// Older previews allowed Play targets. Keep the stored policy for correction, but never apply it.
+	if (group.track === 'play' && (schedule.limit === 'minimum' || schedule.limit === 'range')) return undefined
 	const weekday = (new Date(`${date}T00:00Z`).getUTCDay() + 6) % 7
 	const exception = schedule.dates?.[date]
 	const minutes = exception ?? schedule.minutes[weekday]!
@@ -68,7 +70,7 @@ export function validPlayDefaults(value: unknown): value is PlayDefaults {
 
 const jakartaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: SERVICE_TIMEZONE })
 
-export function parseGroups(input: unknown, today = jakartaDate.format(Date.now())): ProjectGroups {
+export function parseGroups(input: unknown, today = jakartaDate.format(Date.now()), saved?: { editedIndex?: number }): ProjectGroups {
 	if (!Array.isArray(input)) throw new Error('groups.json must contain an array')
 	const names = new Set<string>()
 	const byProject = new Map<string, ProjectGroup>()
@@ -110,7 +112,7 @@ export function parseGroups(input: unknown, today = jakartaDate.format(Date.now(
 					throw new Error(`${location}: enter ordered, non-overlapping dates.`)
 				}
 				last = p.end ?? '9999-12-31'
-				if (group.track === 'play' && (p.limit === 'minimum' || p.limit === 'range')) {
+				if ((!saved || saved.editedIndex === index) && group.track === 'play' && (p.limit === 'minimum' || p.limit === 'range')) {
 					throw new Error(`${location}: Play is optional. Choose a soft or hard limit.`)
 				}
 				if (!['minimum', 'range', 'hard', 'soft'].includes(p.limit) || !Array.isArray(p.minutes) || p.minutes.length !== 7 || !p.minutes.every(validMinutes) ||

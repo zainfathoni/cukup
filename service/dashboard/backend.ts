@@ -4,6 +4,7 @@ import type { ProjectRules } from '../groups.ts'
 import type { ServiceStore } from '../store.ts'
 import { groupChange, renderGroupEditor } from './group-editor.ts'
 import { DashboardAuth } from './auth.ts'
+import { filterLinks } from './filter-links.ts'
 import {
 	buildDashboardReport,
 	dashboardSnapshotReader,
@@ -41,6 +42,7 @@ export class DashboardBackend {
 	readonly #readSnapshot: ReturnType<typeof dashboardSnapshotReader>
 	readonly #assets: Map<string, (request: Request) => Response>
 	readonly #auth: DashboardAuth
+	readonly #links: ReturnType<typeof filterLinks>
 	readonly #now: () => number
 	readonly #explainer: ExplainerAssets | undefined
 	readonly #socialImage: Blob | undefined
@@ -59,6 +61,7 @@ export class DashboardBackend {
 		workProjects?: ProjectRules
 	}) {
 		this.#config = options.config
+		this.#links = filterLinks(options.config.sessionKeys[0]!)
 		this.#store = options.store
 		this.#readSnapshot = dashboardSnapshotReader(options.store)
 		this.#assets = new Map([
@@ -161,7 +164,7 @@ export class DashboardBackend {
 		if (navigation) {
 			if (request.method !== 'GET') return methodNotAllowed('GET')
 			if (!this.#auth.hasValidSession(request.headers.get('cookie'))) return redirect('/', [])
-			return this.#renderReport(selectionFromUrl(url, initialSelection), navigation)
+			return this.#renderReport(url, navigation)
 		}
 		return json({ error: 'not_found' }, 404)
 	}
@@ -190,9 +193,15 @@ export class DashboardBackend {
 		} catch {
 			return json({ error: 'report_unavailable' }, 503)
 		}
+		if (input instanceof URL) {
+			const url = new URL(input)
+			if (!this.#links.resolve(url, snapshot.labels)) return json({ error: 'invalid_request' }, 400)
+			input = selectionFromUrl(url, initialSelection)
+		}
 		const selection = parseDashboardSelection(input, snapshot.labels)
 		if (!selection) return json({ error: 'invalid_request' }, 400)
 		const report = buildDashboardReport(this.#store, selection, this.#now(), this.#store.groupSettings?.() ?? this.#workProjects, snapshot)
+		this.#links.attach(report, selection)
 		if (!navigation) return json(report)
 		const nonce = randomBytes(18).toString('base64url')
 		return html(renderDashboardDocument(report, selection, nonce, navigation), 200, [], nonce)

@@ -96,6 +96,6 @@ export function renderGroupEditor(settings: ProjectGroups & { revision: number }
 	<label>Exceptions in Jakarta time, one date and minute count per line<textarea name="dates" rows="2" placeholder="YYYY-MM-DD 0">${field('dates', Object.entries(schedule?.dates ?? {}).map(pair => pair.join(' ')).join('\n'))}</textarea></label>
 	${!periods.length && group?.track === 'work' ? '<label><input type="checkbox" name="import"> Copy the original Work days off and half-days into this period. Entered exceptions take priority.</label>' : ''}
 	${archived && !periods.length ? '<input type="hidden" name="archived"><p class="guidance">This group is archived. Set both dates to include it in past comparisons.</p>' : ''}
-	${period ? '<label><input type="checkbox" name="correctSchedule"> I intend to correct this existing schedule or its exceptions. This changes past comparisons.</label>' : ''}
+	${period || group?.dates || periods.length ? '<label><input type="checkbox" name="correctSchedule"> I intend to correct this existing schedule or its exceptions. This changes past comparisons.</label>' : ''}
 	<button class="button" type="submit">Save group</button>`}</form></section></main><script type="module" src="/assets/dashboard.js"></script></body></html>`
 }

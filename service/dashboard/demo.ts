@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { filterLinks } from './filter-links.ts'
 import type { ProjectGroups } from '../groups.ts'
 import { createDemoStore, DEMO_DATE, DEMO_HISTORY_START, DEMO_NOW, demoGroups, demoInitialSelection } from './demo-data.ts'
 import { availableDashboardLabels, buildDashboardReport, parseDashboardSelection } from './report-builder.ts'
@@ -13,10 +14,12 @@ export function createDemoHandler(assets: DemoAssets, previewGroups?: () => Proj
 	const store = createDemoStore()
 	const labels = availableDashboardLabels(store)
 	const groups = demoGroups(store)
-	const reportFor = (selection: Parameters<typeof buildDashboardReport>[1]) => ({
-		...buildDashboardReport(store, selection, DEMO_NOW, previewGroups?.() ?? groups),
-		read_only: !previewGroups,
-	})
+	const links = filterLinks('fictional-demo')
+	const reportFor = (selection: Parameters<typeof buildDashboardReport>[1]) => {
+		const report = buildDashboardReport(store, selection, DEMO_NOW, previewGroups?.() ?? groups)
+		links.attach(report, selection)
+		return { ...report, read_only: !previewGroups }
+	}
 
 	return async (request) => {
 		const url = new URL(request.url)
@@ -81,6 +84,7 @@ export function createDemoHandler(assets: DemoAssets, previewGroups?: () => Proj
 		const navigation = navigationFromUrl(url)
 		if (navigation) {
 			if (request.method !== 'GET') return methodNotAllowed('GET')
+			if (!links.resolve(url, labels)) return error('invalid_request', 400)
 			const selection = parseDashboardSelection(selectionFromUrl(url, demoInitialSelection()), labels)
 			if (!selection) return error('invalid_request', 400)
 			const help = previewGroups
