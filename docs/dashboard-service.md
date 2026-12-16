@@ -8,7 +8,7 @@ The public demo runs at [demo.cukup.dev](https://demo.cukup.dev/). It uses a sep
 
 Cloudflare hosts the DNS records. The DNS-only CNAME `demo.cukup.dev` points to `cukup-demo.netlify.app`; the TXT record at `subdomain-owner-verification.cukup.dev` verifies ownership for Netlify. Netlify serves a Let's Encrypt certificate for `demo.cukup.dev` and redirects HTTP to HTTPS. These records do not change the private dashboard or API routing.
 
-The demo uses the real dashboard renderer, report builder, and controls with invented data. It starts on Work with 30 days selected. Its frozen date is August 31, 2026, at 23:00 Asia/Jakarta. The data covers 90 days and includes met and missed goals, concurrent sessions, half-days, and days off. The dummy-data notice remains visible when controls refresh the report.
+The demo uses the real dashboard renderer, report builder, and controls with invented data. It starts on Work with 30 days selected. Its frozen date is August 31, 2026, at 23:00 Asia/Jakarta. The notice links to Atlas, which had an eight-hour weekday target through August 16, with half-days and days off. Stripes show when both Atlas projects were active. Each minute counts once. Studio's six-hour weekday limit starts on August 17 and does not affect Atlas.
 
 The demo has no database, account credentials, OAuth routes, or ingestion routes. Its read-only report endpoint accepts selections, not event writes. No environment variables are required. Do not give this site production secrets or connect it to the private service.
 
@@ -18,7 +18,9 @@ For a local preview with the same data and handler, run `bun run service/dashboa
 
 ## How are the app pages split?
 
-With [project groups](self-hosting.md#project-groups), the owner can open **Edit groups** at `/app/groups`. Overview shows group limits, History shows activity and date ranges, and Schedule shows seven days per group. Only History → All shows archived group cards. The public demo has no editor.
+With [project groups](self-hosting.md#project-groups), the owner can open **Edit groups** at `/app/groups`. Overview shows current policies. History includes archived commitments for the selected dates. Schedule shows commitments for the current week. The public demo has no editor.
+
+History links use a group number instead of its name. Select one group to compare its recorded time with its dated commitments. Each shared minute counts once. The chart for all groups splits shared minutes equally for display only. If the total includes work outside its schedule or combines separate minimum targets, Cukup shows the recorded time without a combined verdict.
 
 Without groups, the private app and public demo use the same four pages:
 
@@ -29,7 +31,9 @@ Without groups, the private app and public demo use the same four pages:
 | Activity | `/app/activity` | Selected day, Project and Executor filters, timeline, and sync details |
 | Schedule | `/app/schedule` | Read-only three-month Work calendar |
 
-Page links retain the track, date range, selected date, filters, and history view in the URL. Reload and browser Back restore that context. A day in History links to Activity. History goal rates always use the full Work track, regardless of Activity filters. Rates exclude today, the current week, days with no goal, and boundary weeks that are not fully inside the range.
+Page links retain the track, date range, selected date, filter references, and history view. Reload and browser Back restore that context. Links use opaque references instead of project and executor labels. After the primary dashboard session key changes, open Activity again and select the filters to replace old links. The server rejects unknown references instead of showing unfiltered activity.
+
+A day in History links to Activity. History goal rates always use the full Work track, regardless of Activity filters. Rates exclude today, the current week, days with no goal, and boundary weeks that are not fully inside the range.
 
 Signed-out visitors still see the public introduction at `/`. Signed-in visitors and successful sign-ins go to `/app`. All four private pages require the owner session. The public demo redirects `/` to `/app` without authentication.
 

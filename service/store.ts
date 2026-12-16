@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite'
+import { isDeepStrictEqual } from 'node:util'
 import { parseGroups, validPlayDefaults, type ProjectGroups } from './groups.ts'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -400,17 +401,17 @@ export class ServiceStore {
 			'SELECT revision, body, soft, upper FROM project_groups LEFT JOIN play_defaults USING (singleton) WHERE singleton = 1',
 		).get()
 		if (!row) return undefined
-		const settings = parseGroups(JSON.parse(row.body))
+		const settings = parseGroups(JSON.parse(row.body), undefined, 'load')
 		if (row.soft !== null && row.upper !== null) settings.play_defaults = { soft: row.soft, upper: row.upper }
 		return { revision: row.revision, ...settings }
 	}
 
-	saveGroup(change: unknown) {
+	saveGroup(change: unknown, correctSchedule = false) {
 		const current = this.groupSettings()
 		if (!current || !change || typeof change !== 'object' || !('revision' in change)) {
 			return { error: 'Invalid group change.', status: 400 } as const
 		}
-		const next: unknown[] = current.groups
+		const next: unknown[] = [...current.groups]
 		let defaults = current.play_defaults
 		if ('play_defaults' in change) {
 			if ('group' in change || 'index' in change || !validPlayDefaults(change.play_defaults)) {
@@ -422,8 +423,32 @@ export class ServiceStore {
 				!Number.isInteger(change.index) || change.index < 0 || change.index > current.groups.length) {
 				return { error: 'Invalid group change.', status: 400 } as const
 			}
+			const original = current.groups[change.index]
+			const previous = original?.periods
 			next[change.index] = change.group
-			try { parseGroups(next) } catch (error) {
+			try {
+				const updated = parseGroups(next, undefined, current.groups).groups[change.index]!
+				const periods = updated.periods
+				if (previous && (!periods || periods.length < previous.length)) {
+					return { error: 'Keep all dated schedules. Reload this group before editing.', status: 400 } as const
+				}
+				if (!correctSchedule && previous?.some(old => !periods?.some(p =>
+					isDeepStrictEqual({ ...old, end: old.end ?? p.end, dates: { ...old.dates }, upper: old.upper },
+						{ ...p, end: p.end, dates: { ...p.dates }, upper: p.upper })))) {
+					return { error: 'Keep existing periods and exceptions. To correct a schedule, confirm the change in the group editor.', status: 400 } as const
+				}
+				if (!correctSchedule && original) {
+					for (const old of previous ?? [original]) {
+						for (const [date, minutes] of Object.entries(old.dates ?? {})) {
+							if ('start' in old && (date < old.start || (old.end && date > old.end))) continue
+							const replacement = periods ? periods.find(p => p.start <= date && (!p.end || date <= p.end)) : updated
+							if (replacement?.dates?.[date] !== minutes) {
+								return { error: `Keep the exception on ${date} in the schedule that covers it, or confirm a correction in the editor.`, status: 400 } as const
+							}
+						}
+					}
+				}
+			} catch (error) {
 				return { error: (error as Error).message, status: 400 } as const
 			}
 		}

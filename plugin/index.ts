@@ -314,7 +314,7 @@ export default function (amp: PluginAPI) {
 
 	amp.registerTool({
 		name: 'work_hours_groups', title: 'Cukup project groups',
-		description: 'Read groups and default Play limits with no arguments first. Send the current revision with either play_defaults alone or a zero-based index and complete group. Use the array length as index to add. Preserve unchanged fields. Archive instead of deleting. Hard warns firmly and soft gives a reminder. Both keep counting. Changes require human approval and apply to all dates.',
+		description: 'Read groups and default Play limits with no arguments first. Send the current revision with either play_defaults alone or a zero-based index and complete group. Use the array length as index to add. Preserve past periods. Set the inclusive end date to finish a commitment. Changes require human approval.',
 		inputSchema: {
 			type: 'object', additionalProperties: false, properties: {
 				revision: { type: 'integer' }, index: { type: 'integer' },
@@ -326,6 +326,13 @@ export default function (amp: PluginAPI) {
 					name: { type: 'string' }, track: { type: 'string', enum: ['work', 'play'] }, archived: { type: 'boolean' },
 					color: { type: 'string', enum: [...groupColors] },
 					projects: { type: 'array', items: { type: 'string' }, description: 'Exact project slugs without the owner.' },
+					periods: { type: 'array', description: 'Ordered commitments in Jakarta time. Use instead of top-level limit, minutes and dates. Each period has seven Monday to Sunday values. For a range, upper contains the seven maximums.', items: {
+						type: 'object', additionalProperties: false, required: ['start', 'limit', 'minutes'], properties: {
+							start: { type: 'string' }, end: { type: 'string' }, limit: { type: 'string', enum: ['minimum', 'range', 'hard', 'soft'] },
+							minutes: { type: 'array', items: { type: 'integer' } }, upper: { type: 'array', items: { type: 'integer' } },
+							dates: { type: 'object', additionalProperties: { type: 'integer' } },
+						},
+					} },
 					limit: { type: 'string', enum: ['hard', 'soft'] },
 					minutes: { type: 'array', items: { type: 'integer' }, description: 'Required with limit. Seven daily limits, Monday through Sunday. Zero means off.' },
 					dates: { type: 'object', additionalProperties: { type: 'integer' }, description: 'Map of YYYY-MM-DD dates in Asia/Jakarta to replacement minutes.' },
@@ -349,7 +356,7 @@ export default function (amp: PluginAPI) {
 				if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > settings.groups.length) throw new Error('Use the current group index.')
 				change = { revision, index, group }
 				subject = `group ${index}`
-				message = `Before: ${JSON.stringify(settings.groups[index] ?? 'New group')}\n\nAfter: ${JSON.stringify(group)}\n\nMinutes run Monday through Sunday. Changes apply to all dates. Recorded turns stay intact.`
+				message = `Before: ${JSON.stringify(settings.groups[index] ?? 'New group')}\n\nAfter: ${JSON.stringify(group)}\n\nMinutes run Monday through Sunday. Membership changes affect all dates. Recorded turns stay intact.`
 			}
 			const userID = amp.system.user?.id
 			if (!userID) throw new Error('Sign in to Amp to approve group changes.')

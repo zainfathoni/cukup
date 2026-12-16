@@ -2,10 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseGroups } from '../groups.ts'
 import { ServiceStore } from '../store.ts'
 import { DashboardBackend } from './backend.ts'
-import { createDemoStore } from './demo-data.ts'
+import { createDemoStore, demoGroups } from './demo-data.ts'
 import { createDemoHandler } from './demo.ts'
 import { EXPLAINER_ROUTES, loadExplainerAssets } from './explainer.ts'
 import { groupChange, renderGroupEditor } from './group-editor.ts'
@@ -27,11 +26,7 @@ process.on('exit', () => {
 	store.close()
 	rmSync(directory, { recursive: true })
 })
-store.seedGroups(parseGroups([
-	{ name: 'Studio', track: 'work', projects: ['paper-kite'], limit: 'hard', minutes: [300, 300, 300, 300, 300, 0, 0] },
-	{ name: 'Garden', track: 'work', projects: ['lantern-garden'], limit: 'hard', minutes: [180, 180, 180, 180, 180, 0, 0] },
-	{ name: 'Hobbies', track: 'play', projects: ['pixel-orchard', 'moon-melody'] },
-]))
+store.seedGroups(demoGroups(createDemoStore()))
 const demo = createDemoHandler({ css, javascript }, () => store.groupSettings()!)
 
 // Only this local preview imports auth. The public demo bundle never does.
@@ -61,8 +56,8 @@ Bun.serve({
 		if (pathname === '/app/groups') {
 			if (request.method !== 'GET' && request.method !== 'POST') return new Response(null, { status: 405 })
 			const form = request.method === 'POST' ? new URLSearchParams(await request.text()) : undefined
-			const change = form && groupChange(form)
-			const result = change ? store.saveGroup(change) : form && { status: 400, error: 'Enter each date once, followed by minutes.' }
+			const change = form && groupChange(form, store.groupSettings()!, store.targetOverrides())
+			const result = change ? store.saveGroup(change, form?.has('correctSchedule')) : form && { status: 400, error: 'Enter each date once, followed by minutes.' }
 			if (result?.status === 200) return new Response(null, { status: 303, headers: { location: `/app/groups?index=${change?.index ?? 'play-defaults'}&saved=1` } })
 			const page = renderGroupEditor(store.groupSettings()!, url, form, result?.error)
 			return new Response(page.replace('<main class="group-editor">', '<main class="group-editor"><p>Sample groups only. Changes last until the preview restarts. <a href="/app/activity">View activity</a></p>'), {

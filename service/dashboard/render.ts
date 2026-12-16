@@ -13,7 +13,8 @@ import type {
 	Trend,
 } from './report.ts'
 import { effectiveTimelineDate, isoWeekStart, reportTimelineDate, sameIsoWeek } from './report.ts'
-import { activityUrl, dashboardPages, dashboardUrl, type DashboardNavigation, type DashboardPage, type HistorySelection } from './navigation.ts'
+import { activityUrl, dashboardPages, dashboardUrl, groupDayLink, type DashboardNavigation, type DashboardPage, type HistorySelection } from './navigation.ts'
+import { retrospective } from './retrospective.ts'
 
 const chartWidth = 960
 const chartHeight = 260
@@ -64,7 +65,7 @@ function formatterFor(timezone: string, options: Intl.DateTimeFormatOptions): In
 	return formatter
 }
 
-function formatMinutes(minutes: number): string {
+export function formatMinutes(minutes: number): string {
 	const hours = Math.floor(minutes / 60)
 	const remainder = minutes % 60
 	return hours === 0 ? `${remainder}m` : `${hours}h ${remainder}m`
@@ -136,7 +137,8 @@ function timeMeter(minutes: number, target: number, label: string, policy: strin
 }
 
 function periodPresentation(period: ActivityPeriod): { tone: string; label: string; caption: string; policy: string } {
-	if (period.status === 'ACTIVITY') return { tone: 'neutral', label: 'RECORDED', caption: '', policy: 'No limit for this selection' }
+	if (period.status === 'ACTIVITY') return { tone: 'neutral', label: 'RECORDED', caption: '',
+		policy: period.target_minutes ? `Schedule ${formatMinutes(period.target_minutes)} · no combined comparison` : 'No combined comparison' }
 	if (period.status === 'LIMIT') {
 		const difference = period.target_minutes - period.worked_minutes
 		return {
@@ -181,7 +183,7 @@ function verdictCard(label: string, period: ActivityPeriod): string {
 	return `<article class="verdict status-${display.tone}">
 		<p class="verdict-label"><span>${escapeHtml(label)}</span><span class="verdict-stamp"><span class="status-mark" aria-hidden="true"></span>${display.label}</span></p>
 		<p><span class="verdict-figure">${formatMinutes(period.worked_minutes)}</span></p>
-		${timeMeter(period.worked_minutes, period.target_minutes, label, display.policy, 'upper_limit_minutes' in period ? period.upper_limit_minutes : undefined)}
+		${period.status === 'ACTIVITY' ? '' : timeMeter(period.worked_minutes, period.target_minutes, label, display.policy, 'upper_limit_minutes' in period ? period.upper_limit_minutes : undefined)}
 		<p class="verdict-caption">${display.caption}</p>
 		<p class="verdict-target">${display.policy}</p>
 	</article>`
@@ -195,14 +197,14 @@ function panelNotice<T>(panel: Panel<T>): string {
 	return `<div class="panel-notice stale" role="status"><strong>Stale data.</strong> ${escapeHtml(panel.message)} Last successful update <time datetime="${escapeHtml(panel.last_successful_at)}">${escapeHtml(panel.last_successful_at)}</time>.</div>`
 }
 
-function renderOverall({ overall: panel, groups: grouped }: DashboardReport, track: Track): string {
+function renderOverall({ overall: panel, groups: grouped, read_only }: DashboardReport, track: Track): string {
 	const today = panel.state !== 'unavailable' ? panel.data.today : undefined
 	const defaultPlay = grouped && today && 'upper_limit_minutes' in today
 	return `<section class="hero" aria-labelledby="summary-title">
 		<div class="section-heading"><div><p class="eyebrow">${track === 'all' ? 'Authoritative, globally unioned' : 'Overlaps merged within this track'}</p><h2 id="summary-title">${track === 'all' ? 'Working time' : track === 'work' ? 'Work activity' : 'Play activity'}</h2></div></div>
 		${panelNotice(panel)}
 		${panel.state === 'unavailable' ? '' : `<div class="verdict-grid">${verdictCard('Today', panel.data.today)}${verdictCard('Current week', panel.data.week)}</div>`}
-		${defaultPlay ? `<p class="guidance">${track === 'all' ? 'All adds the daily Play allowance to active Work limits.' : 'Play uses the same limits every day until you set a Play group limit.'} <a href="/app/groups?index=play-defaults">Edit Play defaults</a></p>` : today?.status === 'LIMIT' ? '<p class="guidance">The bars include all time in this view. Only active groups add to the limit. Each group keeps its own warnings and reminders.</p>' : ''}
+		${defaultPlay ? `<p class="guidance">${track === 'all' ? 'All adds the daily Play allowance to active Work limits.' : 'Play uses the same limits every day until you set a Play group limit.'}${read_only ? '' : ' <a href="/app/groups?index=play-defaults">Edit Play defaults</a>'}</p>` : today?.status === 'LIMIT' ? '<p class="guidance">The bars include all time in this view. Only active groups add to the limit. Each group keeps its own warnings and reminders.</p>' : ''}
 		${grouped ? '' : `<p class="guidance">${track === 'work' ? 'Work goal: 8 hours Monday–Friday, none on weekends. Date overrides adjust the goal.' : track === 'play' ? 'Play is optional: a soft limit of 3 hours each day, with tolerance up to 4 hours, including weekends.' : 'All has limits, not a goal to reach. Its limits add the Play allowance to the Work goal. Play cannot fill a Work shortfall.'} Weekly totals do not carry unused daily allowance forward.</p>`}
 	</section>`
 }
@@ -267,7 +269,7 @@ function renderNextTimeOff(report: DashboardReport, selection: DashboardSelectio
 function renderActivityDate(report: DashboardReport, selection: DashboardSelection, history: HistorySelection): string {
 	const params = new URLSearchParams(dashboardUrl('activity', selection, history).split('?')[1])
 	// A date change can enter another week, so the form starts without old-week filters.
-	for (const key of ['date', 'project', 'executor']) params.delete(key)
+	for (const key of ['date', 'project_ref', 'executor_ref']) params.delete(key)
 	const hidden = [...params].map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`).join('')
 	return `<form class="activity-date" method="get" action="/app/activity">${hidden}<label>Activity date <input type="date" name="date" value="${effectiveTimelineDate(report, selection)}" required></label><button type="submit" class="button">View day</button><a href="${escapeHtml(activityUrl(selection, zonedCivilDate(report.as_of, report.timezone), effectiveTimelineDate(report, selection), history))}">Today</a><p class="guidance">Changing the date with this form clears activity filters.</p></form>`
 }
@@ -521,7 +523,7 @@ function renderTimelineData(timeline: Timeline, timezone: string, asOf: string, 
 	const equivalents = timeline.intervals.length
 		? `<ol class="text-equivalent">${timeline.intervals.map((interval) => `<li>${formatTimestamp(interval.start, timezone)}–${formatTimestamp(interval.end, timezone)}; concurrency ${interval.concurrency}</li>`).join('')}</ol>`
 		: '<p>No activity intervals recorded today.</p>'
-	const guidance = timeline.day_period.status === 'ACTIVITY' ? 'No limit applies to the selected projects.'
+	const guidance = timeline.day_period.status === 'ACTIVITY' ? 'Select a group in History to compare its time with its schedule.'
 		: grouped ? 'Each selected group adds its limit once. Executor filters only change recorded time.'
 		: `Goals and limits apply to the selected track for ${escapeHtml(timeline.date)} and its full Monday–Sunday ${escapeHtml(timeline.week)} week, not separate project or executor quotas.`
 	return `<div class="verdict-grid activity-period-grid">${verdictCard('Selected day', timeline.day_period)}${verdictCard('Selected ISO week', timeline.week_period)}</div><p class="guidance">Timeline worked totals follow the Project and Executor filters. ${guidance}</p><ul class="chart-legend"><li><span class="block-swatch" aria-hidden="true"></span>Single-source evidence</li><li><span class="block-swatch concurrent" aria-hidden="true"></span>Concurrent evidence</li><li><span class="block-swatch project" aria-hidden="true"></span>Project lane</li><li><span class="block-swatch executor" aria-hidden="true"></span>Executor lane</li></ul><p class="guidance">Lanes share one clock. Bars are unioned inside a lane, so a project lane and an executor lane that line up vertically describe the same minutes and must not be added.</p><p class="scroll-hint">Scroll the chart horizontally to see the full day.</p><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable current-day timeline">${renderGantt(timeline, timezone, asOf, sections)}</div><details><summary>Timeline text equivalent</summary><h4>All selected activity</h4>${equivalents}${sections.map(section => laneEquivalent(section, timezone)).join('')}</details>`
@@ -580,12 +582,18 @@ function dayCard(day: DayDetail, timezone: string): string {
  * timeline. Columns are Monday-started weeks and intensity is quartered against
  * the busiest day. The daily values table carries the same numbers.
  */
-function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDate: string, track: Track, selection: DashboardSelection, history: HistorySelection): string {
+function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDate: string, track: Track, selection: DashboardSelection, history: HistorySelection, group?: string): string {
 	if (days.length === 0) return ''
 	const first = weekdayIndex(days[0]!.date)
 	if (first === null) return ''
 	const selectedWeek = selectedDate === undefined ? undefined : isoWeekStart(selectedDate)
-	const busiest = Math.max(1, ...days.map((day) => day.period.worked_minutes))
+	const cellsData = days.map(day => {
+		const row = group && day.allocation?.find(r => r.name === group)
+		if (!row) return { minutes: day.period.worked_minutes }
+		const excluded = history.scheduled && !row.policy?.minutes && !row.policy?.upper
+		return { minutes: excluded ? 0 : Math.round(row.ms / 60000), row, excluded }
+	})
+	const busiest = Math.max(...cellsData.map(cell => cell.minutes))
 	const columns = Math.ceil((first + days.length) / 7)
 	const [density, columnStep] =
 		columns <= 14
@@ -607,10 +615,16 @@ function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDat
 					: (columns - 1 - column) * columnStep < tipReach
 						? ' tip-end'
 						: ''
-			const minutes = day.period.worked_minutes
+			const { minutes, row, excluded } = cellsData[index]!
 			const level = minutes === 0 ? 0 : Math.min(4, Math.ceil((minutes / busiest) * 4))
 			const selected = day.date === selectedDate
 			const inSelectedWeek = selectedWeek !== undefined && isoWeekStart(day.date) === selectedWeek
+			if (row) {
+				const { url, note } = groupDayLink(selection, day.date, excluded ? [] : Object.keys(row.projects), history)
+				const label = `${day.date} · ${row.policy?.state ?? 'Outside commitment'} · ${excluded ? 'Excluded' : formatMinutes(minutes)}${note}`
+				const action = url ? `href="${escapeHtml(url)}"` : 'role="img"'
+				return `<li><a class="heat-cell heat-${level}${inSelectedWeek ? ' heat-selected-week' : ''}" ${action} aria-label="${label}"></a><div class="heat-tip${anchor}" aria-hidden="true">${label}</div></li>`
+			}
 			return `<li><a class="heat-cell heat-${level}${inSelectedWeek ? ' heat-selected-week' : ''}${selected ? ' heat-selected' : ''}" data-timeline-date="${escapeHtml(day.date)}" data-focus-key="timeline:${escapeHtml(day.date)}" href="${escapeHtml(activityUrl(selection, day.date, selectedDate, history))}" aria-label="Inspect ${escapeHtml(formatCivilDay(day.date))} in the activity timeline"></a><div class="heat-tip status-${periodPresentation(day.period).tone}${anchor}" aria-hidden="true">${dayCard(day, timezone)}</div></li>`
 		})
 		.join('')
@@ -625,7 +639,7 @@ function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDat
 	const weekdays = ['Mon', '', 'Wed', '', 'Fri', '', '']
 		.map((label) => `<li>${label}</li>`)
 		.join('')
-	const scope = track === 'all' ? 'Overall' : track === 'work' ? 'Work' : 'Play'
+	const scope = group ? escapeHtml(group) : track === 'all' ? 'Overall' : track === 'work' ? 'Work' : 'Play'
 	const summary = `Calendar heatmap of ${scope.toLowerCase()} minutes with overlaps merged from ${days[0]!.date} to ${days.at(-1)!.date}. Busiest day ${formatMinutes(busiest)}. Every value is listed in the daily values table below.`
 	return `<div class="heatmap"><div class="heatmap-heading"><h3 id="heatmap-title">${scope} day-by-day</h3><p class="heatmap-hint">Hover for detail · select a day to inspect its timeline · outlined cells mark the selected week.</p></div><div class="heat-scroll"><div class="heat-board ${density}"><div class="heat-corner"></div><ol class="heat-months" aria-hidden="true">${monthLabels.join('')}</ol><ul class="heat-weekdays" aria-hidden="true">${weekdays}</ul><ol class="heat-grid" aria-label="${escapeHtml(summary)}">${pads}${cells}</ol></div></div><ul class="heat-scale"><li>Less</li><li><span class="heat-swatch heat-0" aria-hidden="true"></span></li><li><span class="heat-swatch heat-1" aria-hidden="true"></span></li><li><span class="heat-swatch heat-2" aria-hidden="true"></span></li><li><span class="heat-swatch heat-3" aria-hidden="true"></span></li><li><span class="heat-swatch heat-4" aria-hidden="true"></span></li><li>More · busiest ${formatMinutes(busiest)}</li></ul></div>`
 }
@@ -870,15 +884,23 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 	if (!panel || page === 'activity') return ''
 	if (panel.state === 'unavailable') return panelNotice(panel)
 	const track = report.track ?? 'all'
-	const groups = panel.data.filter(group => group.archived
-		? page === 'history' && track === 'all'
-		: track === 'all' || group.track === track)
+	const groups = panel.data.filter(group => {
+		if (track !== 'all' && group.track !== track) return false
+		if (!group.periods) return !group.archived || page === 'history' && track === 'all'
+		if (page === 'history') return group.range || group.periods.some(p => p.start <= group.end_date && (!p.end || p.end >= group.start_date))
+		return page === 'schedule' ? group.schedule.length : group.today_limit !== undefined
+	})
 	const heading = page === 'schedule' ? 'Group schedules' : 'Project groups'
 	const row = (label: string, value: string) => `<div><dt>${label}</dt><dd>${value}</dd></div>`
 	const cards = groups.map(group => {
-		const kind = group.archived ? 'Archived' : group.limit === 'hard' ? 'Hard limit' : group.limit === 'soft' ? 'Soft limit' : 'No limit'
+		const kind = group.archived ? 'Archived' : group.limit === 'minimum' ? 'Minimum' : group.limit === 'range' ? 'Target range' : group.limit === 'hard' ? 'Hard limit' : group.limit === 'soft' ? 'Soft limit' : 'No limit'
 		function usage(label: string, minutes: number, limit?: number): string {
 			if (limit === undefined) return row(label, formatMinutes(minutes))
+			if (group.limit === 'minimum' || group.limit === 'range') {
+				const upper = group.schedule.reduce((n, d) => n + (d.upper ?? d.minutes), 0)
+				const maximum = label === 'Today' ? group.schedule.find(d => d.date === zonedCivilDate(report.as_of, report.timezone))?.upper : upper
+				return row(label, `${formatMinutes(minutes)} · Target ${formatMinutes(limit)}${group.limit === 'range' ? ` to ${formatMinutes(maximum!)}` : ''}`)
+			}
 			const allowance = limit === 0 ? 'Off' : `Limit ${formatMinutes(limit)}`
 			const text = `${formatMinutes(minutes)} · ${allowance}`
 			const hard = group.limit === 'hard'
@@ -897,14 +919,15 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 		const showRows = group.projects.length > 0 || page === 'schedule' || (page === 'overview' && group.limit)
 		const rows = !showRows ? ''
 			: page === 'history' ? row(`${escapeHtml(group.start_date)}<span class="group-range">to ${escapeHtml(group.end_date)}</span>`, formatMinutes(group.range))
-			: page === 'schedule' ? group.schedule.map(day => row(formatCivilDay(day.date), day.minutes ? formatMinutes(day.minutes) : 'Off')).join('')
+			: page === 'schedule' ? group.schedule.map(day => row(formatCivilDay(day.date), day.minutes || day.upper ? formatMinutes(day.minutes) + (day.upper ? ` to ${formatMinutes(day.upper)}` : '') : day.state ?? 'Off')).join('')
 			: usage('Today', group.today, group.today_limit) + usage('This week', group.week, group.week_limit)
 		return `<article class="executor-card"><h3><span aria-hidden="true" class="group-dot color-${group.color ?? 'sky'}"></span>${escapeHtml(group.name)} · ${kind}</h3><dl>${row(group.track === 'work' ? 'Work' : 'Play', projects)}${rows}</dl></article>`
 	}).join('')
-	const note = page === 'history' ? 'All includes archived groups. Work and Play exclude them.'
+	const note = page === 'history' ? 'Each group counts its own time. Overlaps count once in the combined chart.'
 		: page === 'schedule' ? 'This week in Jakarta. Each group has its own days off.'
 		: 'Each group counts overlapping time once. Time continues to count after a warning or reminder.'
-	return `<section aria-labelledby="groups-title"><div class="section-heading"><h2 id="groups-title">${heading}</h2><a class="button" href="/app/groups">Edit groups</a></div>${panelNotice(panel)}<p class="guidance">${note}</p>${cards ? `<div class="executor-grid">${cards}</div>` : '<p>No active groups in this track.</p>'}</section>`
+	const edit = report.read_only ? '' : '<a class="button" href="/app/groups">Edit groups</a>'
+	return `<section aria-labelledby="groups-title"><div class="section-heading"><h2 id="groups-title">${heading}</h2>${edit}</div>${panelNotice(panel)}<p class="guidance">${note}</p>${cards ? `<div class="executor-grid">${cards}</div>` : '<p>No active groups in this track.</p>'}</section>`
 }
 
 /* ---------- Document ---------- */
@@ -916,7 +939,8 @@ export function renderDashboardContent(
 	filtersDisabled = false,
 	navigation: DashboardNavigation = { page: 'overview', history: { view: 'calendar' } },
 ): string {
-	const { page, history } = navigation
+	const { page } = navigation
+	const history = { ...navigation.history, refs: report.filter_refs }
 	const visiblePanels: Panel<unknown>[] = page === 'overview' ? [report.overall, report.upcoming_time_off]
 		: page === 'history' ? [report.trend]
 			: page === 'activity' ? [report.timeline, report.executors] : [report.upcoming_time_off]
@@ -930,7 +954,21 @@ export function renderDashboardContent(
 	} else if (page === 'overview') {
 		content = `${renderOverall(report, track)}${renderGroups(report, page)}<div class="overview-actions"><a class="button" href="${escapeHtml(dashboardUrl('history', selection, history))}">Explore history</a><a class="button" href="${escapeHtml(dashboardUrl('activity', selection, history))}">Inspect activity</a></div>${report.groups ? '' : renderNextTimeOff(report, selection, history)}`
 	} else if (page === 'history') {
-		content = renderGroups(report, page) + renderTrend(report.trend, selection, report.timezone, report.as_of, selectedDate, history)
+		const trend = report.trend.state !== 'unavailable' && report.trend.data
+		const groups = report.groups && report.groups.state !== 'unavailable' && report.groups.data
+		const dated = groups && groups.some(g => g.periods)
+		content = ''
+		if (dated && trend && groups && trend.days[0]?.allocation) {
+			content = `<section><div class="section-heading"><h2 id="retro-title">Time by group</h2>${renderRange(selection)}</div>${panelNotice(report.trend)}${retrospective(trend, groups, selection, history, zonedCivilDate(report.as_of, report.timezone))}</section>`
+		}
+		const focused = groups && trend && dated ? trend.days[0]?.allocation?.find(row => row.name === groups[Number(history.group)]?.name)?.name : undefined
+		if (!focused) content += renderGroups(report, page)
+		if (!dated || !trend) {
+			content += renderTrend(report.trend, selection, report.timezone, report.as_of, selectedDate, history)
+		} else if (!focused || (trend.first_project_date && trend.end_date >= trend.first_project_date)) {
+			const scope = focused ? escapeHtml(focused) : track === 'all' ? 'All activity' : track === 'work' ? 'Work' : 'Play'
+			content += `<section><h2 id="trend-title">${scope} · daily activity</h2>${renderHeatmap(trend.days, report.timezone, selectedDate, track, selection, history, focused)}</section>`
+		}
 	} else if (page === 'activity') {
 		content = `${renderActivityDate(report, selection, history)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report)}${renderExecutors(report.executors, report.timezone)}`
 	} else {

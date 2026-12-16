@@ -138,7 +138,11 @@ This example uses fictional projects. The first group takes Wednesday off on one
 ]
 ```
 
-Give each group a unique name and a `work` or `play` track. Use each exact project slug once. Unlisted projects and Unassigned stay in Play. Set `archived` to `true` to keep a group in **History → All** and remove it from both active tracks. Group assignments apply to all dates. They do not change stored events or thread counting.
+Give each group a unique name and a `work` or `play` track. Use each exact project slug once. Unlisted projects and Unassigned stay in Play. Group assignments apply to all dates. They do not change stored events or thread counting.
+
+For a dated commitment, enter the first day and the inclusive last day in Jakarta time. Leave the last day blank for an ongoing commitment. Cukup archives a group after its final period ends. Its past schedules remain in History. For an undated group, `archived: true` keeps the group in **History → All** only.
+
+Use **New period** for a new schedule. To correct an existing schedule or its exceptions, select that period and confirm the correction before saving. Amp can add a period or close an open one, but must keep all earlier schedules and exceptions. Only Work supports minimum targets and target ranges. Play is optional.
 
 Enter one limit in whole minutes (0 to 1440) for each day, Monday through Sunday. Zero means a day off. An entry in `dates` replaces that day's limit in Jakarta time. Omit `limit`, `minutes`, and `dates` together for a group without a limit.
 

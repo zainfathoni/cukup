@@ -205,6 +205,86 @@ describe('dashboard selection validation', () => {
 })
 
 describe('project groups', () => {
+	test.each([100, 101])('History respects the Activity filter limit for %i projects', count => {
+		const { events, store } = fixture()
+		const projects = Array.from({ length: count }, (_, i) => `studio-${i}`)
+		for (const [i, project] of projects.entries()) {
+			events.push(...session({ index: 100 + i, project, source: project, executor: 'local', start: now - 10 * minute, end: now - minute }))
+		}
+		const rules = parseGroups([{ name: 'Studio', track: 'work', projects, periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(60) }] }])
+		const selection: DashboardSelection = { track: 'work', projects: [], executors: [], range: { preset: 7 } }
+		const report = buildDashboardReport(store, selection, now, rules)
+		const html = renderDashboardContent(report, selection, false, false, { page: 'history', history: { view: 'calendar', group: '0', step: 'day' } })
+		const links = html.match(/href="\/app\/activity\?[^" ]*date=2026-08-31[^" ]*"/g) ?? []
+		expect(links.length).toBe(count === 100 ? 2 : 0)
+		expect(html.includes('Activity accepts up to 100 projects')).toBe(count > 100)
+	})
+	test.each(['play', 'archived'])('All cannot credit %s minutes to a Work minimum', source => {
+		const rules = parseGroups([
+			{ name: 'Work', track: 'work', projects: ['other'], periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(60) }] },
+			{ name: 'Extra', track: source === 'play' ? 'play' : 'work', archived: source === 'archived', projects: ['alpha'] },
+			{ name: 'Games', track: 'play', projects: ['game'], limit: 'hard', minutes: Array(7).fill(30) },
+		])
+		const report = buildDashboardReport(fixture().store, { track: 'all', projects: ['other', 'alpha'], executors: [], range: { preset: 7 } }, now, rules)
+		expect(report.timeline).toMatchObject({ data: { day_period: { status: 'ACTIVITY', worked_minutes: 105 }, week_period: { status: 'ACTIVITY' } } })
+	})
+	test('unrelated minutes cannot complete a dated minimum', () => {
+		const rules = parseGroups([
+			{ name: 'Old', track: 'work', projects: ['other'], periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(90) }] },
+			{ name: 'Future', track: 'work', projects: ['alpha', 'beta'], periods: [{ start: '2026-09-01', limit: 'hard', minutes: Array(7).fill(60) }] },
+		])
+		const report = buildDashboardReport(fixture().store, { track: 'work', projects: [], executors: [], range: { preset: 7 } }, now, rules)
+		const recorded = { worked_minutes: 105, status: 'ACTIVITY' }
+		expect(report.overall).toMatchObject({ data: { today: recorded } })
+		expect(report.timeline).toMatchObject({ data: { day_period: recorded } })
+		if (report.trend.state !== 'ready') throw Error('Missing History')
+		expect(report.trend.data.days.at(-1)!.period).toMatchObject(recorded)
+	})
+	test('unlabelled history cannot establish a shortfall', () => {
+		const { store, events } = fixture()
+		for (const event of events) delete event.projectSlug
+		const rules = parseGroups([{ name: 'Studio', track: 'work', projects: ['alpha'], periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(90) }] }])
+		const selection = { track: 'work' as const, projects: [], executors: [], range: { preset: 7 as const } }
+		const report = buildDashboardReport(store, selection, now, rules)
+		const html = renderDashboardContent(report, selection, false, false, { page: 'history', history: { view: 'calendar', group: '0' } })
+		expect(html).toContain('Incomplete records')
+		expect(html).not.toContain('below target')
+	})
+	test.each([true, false])('Count simultaneous projects once, in the same group: %s', together => {
+		const { store } = fixture()
+		const rules = parseGroups([{ name: 'Studio', track: 'work', projects: together ? ['alpha', 'beta'] : ['alpha'],
+			periods: [{ start: '2026-08-31', limit: 'minimum', minutes: Array(7).fill(90) }] }])
+		for (const track of ['work', 'all'] as const) {
+			const selection = { track, projects: [], executors: [], range: { preset: 7 as const } }
+			const report = buildDashboardReport(store, selection, now, rules)
+			if (report.trend.state !== 'ready') throw Error('Missing History')
+			const row = report.trend.data.days.at(-1)!.allocation![0]!
+			expect(row.ms).toBe(105 * minute)
+			expect(row.projectOverlap).toBe(together ? 45 * minute : 0)
+			expect(row.projects.alpha).toBe((together ? 60 : 105) * minute)
+			const html = renderDashboardContent(report, selection, false, false, { page: 'history', history: { view: 'calendar', group: '0' } })
+			expect(html.includes('Both projects · 45m')).toBe(together)
+			expect(html.includes('fill="url(#shared-time)"')).toBe(together)
+			expect(html).not.toContain('Overlap with other groups')
+		}
+	})
+	test('History uses inclusive commitments and counts shared time once', () => {
+		const { store } = fixture()
+		const minutes = Array(7).fill(480)
+		const first = { start: '2026-08-31', end: '2026-09-02', limit: 'minimum', minutes, dates: { '2026-09-01': 0 } }
+		const old = { name: 'Old', track: 'work', projects: ['alpha'], archived: true, periods: [first] }
+		expect(() => parseGroups([{ ...old, periods: [first, { ...first, start: first.end }] }])).toThrow()
+		const rules = parseGroups([old, { name: 'New', track: 'work', projects: ['beta'], periods: [{ start: '2026-09-03', limit: 'hard', minutes }] }])
+		const report = buildDashboardReport(store, { track: 'work', projects: [], executors: [], range: { preset: 'custom', start_date: '2026-08-31', end_date: '2026-09-03' } }, now, rules)
+		if (report.trend.state !== 'ready') throw Error('Missing History')
+		const { days, weeks } = report.trend.data
+		expect(days.map(d => d.allocation!.find(row => row.policy)?.policy?.minutes)).toEqual([480, 0, 480, 480])
+		expect(days.map(d => d.period.target_minutes)).toEqual([480, 0, 480, 480])
+		expect(weeks[0]!.period.status).toBe('ACTIVITY')
+		expect(days[0]!.allocation?.map(a => [a.name, a.ms, a.share])).toEqual([['Old', 105 * minute, 82.5 * minute], ['New', 45 * minute, 22.5 * minute]])
+		expect(days[1]!.allocation?.[0]?.policy?.state).toBe('Day off')
+		expect(days[3]!.allocation?.[0]?.policy).toBeUndefined()
+	})
 	const selection: DashboardSelection = { projects: [], executors: [], range: { preset: 7 } }
 	test('Activity counts each selected group once across the selected ISO week', () => {
 		const rules = parseGroups([

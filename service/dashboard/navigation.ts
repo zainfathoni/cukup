@@ -1,4 +1,4 @@
-import { sameIsoWeek, type DashboardSelection } from './report.ts'
+import { maxFilterValues, sameIsoWeek, type DashboardReport, type DashboardSelection } from './report.ts'
 
 export const dashboardPages = {
 	overview: { path: '/app', label: 'Overview', description: 'Today and this week, at a glance.' },
@@ -8,7 +8,15 @@ export const dashboardPages = {
 } as const
 
 export type DashboardPage = keyof typeof dashboardPages
-export type HistorySelection = { view: 'calendar' | 'comparison' | 'progress'; week?: string }
+export type HistorySelection = {
+	refs?: DashboardReport['filter_refs']
+	view: 'calendar' | 'comparison' | 'progress'
+	week?: string
+	group?: string
+	step?: 'day' | 'week' | 'month'
+	percent?: boolean
+	scheduled?: boolean
+}
 export type DashboardNavigation = { page: DashboardPage; history: HistorySelection }
 
 export function navigationFromUrl(url: URL): DashboardNavigation | undefined {
@@ -16,9 +24,15 @@ export function navigationFromUrl(url: URL): DashboardNavigation | undefined {
 	if (!page) return undefined
 	const view = url.searchParams.get('view')
 	const week = url.searchParams.get('week')
+	const group = url.searchParams.get('group')
+	const step = url.searchParams.get('step')
 	return {
 		page,
 		history: {
+			...(group && /^\d+$/.test(group) && { group }),
+			...(step === 'day' || step === 'week' || step === 'month' ? { step } : {}),
+			...(url.searchParams.has('percent') && { percent: true }),
+			...(url.searchParams.has('scheduled') && { scheduled: true }),
 			view: view === 'comparison' || view === 'progress' ? view : 'calendar',
 			...(week && /^\d{4}-\d{2}-\d{2}$/.test(week) && Number.isFinite(Date.parse(`${week}T00:00:00Z`)) ? { week } : {}),
 		},
@@ -50,11 +64,25 @@ export function dashboardUrl(page: DashboardPage, selection: DashboardSelection,
 		params.set('end', selection.range.end_date)
 	}
 	if (selection.timeline_date !== undefined) params.set('date', selection.timeline_date)
-	for (const project of selection.projects) params.append('project', project)
-	for (const executor of selection.executors) params.append('executor', executor)
+	for (const kind of ['project', 'executor'] as const) {
+		for (const label of selection[`${kind}s`]) {
+			const refs = history.refs?.[kind]
+			if (refs && Object.hasOwn(refs, label)) params.append(`${kind}_ref`, refs[label]!)
+		}
+	}
 	if (history.view !== 'calendar') params.set('view', history.view)
 	if (history.week !== undefined) params.set('week', history.week)
+	if (history.group) params.set('group', history.group)
+	if (history.step) params.set('step', history.step)
+	if (history.percent) params.set('percent', '1')
+	if (history.scheduled) params.set('scheduled', '1')
 	return `${dashboardPages[page].path}?${params}`
+}
+
+export function groupDayLink(selection: DashboardSelection, date: string, projects: string[], history: HistorySelection) {
+	if (projects.length > maxFilterValues) return { note: ` · Activity accepts up to ${maxFilterValues} projects. Select fewer projects in Activity.` }
+	if (!projects.length) return { note: '' }
+	return { note: '', url: dashboardUrl('activity', { ...selection, timeline_date: date, projects, executors: [] }, history) }
 }
 
 export function activityUrl(selection: DashboardSelection, date: string, currentDate: string, history: HistorySelection): string {

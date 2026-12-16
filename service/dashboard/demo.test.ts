@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { createDemoStore, DEMO_DATE, DEMO_HISTORY_START, DEMO_NOW, DEMO_WORK_PROJECTS, demoInitialSelection } from './demo-data.ts'
+import { createDemoStore, DEMO_DATE, DEMO_HISTORY_START, DEMO_NOW, demoGroups, demoInitialSelection } from './demo-data.ts'
 import { createDemoHandler } from './demo.ts'
 import { buildDashboardReport } from './report-builder.ts'
 import type { DashboardReport, DashboardSelection, Panel } from './report.ts'
@@ -25,7 +25,7 @@ describe('public synthetic history', () => {
 		expect(events.length).toBeGreaterThan(400)
 		expect(new Set(events.map((event) => event.eventId)).size).toBe(events.length)
 		expect(Math.max(...events.map((event) => event.receivedAtMs))).toBeLessThan(DEMO_NOW)
-		expect([...new Set(events.map((event) => event.projectSlug))].sort()).toEqual(['lantern-garden', 'moon-melody', 'paper-kite', 'pixel-orchard'])
+		expect([...new Set(events.map((event) => event.projectSlug))].sort()).toEqual(['atlas-notes', 'lantern-garden', 'moon-melody', 'paper-kite', 'pixel-orchard', 'sky-atlas'])
 		expect([...new Set(events.map((event) => event.executorLabel))].sort()).toEqual(['cloud-otter', 'maple-laptop', 'pocket-fox'])
 		for (const start of events.filter((event) => event.kind === 'agent.start')) {
 			const end = events.find((event) => event.sessionId === start.sessionId && event.kind === 'agent.end')!
@@ -39,7 +39,8 @@ describe('public synthetic history', () => {
 	test('supplies 90 days, met/missed daily and weekly goals, half days, days off, and concurrency', () => {
 		const store = createDemoStore()
 		const selection: DashboardSelection = { ...demoInitialSelection(), range: { preset: 90 } }
-		const data = buildDashboardReport(store, selection, DEMO_NOW, DEMO_WORK_PROJECTS)
+		const groups = demoGroups(store)
+		const data = buildDashboardReport(store, selection, DEMO_NOW, groups)
 		const trend = ready(data.trend)
 		expect(trend.start_date).toBe(DEMO_HISTORY_START)
 		expect(trend.end_date).toBe(DEMO_DATE)
@@ -50,13 +51,43 @@ describe('public synthetic history', () => {
 		expect(trend.days.some((day) => day.period.target_minutes === 0 && day.period.worked_minutes === 0)).toBe(true)
 		expect(ready(data.timeline).intervals.some((interval) => interval.concurrency > 1)).toBe(true)
 		const weeks = trend.days.filter((day) => new Date(`${day.date}T00:00:00Z`).getUTCDay() === 0)
-			.map((day) => ready(buildDashboardReport(store, { ...selection, timeline_date: day.date }, DEMO_NOW, DEMO_WORK_PROJECTS).timeline).week_period)
+			.map((day) => ready(buildDashboardReport(store, { ...selection, timeline_date: day.date }, DEMO_NOW, groups).timeline).week_period)
 		expect(weeks.some((week) => week.status === 'UNDER')).toBe(true)
 		expect(weeks.some((week) => week.status !== 'UNDER')).toBe(true)
 	})
 })
 
 describe('public demo handler', () => {
+	test('shows archived project overlap without applying the new limit to earlier dates', async () => {
+		const html = await (await request('/app')).text()
+		expect(html).not.toContain('/app/groups')
+		expect(await (await request('/app?track=play')).text()).not.toContain('/app/groups')
+		const link = html.match(/href="([^"]+)">See how Atlas/)![1]!.replaceAll('&amp;', '&')
+		expect(link).not.toContain('Atlas')
+		const daily = await (await request(link.replace('step=week', 'step=day'))).text()
+		const drill = daily.match(/href="(\/app\/activity\?[^" ]*date=2026-08-14[^" ]*)"/)![1]!.replaceAll('&amp;', '&')
+		expect(drill).not.toMatch(/sky-atlas|atlas-notes/)
+		const activity = await (await request(drill)).text()
+		expect(JSON.parse(activity.match(/<script id="dashboard-data"[^>]*>(.*?)<\/script>/)![1]!).selection.projects.sort()).toEqual(['atlas-notes', 'sky-atlas'])
+		expect((await request('/app/activity?project_ref=invalid')).status).toBe(400)
+		expect(daily).not.toMatch(/<a [^>]*date=2026-08-06[^>]*aria-label="2026-08-06/)
+		const history = await (await request(link)).text()
+		expect(history).toContain('Both projects ·')
+		expect(history).toContain('fill="url(#shared-time)"')
+		expect(history).toContain('2026-06-03 to 2026-08-16 · Target')
+		const data = await (await report({ ...demoInitialSelection(), range: { preset: 90 } })).json() as DashboardReport
+		const days = ready(data.trend).days
+		const day = (date: string) => days.find(d => d.date === date)!
+		expect(day('2026-08-06').allocation![0]!.policy?.state).toBe('Day off')
+		expect(day('2026-08-12').allocation![0]!.policy?.minutes).toBe(240)
+		expect(day('2026-08-14').allocation![0]!.policy?.minutes).toBe(480)
+		expect(day('2026-08-12').period.target_minutes).toBe(240)
+		expect(day('2026-08-14').period.target_minutes).toBe(480)
+		expect(day('2026-08-16').allocation![0]!.policy?.state).toBe('Rest day')
+		expect(day('2026-08-17').allocation![0]!.policy).toBeUndefined()
+		expect(day('2026-08-17').period.target_minutes).toBe(360)
+		expect(day('2026-08-14').allocation![0]!.projectOverlap).toBe(90 * 60000)
+	})
 	test('redirects the root and serves all four direct pages without authentication', async () => {
 		const root = await request('/')
 		expect(root.status).toBe(303)
@@ -137,7 +168,9 @@ describe('public demo handler', () => {
 			const response = await report(selection)
 			const actual = await response.json() as DashboardReport
 			expect(response.status).toBe(200)
-			expect(actual).toEqual(buildDashboardReport(createDemoStore(), selection, DEMO_NOW, DEMO_WORK_PROJECTS))
+			const store = createDemoStore()
+			expect(actual).toEqual({ ...buildDashboardReport(store, selection, DEMO_NOW, demoGroups(store)), read_only: true,
+				filter_refs: { project: expect.any(Object), executor: expect.any(Object) } })
 			expect(actual.track).toBe(track)
 			expect(ready(actual.timeline).date).toBe('2026-08-28')
 			expect(ready(actual.trend).days).toHaveLength(90)

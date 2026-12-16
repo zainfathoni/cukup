@@ -288,7 +288,7 @@ describe('signed-out player', () => {
 					// The canonical link, which must be absolute.
 					'https://cukup.dev/',
 					...(attribute === 'href'
-						? ['https://github.com/zainfathoni/cukup', 'https://www.zainfathoni.com/human-attention-is-all-you-need.html']
+						? ['https://demo.cukup.dev/', 'https://github.com/zainfathoni/cukup', 'https://www.zainfathoni.com/human-attention-is-all-you-need.html']
 						: []),
 					...Object.values(EXPLAINER_ROUTES),
 				]).toContain(value!)

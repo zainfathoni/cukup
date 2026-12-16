@@ -12,3 +12,8 @@
 .demo-notice p {
 	margin: 0.25rem 0;
 }
+
+.demo-notice a {
+	color: inherit;
+	font-weight: 600;
+}

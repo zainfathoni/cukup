@@ -59,16 +59,21 @@ export type LimitPeriod = {
 	difference_minutes: number
 }
 
+type PolicyKind = 'hard' | 'soft' | 'minimum' | 'range'
+function isPolicy(value: unknown): value is PolicyKind {
+	return value === 'hard' || value === 'soft' || value === 'minimum' || value === 'range'
+}
+
 type GroupUsage = {
 	name: string; today: number; week: number
-	limit?: 'hard' | 'soft'; today_limit?: number; week_limit?: number
+	limit?: PolicyKind; today_limit?: number; week_limit?: number
 }
 
 function parseGroupUsage(value: unknown): GroupUsage[] {
 	if (!Array.isArray(value) || !value.every(g => isRecord(g) && typeof g.name === 'string' &&
 		isMinutes(g.today) && isMinutes(g.week) && (g.limit === undefined
 			? g.today_limit === undefined && g.week_limit === undefined
-			: (g.limit === 'hard' || g.limit === 'soft') && isMinutes(g.today_limit) && isMinutes(g.week_limit)))) {
+			: isPolicy(g.limit) && isMinutes(g.today_limit) && (g.week_limit === undefined || isMinutes(g.week_limit))))) {
 		throw new ServiceRequestError('protocol', false)
 	}
 	return value.map(({ name, today, week, limit, today_limit, week_limit }) => ({ name, today, week, limit, today_limit, week_limit }))
@@ -119,7 +124,7 @@ export type WorkPlanDay = {
 }
 
 export type WorkPlan = {
-	groups?: Array<{ name: string; limit?: 'hard' | 'soft'; minutes?: number[] }>
+	groups?: Array<{ name: string; limit?: 'hard' | 'soft'; minutes?: number[]; policies?: ({ limit: PolicyKind; minutes: number; upper?: number; state: string } | null)[] }>
 	start_date?: string
 	as_of: string
 	week: string
@@ -312,7 +317,9 @@ export class CukupServiceClient {
 		const start = dateMs - ((new Date(dateMs).getUTCDay() + 6) % 7) * 86_400_000
 		if (body.groups !== undefined) {
 			if (body.start_date !== new Date(start).toISOString().slice(0, 10) || !Array.isArray(body.groups) ||
-				!body.groups.every(g => isRecord(g) && typeof g.name === 'string' && (g.limit === undefined ? g.minutes === undefined :
+				!body.groups.every(g => isRecord(g) && typeof g.name === 'string' && (g.policies !== undefined ?
+					Array.isArray(g.policies) && g.policies.length === 7 && g.policies.every(p => p === null || isRecord(p) && isPolicy(p.limit) && isMinutes(p.minutes) && typeof p.state === 'string' && (p.limit !== 'range' || isMinutes(p.upper))) :
+					g.limit === undefined ? g.minutes === undefined :
 					(g.limit === 'hard' || g.limit === 'soft') && Array.isArray(g.minutes) && g.minutes.length === 7 && g.minutes.every(isMinutes)))) {
 				throw new ServiceRequestError('protocol', false)
 			}

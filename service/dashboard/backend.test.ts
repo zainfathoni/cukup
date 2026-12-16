@@ -347,7 +347,12 @@ describe('dashboard HTTP contract', () => {
 				for (const view of ['calendar', 'comparison', 'progress']) {
 					const response = await value.app.fetch(request('cukup.dev', `/app/history?track=${track}&range=7&date=2026-08-30&view=${view}&week=2026-08-24&project=Unassigned&executor=unassigned-executor`, { headers: { cookie } }))
 					expect(response.status).toBe(200)
-					const initial = JSON.parse((await response.text()).match(/<script id="dashboard-data"[^>]*>(.*?)<\/script>/)![1]!)
+					const html = await response.text()
+					const initial = JSON.parse(html.match(/<script id="dashboard-data"[^>]*>(.*?)<\/script>/)![1]!)
+					const link = html.match(/href="(\/app\/activity\?[^" ]+)" data-focus-key="page:activity"/)![1]!.replaceAll('&amp;', '&')
+					expect(link).not.toMatch(/Unassigned|unassigned-executor/)
+					const restored = await value.app.fetch(request('cukup.dev', link, { headers: { cookie } }))
+					expect(JSON.parse((await restored.text()).match(/<script id="dashboard-data"[^>]*>(.*?)<\/script>/)![1]!).selection).toEqual(initial.selection)
 					expect(initial.selection).toEqual({ track, projects: ['Unassigned'], executors: ['unassigned-executor'], timeline_date: '2026-08-30', range: { preset: 7 } })
 					expect(initial.navigation).toEqual({ page: 'history', history: { view, week: '2026-08-24' } })
 					expect(initial.report.track).toBe(track)
@@ -663,6 +668,7 @@ describe('dashboard HTTP contract', () => {
 		expect(page).toContain('Amp only.')
 		expect(page).toContain('There is no public signup and no waitlist.')
 		expect(page).toContain('Cukup is open source.')
+		expect(page).toContain('<a class="button" href="https://demo.cukup.dev/">Try the demo</a>')
 		expect(page).toContain('<a href="https://github.com/zainfathoni/cukup">View the source on GitHub</a>')
 		expect(page).toContain('Synthetic example, not real activity.')
 		expect(page).toContain('plus fifteen minutes of grace after it, including automatic turns.')
@@ -701,6 +707,7 @@ describe('dashboard HTTP contract', () => {
 					'/assets/dashboard.css',
 					'https://ampcode.com/',
 					'https://cukup.dev/',
+					'https://demo.cukup.dev/',
 					'https://github.com/zainfathoni/cukup',
 					'https://www.zainfathoni.com/human-attention-is-all-you-need.html',
 				]).toContain(destination)

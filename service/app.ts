@@ -1,7 +1,7 @@
 import { summarizeWork } from './aggregation.ts'
 import { isBearerToken, type OidcVerifier } from './auth.ts'
 import { SERVICE_TIMEZONE } from './config.ts'
-import type { ProjectRules } from './groups.ts'
+import { policyOn, type ProjectRules } from './groups.ts'
 import type { DashboardBackend } from './dashboard/backend.ts'
 import { EXPLAINER_ROUTES } from './dashboard/explainer.ts'
 import { buildTrackSummary, buildWorkPlan } from './dashboard/report-builder.ts'
@@ -185,9 +185,11 @@ async function authenticatedResponse(
 		if (settings) return json({
 			schema_version: 1, track: 'work', timezone: SERVICE_TIMEZONE, as_of: new Date(now()).toISOString(),
 			week: plan.week, start_date: plan.start_date, end_date: plan.end_date,
-			groups: settings.groups.filter(g => !g.archived && g.track === 'work').map(g => ({
-				name: g.name, limit: g.limit, minutes: g.minutes?.map((n, i) => g.dates?.[plan.days[i]!.date] ?? n),
-			})),
+			groups: settings.groups.filter(g => g.track === 'work').map(g => {
+				const policies = plan.days.map(day => policyOn(g, day.date))
+				if (g.periods) return policies.some(Boolean) ? { name: g.name, policies } : undefined
+				return g.archived ? undefined : { name: g.name, limit: g.limit, minutes: g.minutes && policies.map(p => p!.minutes) }
+			}).filter(Boolean),
 		})
 		return json({
 			schema_version: 1,

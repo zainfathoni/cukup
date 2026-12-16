@@ -1,5 +1,6 @@
 import { addDays, startOfZonedDay, targetMinutesFor } from '../aggregation.ts'
 import { SERVICE_TIMEZONE } from '../config.ts'
+import { parseGroups } from '../groups.ts'
 import type { AttributedStoredWorkEvent } from '../types.ts'
 import type { DashboardReportStore } from './report-builder.ts'
 import type { DashboardSelection } from './report.ts'
@@ -8,7 +9,24 @@ import type { DashboardSelection } from './report.ts'
 export const DEMO_DATE = '2026-08-31'
 export const DEMO_NOW = Date.parse(`${DEMO_DATE}T16:00:00.000Z`) // 23:00 Jakarta
 export const DEMO_HISTORY_START = '2026-06-03'
-export const DEMO_WORK_PROJECTS: ReadonlySet<string> = new Set(['paper-kite', 'lantern-garden'])
+const studioStart = '2026-08-17'
+const archive = ['sky-atlas', 'atlas-notes']
+const studio = ['paper-kite', 'lantern-garden']
+
+export function demoGroups(store: DashboardReportStore) {
+	const exceptions = [...store.targetOverrides()]
+	return parseGroups([
+		{ name: 'Atlas', track: 'work', projects: archive, periods: [{
+			start: DEMO_HISTORY_START, end: '2026-08-16', limit: 'minimum', minutes: [480, 480, 480, 480, 480, 0, 0],
+			dates: Object.fromEntries(exceptions.filter(([date]) => date < studioStart)),
+		}] },
+		{ name: 'Studio', track: 'work', projects: studio, periods: [{
+			start: studioStart, limit: 'hard', minutes: [360, 360, 360, 360, 360, 0, 0],
+			dates: Object.fromEntries(exceptions.filter(([date]) => date >= studioStart)),
+		}] },
+		{ name: 'Hobbies', track: 'play', projects: ['pixel-orchard', 'moon-melody'] },
+	], DEMO_DATE)
+}
 
 export function demoInitialSelection(): DashboardSelection {
 	return { track: 'work', projects: [], executors: [], range: { preset: 30 } }
@@ -61,8 +79,9 @@ export function createDemoStore(): DashboardReportStore {
 			: Math.max(60, target + (generousWeek ? 60 : -120) + (index % 5 - 2) * 30)
 		const morning = Math.min(240, workMinutes)
 		const afternoon = workMinutes - morning
-		const firstProject = index % 2 === 0 ? 'paper-kite' : 'lantern-garden'
-		const secondProject = index % 2 === 0 ? 'lantern-garden' : 'paper-kite'
+		const projects = start < Date.parse(`${studioStart}T00:00:00+07:00`) ? archive : studio
+		const firstProject = projects[index % 2]!
+		const secondProject = projects[1 - index % 2]!
 		session(firstProject, 'maple-laptop', start + 8 * 3_600_000, morning)
 		session(secondProject, 'cloud-otter', start + 12.75 * 3_600_000, afternoon)
 		// Nested activity must not inflate the unioned Work total.

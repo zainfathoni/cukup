@@ -7,7 +7,72 @@ import { WorkHoursStore, threadCountingKey } from '../plugin/store.ts'
 import { SyncEngine } from '../plugin/sync.ts'
 import { buildDashboardReport } from './dashboard/report-builder.ts'
 import { createLocalStack } from './fixture.ts'
-import { configuredProjectRules, parseGroups } from './groups.ts'
+import { configuredProjectRules, parseGroups, policyOn } from './groups.ts'
+
+test('closing an open schedule keeps exceptions effective in the replacement', async () => {
+	const stack = createLocalStack()
+	try {
+		const group = { name: 'Studio', track: 'work', projects: ['studio'] }
+		const dates = { '2026-10-01': 0, '2026-10-02': 240 }
+		const first = { start: '2026-09-01', limit: 'minimum', minutes: Array(7).fill(480), dates }
+		stack.serviceStore.seedGroups(parseGroups([{ ...group, periods: [first] }]))
+		const closed = { ...first, end: '2026-09-30' }
+		const save = (periods: unknown[]) => stack.serviceStore.saveGroup({ revision: 1, index: 0, group: { ...group, periods } })
+		expect(save([closed]).status).toBe(400)
+		expect(save([closed, { ...first, start: '2026-10-01', dates: { '2026-10-01': 0 } }]).status).toBe(400)
+		expect(save([closed, { ...first, start: '2026-10-01' }]).status).toBe(200)
+		const saved = stack.serviceStore.groupSettings()!.groups[0]!
+		expect(policyOn(saved, '2026-10-01')?.state).toBe('Day off')
+		expect(policyOn(saved, '2026-10-02')?.minutes).toBe(240)
+	} finally { await stack.close() }
+})
+
+test('legacy Play targets stay readable and inactive across unrelated saves', async () => {
+	const stack = createLocalStack()
+	try {
+		const settings = parseGroups([{ name: 'Play', track: 'play', projects: ['game'] }])
+		const minutes = Array(7).fill(60)
+		settings.groups[0]!.periods = [
+			{ start: '2026-01-01', end: '2026-01-31', limit: 'range', minutes, upper: Array(7).fill(120) },
+			{ start: '2026-02-01', limit: 'minimum', minutes },
+		]
+		const store = stack.serviceStore
+		store.seedGroups(settings)
+		expect(policyOn(store.groupSettings()!.groups[0]!, '2026-10-01')).toBeUndefined()
+		expect(store.saveGroup({ revision: 1, index: 1, group: { name: 'Work', projects: [], track: 'work' } }).status).toBe(200)
+		expect(store.groupSettings()!.groups[0]!.periods).toEqual(settings.groups[0]!.periods)
+		const group = store.groupSettings()!.groups[0]!
+		group.periods![0] = { start: '2026-01-01', end: '2026-01-31', limit: 'soft', minutes }
+		expect(store.saveGroup({ revision: 2, index: 0, group }, true).status).toBe(200)
+		group.periods![1]!.minutes = Array(7).fill(30)
+		expect(store.saveGroup({ revision: 3, index: 0, group }, true).status).toBe(400)
+		group.periods![1]!.limit = 'hard'
+		expect(store.saveGroup({ revision: 3, index: 0, group }, true).status).toBe(200)
+	} finally { await stack.close() }
+})
+
+test('dated commitments survive editor changes and report past days off to Amp', async () => {
+	const stack = createLocalStack()
+	const { serviceStore, client, token } = stack
+	try {
+		const group = { name: 'Studio', track: 'work', projects: ['studio'] }
+		const period = { start: '2025-09-01', end: '2025-09-03', limit: 'minimum', minutes: [480,480,480,480,480,0,0], dates: { '2025-09-02': 0 } }
+		serviceStore.seedGroups(parseGroups([{ ...group, periods: [period] }]))
+		expect(serviceStore.saveGroup({ index: 0, revision: 1, group }).status).toBe(400)
+		const later = { ...period, start: '2025-10-01', end: '2025-10-31', dates: {} }
+		const save = (periods: unknown[]) => serviceStore.saveGroup({ index: 0, revision: 1, group: { ...group, periods } })
+		expect(save([later]).status).toBe(400)
+		expect(save([{ ...period, dates: {} }, later]).status).toBe(400)
+		expect(save([period, later]).status).toBe(200)
+		for (const limit of ['minimum', 'range']) {
+			expect(() => parseGroups([{ ...group, track: 'play', periods: [{ ...period, limit }] }])).toThrow('Play')
+		}
+		const plan = await readWorkPlan({ client, tokenProvider: { getToken: async () => token }, date: period.start })
+		expect(plan).toContain('minimum 8h 00m · Day off · minimum 8h 00m · No commitment')
+		expect(parseGroups([{ ...group, periods: [period] }], period.end).groups[0]!.archived).toBe(false)
+		expect(parseGroups([{ ...group, periods: [period] }], '2025-09-04').groups[0]!.archived).toBe(true)
+	} finally { await stack.close() }
+})
 
 test('group changes reach Amp status without resetting time or applying a legacy goal', async () => {
 	const stack = createLocalStack()

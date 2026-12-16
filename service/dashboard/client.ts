@@ -32,6 +32,7 @@ class DomDashboardView implements DashboardView {
 
 	constructor(private readonly root: HTMLElement, initial: InitialData) {
 		this.navigation = initial.navigation
+		this.navigation.history.refs = initial.report.filter_refs
 		this.lastRender = [initial.report, initial.selection, false, false]
 		this.announcements = document.createElement('div')
 		this.announcements.className = 'sr-only'
@@ -47,6 +48,7 @@ class DomDashboardView implements DashboardView {
 		filtersDisabled: boolean,
 	): void {
 		this.lastRender = [report, selection, refreshing, filtersDisabled]
+		this.navigation.history.refs = report.filter_refs
 		if (document.activeElement instanceof HTMLElement && this.root.contains(document.activeElement)) {
 			this.lastFocused = document.activeElement.dataset.focusKey
 		}
@@ -66,6 +68,7 @@ class DomDashboardView implements DashboardView {
 		const next = navigationFromUrl(url)
 		const [, selection] = this.lastRender
 		if (!next || url.origin !== location.origin) return false
+		next.history.refs = this.lastRender[0].filter_refs
 		// A day link or an older history entry can require different report data.
 		const target = url.pathname + url.search
 		if (target !== dashboardUrl(next.page, selection, next.history)) return false
@@ -85,7 +88,7 @@ class DomDashboardView implements DashboardView {
 	}
 
 	showHistory(view: HistorySelection['view'], week = this.navigation.history.week): void {
-		this.navigation.history = { view, ...(week === undefined ? {} : { week }) }
+		this.navigation.history = { ...this.navigation.history, view, week }
 		this.render(...this.lastRender)
 		this.announce(`${this.root.querySelector('#trend-title')?.textContent ?? 'History'} shown${week ? `, week of ${week}` : ''}.`)
 	}
@@ -167,7 +170,7 @@ export function startDashboard(
 	root.addEventListener('click', (event) => {
 		const link = event.target instanceof Element ? event.target.closest('a') : null
 		if (link instanceof HTMLAnchorElement) {
-			if (link.target || link.hash || link.hasAttribute('download') || event.defaultPrevented) return
+			if (!link.hasAttribute('href') || link.target || link.hash || link.hasAttribute('download') || event.defaultPrevented) return
 			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
 			if (controller.canReuseReport() && view.showPage(new URL(link.href), true)) event.preventDefault()
 			return
@@ -195,6 +198,20 @@ export function startDashboard(
 }
 
 if (typeof document !== 'undefined') {
+	const track = document.querySelector<HTMLSelectElement>('.group-editor select[name=track]')
+	const policy = document.querySelector<HTMLSelectElement>('.group-editor select[name=limit]')
+	if (track && policy) {
+		const updatePolicies = () => {
+			const play = track.value === 'play'
+			for (const option of policy.querySelectorAll<HTMLOptionElement>('option[value=minimum], option[value=range]')) {
+				option.hidden = option.disabled = play
+				if (play && option.selected) policy.value = ''
+			}
+			policy.closest('form')!.querySelector('details')!.hidden = play
+		}
+		track.addEventListener('change', updatePolicies)
+		updatePolicies()
+	}
 	const root = document.querySelector<HTMLElement>('#dashboard-app')
 	const data = document.querySelector<HTMLScriptElement>('#dashboard-data')
 	if (root && data?.textContent) startDashboard(root, JSON.parse(data.textContent) as InitialData)
