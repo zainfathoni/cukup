@@ -663,6 +663,7 @@ describe('dashboard HTTP contract', () => {
 		expect(page).toContain('Amp only.')
 		expect(page).toContain('There is no public signup and no waitlist.')
 		expect(page).toContain('Cukup is open source.')
+		expect(page).toContain('<a class="button" href="https://demo.cukup.dev/">Try the demo</a>')
 		expect(page).toContain('<a href="https://github.com/zainfathoni/cukup">View the source on GitHub</a>')
 		expect(page).toContain('Synthetic example, not real activity.')
 		expect(page).toContain('plus fifteen minutes of grace after it, including automatic turns.')
@@ -701,6 +702,7 @@ describe('dashboard HTTP contract', () => {
 					'/assets/dashboard.css',
 					'https://ampcode.com/',
 					'https://cukup.dev/',
+					'https://demo.cukup.dev/',
 					'https://github.com/zainfathoni/cukup',
 					'https://www.zainfathoni.com/human-attention-is-all-you-need.html',
 				]).toContain(destination)
