@@ -98,7 +98,11 @@ export async function readWorkPlan(input: {
 	if (!plan) return `UNKNOWN · This Cukup service cannot read Work plans yet. Update the service to add GET /v1/work-plan. ${unchanged}`
 	if (plan.groups) return [
 		`AUTHORITATIVE · Work limits ${plan.week} from ${plan.start_date}, Monday through Sunday in Asia/Jakarta · as_of ${plan.as_of}`,
-		...plan.groups.map(g => `${g.name}: ${g.minutes ? `${g.limit} · ${g.minutes.map(n => n ? formatMinutes(n) : 'Off').join(' · ')}` : 'No limit'}`),
+		...plan.groups.map(g => {
+			if (g.policies) return `${g.name}: ` + g.policies.map(p => !p ? 'No commitment' : p.state !== 'Scheduled' ? p.state :
+				`${p.limit} ${formatMinutes(p.minutes)}${p.upper === undefined ? '' : ` to ${formatMinutes(p.upper)}`}`).join(' · ')
+			return `${g.name}: ${g.minutes ? `${g.limit} · ${g.minutes.map(n => n ? formatMinutes(n) : 'Off').join(' · ')}` : 'No limit'}`
+		}),
 		'Use work_hours_groups to change a schedule. ' + unchanged,
 	].join('\n')
 	const total = plan.days.reduce((sum, day) => sum + day.target_minutes, 0)
@@ -124,6 +128,7 @@ function groupLines(groups: TrackSummary['groups']): string[] {
 	return (groups ?? []).map(group => {
 		const usage = (minutes: number, limit?: number) => {
 			if (limit === undefined) return formatMinutes(minutes)
+			if (group.limit === 'minimum' || group.limit === 'range') return `${formatMinutes(minutes)} · target ${formatMinutes(limit)}`
 			const alert = minutes > limit ? ` · ${group.limit === 'hard' ? 'WARNING' : 'Reminder'}: ${formatMinutes(minutes - limit)} over the limit` : ''
 			return `${formatMinutes(minutes)} / ${formatMinutes(limit)}${alert}`
 		}

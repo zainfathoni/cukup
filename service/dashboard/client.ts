@@ -85,7 +85,7 @@ class DomDashboardView implements DashboardView {
 	}
 
 	showHistory(view: HistorySelection['view'], week = this.navigation.history.week): void {
-		this.navigation.history = { view, ...(week === undefined ? {} : { week }) }
+		this.navigation.history = { ...this.navigation.history, view, week }
 		this.render(...this.lastRender)
 		this.announce(`${this.root.querySelector('#trend-title')?.textContent ?? 'History'} shown${week ? `, week of ${week}` : ''}.`)
 	}

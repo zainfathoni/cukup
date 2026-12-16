@@ -9,6 +9,21 @@ import { buildDashboardReport } from './dashboard/report-builder.ts'
 import { createLocalStack } from './fixture.ts'
 import { configuredProjectRules, parseGroups } from './groups.ts'
 
+test('dated commitments survive editor changes and report past days off to Amp', async () => {
+	const stack = createLocalStack()
+	const { serviceStore, client, token } = stack
+	try {
+		const group = { name: 'Studio', track: 'work', projects: ['studio'] }
+		const period = { start: '2025-09-01', end: '2025-09-03', limit: 'minimum', minutes: [480,480,480,480,480,0,0], dates: { '2025-09-02': 0 } }
+		serviceStore.seedGroups(parseGroups([{ ...group, periods: [period] }]))
+		expect(serviceStore.saveGroup({ index: 0, revision: 1, group }).status).toBe(400)
+		const plan = await readWorkPlan({ client, tokenProvider: { getToken: async () => token }, date: period.start })
+		expect(plan).toContain('minimum 8h 00m · Day off · minimum 8h 00m · No commitment')
+		expect(parseGroups([{ ...group, periods: [period] }], period.end).groups[0]!.archived).toBe(false)
+		expect(parseGroups([{ ...group, periods: [period] }], '2025-09-04').groups[0]!.archived).toBe(true)
+	} finally { await stack.close() }
+})
+
 test('group changes reach Amp status without resetting time or applying a legacy goal', async () => {
 	const stack = createLocalStack()
 	const { client, pluginStore, serviceStore, sync, token, nowMs } = stack

@@ -1,5 +1,6 @@
 import type { GroupColor } from '../group-colors.ts'
-import type { PlayDefaults } from '../groups.ts'
+import type { Commitment, PlayDefaults } from '../groups.ts'
+import type { allocateDays } from './allocation.ts'
 
 export type Panel<T> =
 	| { state: 'ready'; data: T }
@@ -23,7 +24,7 @@ export type LimitPeriod = {
 	difference_minutes: number
 }
 
-export function withPlayAllowance(minutes: number, workTarget: number, days: 1 | 7, defaults: PlayDefaults): LimitPeriod {
+export function withPlayAllowance(minutes: number, workTarget: number, days: number, defaults: PlayDefaults): LimitPeriod {
 	const softLimit = workTarget + days * defaults.soft
 	const upperLimit = workTarget + days * defaults.upper
 	return {
@@ -103,6 +104,7 @@ export type DayBreakdown = {
  * overlap and must not be added.
  */
 export type DayDetail = {
+	allocation?: ReturnType<typeof allocateDays>[number]
 	date: string
 	period: ActivityPeriod
 	interval_count: number
@@ -113,6 +115,7 @@ export type DayDetail = {
 }
 
 export type Trend = {
+	first_project_date?: string
 	start_date: string
 	end_date: string
 	series: TrendSeries[]
@@ -134,12 +137,13 @@ export type ExecutorSummary = {
 }
 
 export type GroupReport = {
+	periods?: Pick<Commitment, 'start' | 'end'>[]
 	name: string
 	color?: GroupColor
 	projects: string[]
 	track: 'work' | 'play'
 	archived: boolean
-	limit?: 'hard' | 'soft'
+	limit?: Commitment['limit']
 	today: number
 	week: number
 	range: number
@@ -147,7 +151,7 @@ export type GroupReport = {
 	end_date: string
 	today_limit?: number
 	week_limit?: number
-	schedule: Array<{ date: string; minutes: number }>
+	schedule: Array<{ date: string; minutes: number; state?: string; upper?: number; limit?: Commitment['limit'] }>
 }
 
 export type DashboardReport = {

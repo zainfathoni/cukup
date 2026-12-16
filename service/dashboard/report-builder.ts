@@ -12,7 +12,8 @@ import {
 } from '../aggregation.ts'
 import { SERVICE_TIMEZONE } from '../config.ts'
 import { defaultGroupColor } from '../group-colors.ts'
-import { defaultPlayMinutes, projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
+import { defaultPlayMinutes, policyOn, projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
+import { allocateDays } from './allocation.ts'
 import type { AttributedStoredWorkEvent, StoredWorkEvent } from '../types.ts'
 import { withPlayAllowance } from './report.ts'
 import type {
@@ -200,9 +201,15 @@ export function buildDashboardReport(
 		timeline: buildPanel('Activity timeline is unavailable.', () =>
 			buildTimeline(intervals(), selection, nowMs, groups ?? targets()),
 		),
-		trend: buildPanel('Activity trend is unavailable.', () =>
-			buildTrend(intervals(), selection, nowMs, groups ?? targets()),
-		),
+		trend: buildPanel('Activity trend is unavailable.', () => {
+			const allTracks = groups && track !== 'all' ? currentIntervals(sessions(), nowMs, 'all', groups) : intervals()
+			const trend = buildTrend(intervals(), selection, nowMs, groups ?? targets(), allTracks)
+			if (groups) {
+				const first = sessions().reduce((ms, s) => s.slug ? Math.min(ms, s.startMs) : ms, Infinity)
+				if (Number.isFinite(first)) trend.first_project_date = civilDateString(localDateAt(first, SERVICE_TIMEZONE))
+			}
+			return trend
+		}),
 		executors: buildPanel('Executor details are unavailable.', () =>
 			snapshot?.executors ?? buildExecutors(store.attributedEvents(), store.listBearerMetadata()),
 		),
@@ -231,18 +238,26 @@ function buildGroupReports(
 	}
 	return rules.groups.map((group, index) => {
 		const union = unionIntervals(intervals.get(group.name) ?? [])
-		const [daily, weekly, history] = bounds.map(bound => dayStatistics(union, [bound])[0]!.minutes)
-		const schedule = group.archived || !group.minutes ? [] : week.map((date, i) => ({
-			date, minutes: group.dates?.[date] ?? group.minutes![i]!,
-		}))
+		const [daily, weekly, history] = bounds.map(bound => dayStatistics(union, [bound])[0]!)
+		const schedule = week.flatMap(date => {
+			const policy = policyOn(group, date)
+			return policy ? [{ date, ...policy }] : []
+		})
+		const current = schedule.find(day => day.date === civilDateString(today))
 		const weekLimit = schedule.reduce((total, day) => total + day.minutes, 0)
+		const committedWeek = group.periods && current && schedule.length < 7 ? totalMinutes(schedule.flatMap(day => {
+			const date = parseCivilDate(day.date)!
+			return clipAttributedIntervals(union, startOfZonedDay(date, SERVICE_TIMEZONE), startOfZonedDay(addDays(date, 1), SERVICE_TIMEZONE))
+		})) : weekly!.minutes
 		return {
 			name: group.name, projects: group.projects, track: group.track, archived: !!group.archived,
+			periods: group.periods?.map(({ start, end }) => ({ start, end })),
 			color: group.color ?? defaultGroupColor(index),
-			today: daily!, week: weekly!, range: history!, schedule,
+			today: daily!.minutes, week: committedWeek, range: Math.round(history!.milliseconds / 60_000), schedule,
 			start_date: civilDateString(range.start), end_date: civilDateString(range.end),
-			...(schedule.length && {
-				limit: group.limit, today_limit: schedule[mondayOffset(today)]!.minutes, week_limit: weekLimit,
+			...(current && {
+				limit: current.limit, today_limit: current.minutes,
+				week_limit: schedule.every(day => day.limit === current.limit) ? weekLimit : undefined,
 			}),
 		}
 	})
@@ -263,7 +278,7 @@ export function buildTrackSummary(
 		const groups = buildGroupReports(all, workProjects, { range: { preset: 7 }, projects: [], executors: [] }, nowMs)
 		return {
 			...summarizeIntervals(unionIntervals(selected), track, nowMs, undefined, includeTimeline),
-			groups: groups.filter(group => !group.archived && (track === 'all' || group.track === track)),
+			groups: groups.filter(group => (group.periods ? group.today_limit !== undefined : !group.archived) && (track === 'all' || group.track === track)),
 		}
 	}
 	const intervals = track === 'all'
@@ -341,7 +356,7 @@ function dailyActivity(intervals: readonly Interval[], startMs: number): string 
 
 type PeriodRules = ReadonlyMap<string, number> | ProjectGroups | undefined
 
-/** Legacy Work uses a minimum goal. Group schedules are upper bounds. */
+/** Unlike limits, minimum goals cannot be offset by unrelated capacity. */
 export function trackPeriod(
 	track: Track,
 	minutes: number,
@@ -352,21 +367,29 @@ export function trackPeriod(
 ): ActivityPeriod {
 	if (!overrides) return { status: 'ACTIVITY', worked_minutes: minutes, target_minutes: 0 }
 	if ('groups' in overrides) {
-		const active = overrides.groups.filter(group => !group.archived && group.minutes && (track === 'all' || group.track === track))
+		const active = overrides.groups.filter(group => track === 'all' || group.track === track)
 		const selected = projects.length ? active.filter(group => group.projects.some(slug => projects.includes(slug))) : active
+		const includesPlay = track !== 'work' && (!projects.length || projects.some(slug => projectTrack(slug, overrides) === 'play'))
+		const kinds = new Set<string>()
+		let defaultDays = 0
 		let limit = 0
 		for (let offset = 0; offset < days; offset++) {
-			const day = addDays(date, offset)
-			const key = civilDateString(day)
-			const weekday = mondayOffset(day)
-			for (const group of selected) limit += group.dates?.[key] ?? group.minutes![weekday]!
+			const key = civilDateString(addDays(date, offset))
+			for (const group of selected) {
+				const p = policyOn(group, key)
+				if (!p) continue
+				kinds.add(p.limit === 'hard' || p.limit === 'soft' ? 'limit' : p.limit)
+				limit += p.minutes
+			}
+			if (includesPlay && !active.some(g => g.track === 'play' && policyOn(g, key))) {
+				defaultDays++
+				kinds.add('limit')
+			}
 		}
-		const includesPlay = track !== 'work' && (!projects.length || projects.some(slug => projectTrack(slug, overrides) === 'play'))
-		if (includesPlay && !active.some(group => group.track === 'play')) {
-			return withPlayAllowance(minutes, limit, days, overrides.play_defaults)
-		}
-		return selected.length ? { status: 'LIMIT', worked_minutes: minutes, target_minutes: limit }
-			: { status: 'ACTIVITY', worked_minutes: minutes, target_minutes: 0 }
+		if (kinds.size !== 1 || kinds.has('range')) return { status: 'ACTIVITY', worked_minutes: minutes, target_minutes: 0 }
+		if (kinds.has('minimum')) return periodStatus(minutes * 60_000, limit * 60_000)
+		if (defaultDays) return withPlayAllowance(minutes, limit, defaultDays, overrides.play_defaults)
+		return { status: 'LIMIT', worked_minutes: minutes, target_minutes: limit }
 	}
 	let workTarget = 0
 	if (track !== 'play') {
@@ -452,18 +475,17 @@ function buildTimeline(
 	}
 }
 
-function clipAttributedIntervals(
-	intervals: readonly AttributedInterval[],
+function clipAttributedIntervals<T extends Interval>(
+	intervals: readonly T[],
 	startMs: number,
 	endMs: number,
-): AttributedInterval[] {
+): T[] {
 	return intervals
 		.filter((interval) => interval.endMs > startMs && interval.startMs < endMs)
 		.map((interval) => ({
+			...interval,
 			startMs: Math.max(interval.startMs, startMs),
 			endMs: Math.min(interval.endMs, endMs),
-			project: interval.project,
-			executor: interval.executor,
 		}))
 		.filter((interval) => interval.endMs > interval.startMs)
 }
@@ -541,6 +563,7 @@ function buildTrend(
 	selection: DashboardSelection,
 	nowMs: number,
 	targetOverrides: PeriodRules,
+	allTracks: readonly AttributedInterval[],
 ): Trend {
 	const range = trendRange(selection, nowMs)
 	// Weekly totals include the full first and last weeks, even for a partial date range.
@@ -613,7 +636,7 @@ function buildTrend(
 		start_date: civilDateString(range.start),
 		end_date: civilDateString(range.end),
 		series,
-		days: buildDayDetails(intervals, dates, days, targetOverrides, selection.track),
+		days: buildDayDetails(intervals, dates, days, targetOverrides, allTracks.filter(s => s.endMs > startMs && s.startMs < endMs), selection.track),
 		weeks: weekStarts.map((date, index) => {
 			let cumulativeMs = 0
 			return {
@@ -670,14 +693,18 @@ function buildDayDetails(
 	dates: readonly CivilDate[],
 	days: readonly Interval[],
 	targetOverrides: PeriodRules,
+	allTracks: readonly AttributedInterval[],
 	track: Track = 'all',
 ): DayDetail[] {
 	const overall = dayStatistics(unionIntervals(intervals), days)
 	const projects = breakdownByDay(intervals, days, (interval) => interval.project)
 	const executors = breakdownByDay(intervals, days, (interval) => interval.executor)
+	const allocation = targetOverrides && 'groups' in targetOverrides
+		? allocateDays(allTracks, days, dates.map(civilDateString), targetOverrides, track) : undefined
 	return dates.map((date, index) => {
 		const statistics = overall[index]!
 		return {
+			allocation: allocation?.[index],
 			date: civilDateString(date),
 			period: trackPeriod(track, statistics.minutes, date, targetOverrides),
 			interval_count: statistics.count,

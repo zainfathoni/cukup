@@ -205,6 +205,39 @@ describe('dashboard selection validation', () => {
 })
 
 describe('project groups', () => {
+	test('Work and All show the same group overlap even when Play is hidden', () => {
+		const { store } = fixture()
+		const rules = parseGroups([{ name: 'Studio', track: 'work', projects: ['alpha'],
+			periods: [{ start: '2026-08-31', limit: 'minimum', minutes: Array(7).fill(90) }] }])
+		for (const track of ['work', 'all'] as const) {
+			const selection = { track, projects: [], executors: [], range: { preset: 7 as const } }
+			const report = buildDashboardReport(store, selection, now, rules)
+			if (report.trend.state !== 'ready') throw Error('Missing History')
+			const row = report.trend.data.days.at(-1)!.allocation![0]!
+			expect(row).toMatchObject({ ms: 105 * minute, overlap: 45 * minute, allocated: 82.5 * minute,
+				projects: { alpha: { ms: 105 * minute, shared: 45 * minute } } })
+			const html = renderDashboardContent(report, selection, false, false, { page: 'history', history: { view: 'calendar', group: 'Studio' } })
+			expect(html).toContain('1h 45m including 45m shared')
+			expect(html).toContain('fill="url(#shared-time)"')
+			expect(html).toContain('1h 23m estimated')
+		}
+	})
+	test('History uses inclusive commitments and counts shared time once', () => {
+		const { store } = fixture()
+		const minutes = Array(7).fill(480)
+		const first = { start: '2026-08-31', end: '2026-09-02', limit: 'minimum', minutes, dates: { '2026-09-01': 0 } }
+		const old = { name: 'Old', track: 'work', projects: ['alpha'], archived: true, periods: [first] }
+		expect(() => parseGroups([{ ...old, periods: [first, { ...first, start: first.end }] }])).toThrow()
+		const rules = parseGroups([old, { name: 'New', track: 'work', projects: ['beta'], periods: [{ start: '2026-09-03', limit: 'hard', minutes }] }])
+		const report = buildDashboardReport(store, { track: 'work', projects: [], executors: [], range: { preset: 'custom', start_date: '2026-08-31', end_date: '2026-09-03' } }, now, rules)
+		if (report.trend.state !== 'ready') throw Error('Missing History')
+		const { days, weeks } = report.trend.data
+		expect(days.map(d => d.period.target_minutes)).toEqual([480, 0, 480, 480])
+		expect(weeks[0]!.period.status).toBe('ACTIVITY')
+		expect(days[0]!.allocation?.map(a => [a.name, a.ms, a.share])).toEqual([['Old', 105 * minute, 82.5 * minute], ['New', 45 * minute, 22.5 * minute]])
+		expect(days[1]!.allocation?.[0]?.policy?.state).toBe('Day off')
+		expect(days[3]!.allocation?.[0]?.policy).toBeUndefined()
+	})
 	const selection: DashboardSelection = { projects: [], executors: [], range: { preset: 7 } }
 	test('Activity counts each selected group once across the selected ISO week', () => {
 		const rules = parseGroups([

@@ -8,7 +8,14 @@ export const dashboardPages = {
 } as const
 
 export type DashboardPage = keyof typeof dashboardPages
-export type HistorySelection = { view: 'calendar' | 'comparison' | 'progress'; week?: string }
+export type HistorySelection = {
+	view: 'calendar' | 'comparison' | 'progress'
+	week?: string
+	group?: string
+	step?: 'day' | 'week' | 'month'
+	percent?: boolean
+	scheduled?: boolean
+}
 export type DashboardNavigation = { page: DashboardPage; history: HistorySelection }
 
 export function navigationFromUrl(url: URL): DashboardNavigation | undefined {
@@ -16,9 +23,15 @@ export function navigationFromUrl(url: URL): DashboardNavigation | undefined {
 	if (!page) return undefined
 	const view = url.searchParams.get('view')
 	const week = url.searchParams.get('week')
+	const group = url.searchParams.get('group')
+	const step = url.searchParams.get('step')
 	return {
 		page,
 		history: {
+			...(group && { group }),
+			...(step === 'day' || step === 'week' || step === 'month' ? { step } : {}),
+			...(url.searchParams.has('percent') && { percent: true }),
+			...(url.searchParams.has('scheduled') && { scheduled: true }),
 			view: view === 'comparison' || view === 'progress' ? view : 'calendar',
 			...(week && /^\d{4}-\d{2}-\d{2}$/.test(week) && Number.isFinite(Date.parse(`${week}T00:00:00Z`)) ? { week } : {}),
 		},
@@ -54,6 +67,10 @@ export function dashboardUrl(page: DashboardPage, selection: DashboardSelection,
 	for (const executor of selection.executors) params.append('executor', executor)
 	if (history.view !== 'calendar') params.set('view', history.view)
 	if (history.week !== undefined) params.set('week', history.week)
+	if (history.group) params.set('group', history.group)
+	if (history.step) params.set('step', history.step)
+	if (history.percent) params.set('percent', '1')
+	if (history.scheduled) params.set('scheduled', '1')
 	return `${dashboardPages[page].path}?${params}`
 }
 
