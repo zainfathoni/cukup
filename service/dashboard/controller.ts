@@ -1,5 +1,6 @@
 import {
 	effectiveTimelineDate,
+	maxFilterValues,
 	reportTimelineDate,
 	sameIsoWeek,
 	type DashboardReport,
@@ -160,6 +161,11 @@ export class DashboardController {
 		for (const item of changes) {
 			if (checked) values.add(item)
 			else values.delete(item)
+		}
+		if (values.size > maxFilterValues) {
+			this.view.render(this.report, this.selection, this.refreshing, this.filtersBlocked)
+			this.view.announce(`Select no more than ${maxFilterValues} ${kind}.`)
+			return
 		}
 		this.selection = { ...this.selection, [kind]: [...values] }
 		await this.refresh()

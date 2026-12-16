@@ -1,4 +1,4 @@
-import { sameIsoWeek, type DashboardReport, type DashboardSelection } from './report.ts'
+import { maxFilterValues, sameIsoWeek, type DashboardReport, type DashboardSelection } from './report.ts'
 
 export const dashboardPages = {
 	overview: { path: '/app', label: 'Overview', description: 'Today and this week, at a glance.' },
@@ -77,6 +77,12 @@ export function dashboardUrl(page: DashboardPage, selection: DashboardSelection,
 	if (history.percent) params.set('percent', '1')
 	if (history.scheduled) params.set('scheduled', '1')
 	return `${dashboardPages[page].path}?${params}`
+}
+
+export function groupDayLink(selection: DashboardSelection, date: string, projects: string[], history: HistorySelection) {
+	if (projects.length > maxFilterValues) return { note: ` · Activity accepts up to ${maxFilterValues} projects. Select fewer projects in Activity.` }
+	if (!projects.length) return { note: '' }
+	return { note: '', url: dashboardUrl('activity', { ...selection, timeline_date: date, projects, executors: [] }, history) }
 }
 
 export function activityUrl(selection: DashboardSelection, date: string, currentDate: string, history: HistorySelection): string {

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 import { dirname, join } from 'node:path'
 import { configuredWorkProjects, isCanonicalProjectSlug, SERVICE_TIMEZONE } from './config.ts'
 import { groupColors, type GroupColor } from './group-colors.ts'
@@ -70,7 +71,7 @@ export function validPlayDefaults(value: unknown): value is PlayDefaults {
 
 const jakartaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: SERVICE_TIMEZONE })
 
-export function parseGroups(input: unknown, today = jakartaDate.format(Date.now()), saved?: { editedIndex?: number }): ProjectGroups {
+export function parseGroups(input: unknown, today = jakartaDate.format(Date.now()), saved?: 'load' | readonly ProjectGroup[]): ProjectGroups {
 	if (!Array.isArray(input)) throw new Error('groups.json must contain an array')
 	const names = new Set<string>()
 	const byProject = new Map<string, ProjectGroup>()
@@ -112,8 +113,11 @@ export function parseGroups(input: unknown, today = jakartaDate.format(Date.now(
 					throw new Error(`${location}: enter ordered, non-overlapping dates.`)
 				}
 				last = p.end ?? '9999-12-31'
-				if ((!saved || saved.editedIndex === index) && group.track === 'play' && (p.limit === 'minimum' || p.limit === 'range')) {
-					throw new Error(`${location}: Play is optional. Choose a soft or hard limit.`)
+				if (saved !== 'load' && group.track === 'play' && (p.limit === 'minimum' || p.limit === 'range')) {
+					const original = saved?.[index]
+					if (original?.track !== 'play' || !original.periods?.some(old => isDeepStrictEqual(old, p))) {
+						throw new Error(`${location}: Play is optional. Choose a soft or hard limit.`)
+					}
 				}
 				if (!['minimum', 'range', 'hard', 'soft'].includes(p.limit) || !Array.isArray(p.minutes) || p.minutes.length !== 7 || !p.minutes.every(validMinutes) ||
 					(p.limit === 'range' ? !Array.isArray(p.upper) || p.upper.length !== 7 || !p.upper.every((n: number, i: number) => validMinutes(n) && n >= p.minutes[i]) : p.upper !== undefined)) {

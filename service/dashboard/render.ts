@@ -13,7 +13,7 @@ import type {
 	Trend,
 } from './report.ts'
 import { effectiveTimelineDate, isoWeekStart, reportTimelineDate, sameIsoWeek } from './report.ts'
-import { activityUrl, dashboardPages, dashboardUrl, type DashboardNavigation, type DashboardPage, type HistorySelection } from './navigation.ts'
+import { activityUrl, dashboardPages, dashboardUrl, groupDayLink, type DashboardNavigation, type DashboardPage, type HistorySelection } from './navigation.ts'
 import { retrospective } from './retrospective.ts'
 
 const chartWidth = 960
@@ -620,9 +620,9 @@ function renderHeatmap(days: readonly DayDetail[], timezone: string, selectedDat
 			const selected = day.date === selectedDate
 			const inSelectedWeek = selectedWeek !== undefined && isoWeekStart(day.date) === selectedWeek
 			if (row) {
-				const label = `${day.date} · ${row.policy?.state ?? 'Outside commitment'} · ${excluded ? 'Excluded' : formatMinutes(minutes)}`
-				const url = dashboardUrl('activity', { ...selection, projects: Object.keys(row.projects), executors: [], timeline_date: day.date }, history)
-				const action = excluded || !row.ms ? 'role="img"' : `href="${escapeHtml(url)}"`
+				const { url, note } = groupDayLink(selection, day.date, excluded ? [] : Object.keys(row.projects), history)
+				const label = `${day.date} · ${row.policy?.state ?? 'Outside commitment'} · ${excluded ? 'Excluded' : formatMinutes(minutes)}${note}`
+				const action = url ? `href="${escapeHtml(url)}"` : 'role="img"'
 				return `<li><a class="heat-cell heat-${level}${inSelectedWeek ? ' heat-selected-week' : ''}" ${action} aria-label="${label}"></a><div class="heat-tip${anchor}" aria-hidden="true">${label}</div></li>`
 			}
 			return `<li><a class="heat-cell heat-${level}${inSelectedWeek ? ' heat-selected-week' : ''}${selected ? ' heat-selected' : ''}" data-timeline-date="${escapeHtml(day.date)}" data-focus-key="timeline:${escapeHtml(day.date)}" href="${escapeHtml(activityUrl(selection, day.date, selectedDate, history))}" aria-label="Inspect ${escapeHtml(formatCivilDay(day.date))} in the activity timeline"></a><div class="heat-tip status-${periodPresentation(day.period).tone}${anchor}" aria-hidden="true">${dayCard(day, timezone)}</div></li>`

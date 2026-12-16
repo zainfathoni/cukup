@@ -31,12 +31,23 @@ test('legacy Play targets stay readable and inactive across unrelated saves', as
 	const stack = createLocalStack()
 	try {
 		const settings = parseGroups([{ name: 'Play', track: 'play', projects: ['game'] }])
-		settings.groups[0]!.periods = [{ start: '2026-01-01', limit: 'minimum', minutes: Array(7).fill(60) }]
+		const minutes = Array(7).fill(60)
+		settings.groups[0]!.periods = [
+			{ start: '2026-01-01', end: '2026-01-31', limit: 'range', minutes, upper: Array(7).fill(120) },
+			{ start: '2026-02-01', limit: 'minimum', minutes },
+		]
 		const store = stack.serviceStore
 		store.seedGroups(settings)
 		expect(policyOn(store.groupSettings()!.groups[0]!, '2026-10-01')).toBeUndefined()
 		expect(store.saveGroup({ revision: 1, index: 1, group: { name: 'Work', projects: [], track: 'work' } }).status).toBe(200)
 		expect(store.groupSettings()!.groups[0]!.periods).toEqual(settings.groups[0]!.periods)
+		const group = store.groupSettings()!.groups[0]!
+		group.periods![0] = { start: '2026-01-01', end: '2026-01-31', limit: 'soft', minutes }
+		expect(store.saveGroup({ revision: 2, index: 0, group }, true).status).toBe(200)
+		group.periods![1]!.minutes = Array(7).fill(30)
+		expect(store.saveGroup({ revision: 3, index: 0, group }, true).status).toBe(400)
+		group.periods![1]!.limit = 'hard'
+		expect(store.saveGroup({ revision: 3, index: 0, group }, true).status).toBe(200)
 	} finally { await stack.close() }
 })
 

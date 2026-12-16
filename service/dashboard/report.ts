@@ -2,6 +2,8 @@ import type { GroupColor } from '../group-colors.ts'
 import type { Commitment, PlayDefaults } from '../groups.ts'
 import type { allocateDays } from './allocation.ts'
 
+export const maxFilterValues = 100
+
 export type Panel<T> =
 	| { state: 'ready'; data: T }
 	| { state: 'stale'; data: T; last_successful_at: string; message: string }

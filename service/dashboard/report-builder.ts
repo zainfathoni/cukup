@@ -15,7 +15,7 @@ import { defaultGroupColor } from '../group-colors.ts'
 import { defaultPlayMinutes, policyOn, projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
 import { allocateDays } from './allocation.ts'
 import type { AttributedStoredWorkEvent, StoredWorkEvent } from '../types.ts'
-import { withPlayAllowance } from './report.ts'
+import { maxFilterValues, withPlayAllowance } from './report.ts'
 import type {
 	ActivityInterval,
 	ActivityPeriod,
@@ -871,7 +871,7 @@ function matchesSelection(interval: AttributedInterval, selection: DashboardSele
 }
 
 function parseSelectionValues(value: unknown, allowed: ReadonlySet<string>): string[] | undefined {
-	if (!Array.isArray(value) || value.length > 100 || value.some((item) => typeof item !== 'string')) {
+	if (!Array.isArray(value) || value.length > maxFilterValues || value.some((item) => typeof item !== 'string')) {
 		return undefined
 	}
 	const values = value as string[]

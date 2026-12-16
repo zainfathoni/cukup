@@ -205,6 +205,20 @@ describe('dashboard selection validation', () => {
 })
 
 describe('project groups', () => {
+	test.each([100, 101])('History respects the Activity filter limit for %i projects', count => {
+		const { events, store } = fixture()
+		const projects = Array.from({ length: count }, (_, i) => `studio-${i}`)
+		for (const [i, project] of projects.entries()) {
+			events.push(...session({ index: 100 + i, project, source: project, executor: 'local', start: now - 10 * minute, end: now - minute }))
+		}
+		const rules = parseGroups([{ name: 'Studio', track: 'work', projects, periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(60) }] }])
+		const selection: DashboardSelection = { track: 'work', projects: [], executors: [], range: { preset: 7 } }
+		const report = buildDashboardReport(store, selection, now, rules)
+		const html = renderDashboardContent(report, selection, false, false, { page: 'history', history: { view: 'calendar', group: '0', step: 'day' } })
+		const links = html.match(/href="\/app\/activity\?[^" ]*date=2026-08-31[^" ]*"/g) ?? []
+		expect(links.length).toBe(count === 100 ? 2 : 0)
+		expect(html.includes('Activity accepts up to 100 projects')).toBe(count > 100)
+	})
 	test.each(['play', 'archived'])('All cannot credit %s minutes to a Work minimum', source => {
 		const rules = parseGroups([
 			{ name: 'Work', track: 'work', projects: ['other'], periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(60) }] },

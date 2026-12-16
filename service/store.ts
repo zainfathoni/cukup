@@ -401,7 +401,7 @@ export class ServiceStore {
 			'SELECT revision, body, soft, upper FROM project_groups LEFT JOIN play_defaults USING (singleton) WHERE singleton = 1',
 		).get()
 		if (!row) return undefined
-		const settings = parseGroups(JSON.parse(row.body), undefined, {})
+		const settings = parseGroups(JSON.parse(row.body), undefined, 'load')
 		if (row.soft !== null && row.upper !== null) settings.play_defaults = { soft: row.soft, upper: row.upper }
 		return { revision: row.revision, ...settings }
 	}
@@ -411,7 +411,7 @@ export class ServiceStore {
 		if (!current || !change || typeof change !== 'object' || !('revision' in change)) {
 			return { error: 'Invalid group change.', status: 400 } as const
 		}
-		const next: unknown[] = current.groups
+		const next: unknown[] = [...current.groups]
 		let defaults = current.play_defaults
 		if ('play_defaults' in change) {
 			if ('group' in change || 'index' in change || !validPlayDefaults(change.play_defaults)) {
@@ -427,7 +427,7 @@ export class ServiceStore {
 			const previous = original?.periods
 			next[change.index] = change.group
 			try {
-				const updated = parseGroups(next, undefined, { editedIndex: change.index }).groups[change.index]!
+				const updated = parseGroups(next, undefined, current.groups).groups[change.index]!
 				const periods = updated.periods
 				if (previous && (!periods || periods.length < previous.length)) {
 					return { error: 'Keep all dated schedules. Reload this group before editing.', status: 400 } as const

@@ -1,5 +1,5 @@
 import { defaultGroupColor } from '../group-colors.ts'
-import { dashboardUrl, type HistorySelection } from './navigation.ts'
+import { dashboardUrl, groupDayLink, type HistorySelection } from './navigation.ts'
 import { isoWeekStart, type DashboardSelection, type GroupReport, type Trend } from './report.ts'
 import { escapeHtml as esc, formatMinutes } from './render.ts'
 
@@ -124,10 +124,12 @@ export function retrospective(trend: Trend, groups: GroupReport[], selection: Da
 		}).join('')
 		const marks = !history.percent && b.kind ? [...new Set([b.target, b.upper])].map(t => `<path d="M0 ${158-height(t*60000)}h44"/>`).join('') : ''
 		const range = b.start === b.end ? b.start : `${b.start} to ${b.end}`
-		const desc = `${range}: ${duration(b.ms)} including ${duration(b.shared)} shared · ${b.label}${comparison(b)}`
-		const url = step === 'day' ? dashboardUrl('activity', { ...selection, timeline_date: b.start, projects: group ? [...b.parts.keys()].filter(Boolean) : [], executors: [] }, history)
-			: dashboardUrl('history', { ...selection, range: { preset: 'custom', start_date: b.start, end_date: b.end } }, { ...history, step: 'day' })
-		const action = group && step === 'day' && !b.ms ? 'role="img"' : `href="${esc(url)}"`
+		const { url, note } = step !== 'day'
+			? { note: '', url: dashboardUrl('history', { ...selection, range: { preset: 'custom', start_date: b.start, end_date: b.end } }, { ...history, step: 'day' }) }
+			: group ? groupDayLink(selection, b.start, [...b.parts.keys()].filter(Boolean), history)
+			: { note: '', url: dashboardUrl('activity', { ...selection, timeline_date: b.start, projects: [], executors: [] }, history) }
+		const desc = `${range}: ${duration(b.ms)} including ${duration(b.shared)} shared · ${b.label}${comparison(b)}${note}`
+		const action = url ? `href="${esc(url)}"` : 'role="img"'
 		return `<a ${action} aria-label="${esc(desc)}" title="${esc(desc)}"><svg viewBox="0 0 44 162" preserveAspectRatio="none" aria-hidden="true">${stack}${marks}</svg>${shortDate(b.start)}</a>`
 	}).join('')
 	const legend = keys.map(key => `<span><i class="group-dot ${group && !key ? 'shared-key' : `color-${colors.get(key)}`}"></i>${esc(partLabel(key))}${group ? ` · ${duration(total.parts.get(key)!.ms)}` : ''}</span>`).join('')
