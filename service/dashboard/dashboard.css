@@ -440,10 +440,26 @@ main,
 }
 
 .session-actions {
+	display: flex;
+	align-items: center;
+	gap: 1rem;
 	position: absolute;
 	top: 1rem;
 	right: max(1rem, calc((100% - 74rem) / 2));
 	margin: 0;
+}
+
+.session-actions a,
+.phone-access a { color: var(--ink); }
+
+.phone-access h1,
+.phone-access form { margin-bottom: 1rem; }
+
+.phone-access code {
+	-webkit-user-select: all;
+	user-select: all;
+	font-weight: 700;
+	overflow-wrap: anywhere;
 }
 
 .freshness {
@@ -2669,6 +2685,8 @@ dd {
 }
 
 @media (max-width: 48rem) {
+	.session-actions + #dashboard-app .masthead { padding-top: 5rem; }
+
 	.masthead,
 	.section-heading {
 		flex-direction: column;

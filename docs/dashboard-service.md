@@ -37,6 +37,40 @@ A day in History links to Activity. History goal rates always use the full Work 
 
 Signed-out visitors still see the public introduction at `/`. Signed-in visitors and successful sign-ins go to `/app`. All four private pages require the owner session. The public demo redirects `/` to `/app` without authentication.
 
+## How do I connect a phone?
+
+Sign in with GitHub on the dashboard. Open **Phone access** and select **Get connection code**. Paste the code into the phone app within five minutes. A new code cancels the previous code. Only one phone can connect at a time.
+
+Use the HTTPS dashboard host for both requests. The phone needs no browser cookie, executor credential, or Mac relay.
+
+1. Send `POST /mobile/connect` with `Authorization: Bearer <code>` and no body. Save the returned `token` in the device Keychain. The service accepts the code once.
+2. Send `POST /mobile/report` with `Authorization: Bearer <token>` and `Content-Type: application/json`. For Work, start with `{"track":"work","projects":[],"executors":[],"range":{"preset":30}}`. Use the same [selection and report types](../service/dashboard/report.ts) as the website. The report adds `read_only: true`. Use the server's All total and `as_of` time. Do not show zero for an unavailable panel.
+3. On a report `401`, remove the token and private data. Ask the owner to connect again.
+
+If the connection request times out, returns `401`, or the app cannot save the token, check **Phone access**. If the dashboard shows a connected phone, select **Disconnect phone**. Then get a new code. The service cannot return a token twice.
+
+Browser sign-out does not disconnect the phone. To stop access, open **Phone access** and select **Disconnect phone** or **Cancel access**. This stops subsequent reads. It cannot erase reports already on the phone. Clear local data on app sign-out.
+
+The [service store](../service/store.ts) keeps one owner-bound credential hash in a separate SQLite table. Service restarts preserve access. A database restore can restore an old grant. Check phone access after a restore and disconnect any previous phone before resuming service.
+
+## How do I test the Swift report decoder?
+
+Run `bun run service/dashboard/mobile-fixtures.ts` from the repository root. Copy the JSON files from `dist/mobile-fixtures/` into the Swift test resources. Each file contains one complete synthetic report. The [generator](../service/dashboard/mobile-fixtures.ts) uses the dashboard report builder without a network connection or a private database.
+
+| Sample | Expected result |
+| --- | --- |
+| `goals` | Work 570 minutes, Play 45, All 570. The next rest day is August 15. |
+| `limits` | Work 420 minutes against a 360-minute limit. September 3 is a short day. September 4 is off. |
+| `overlap` | Work meets its 10-minute goal. Play exceeds its 5-minute limit by 2 minutes. All is 10 minutes. |
+| `day-off` | Today is off. Do not show a goal ring. |
+| `sunday` | The Work group has a target range. The next day off is Monday, September 7, outside the weekly schedule. |
+| `unscheduled` | The schedule has no known day off in the search period. |
+| `unavailable` | The schedule and summary failed to load. Do not show zero. |
+
+Use `next_work_day_off` on every track. The search starts today in Jakarta and ends on the last day of the second month after this one. At least one Work schedule must apply. All applicable Work schedules must be off. An explicit date exception gives `kind: day_off`. A regular rest day gives `kind: rest_day`. Without groups, the service uses the default Work schedule and date overrides.
+
+A ready panel with `data: null` means no known day off in that period. Treat a missing panel on older servers or an unavailable panel as unknown. Keep the returned date in the service timezone.
+
 ## What external setup is required?
 
 Create a dedicated GitHub OAuth application. Register this exact callback:

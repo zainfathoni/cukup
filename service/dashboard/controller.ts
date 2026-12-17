@@ -48,6 +48,7 @@ export function preserveReportAsStale(report: DashboardReport): DashboardReport 
 		...report,
 		...(report.groups && { groups: stalePanel(report.groups, report.as_of) }),
 		overall: stalePanel(report.overall, report.as_of),
+		...(report.next_work_day_off && { next_work_day_off: stalePanel(report.next_work_day_off, report.as_of) }),
 		upcoming_time_off: stalePanel(report.upcoming_time_off, report.as_of),
 		timeline: stalePanel(report.timeline, report.as_of),
 		trend: stalePanel(report.trend, report.as_of),

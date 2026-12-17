@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite'
+import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { parseGroups, validPlayDefaults, type ProjectGroups } from './groups.ts'
 import { chmodSync, mkdirSync } from 'node:fs'
@@ -112,10 +113,51 @@ export class ServiceStore {
 			this.#database.exec(`CREATE TABLE IF NOT EXISTS play_defaults (
 				singleton INTEGER PRIMARY KEY CHECK (singleton = 1), soft INTEGER NOT NULL, upper INTEGER NOT NULL
 			)`)
+			this.#database.exec(`CREATE TABLE IF NOT EXISTS dashboard_phone (
+				singleton INTEGER PRIMARY KEY CHECK (singleton = 1), owner TEXT NOT NULL,
+				credential_hash TEXT NOT NULL, code_expires_ms INTEGER
+			)`)
 		} catch (error) {
 			this.#database.close()
 			throw error
 		}
+	}
+
+	phoneState(owner: string, nowMs: number): 'connected' | 'pending' | 'disconnected' {
+		const row = this.#database.query<{ code_expires_ms: number | null }, [string]>(
+			'SELECT code_expires_ms FROM dashboard_phone WHERE owner = ?',
+		).get(owner)
+		if (!row) return 'disconnected'
+		if (row.code_expires_ms === null) return 'connected'
+		return row.code_expires_ms > nowMs ? 'pending' : 'disconnected'
+	}
+
+	issuePhoneCode(owner: string, nowMs: number): string | undefined {
+		const code = randomBytes(16).toString('base64url')
+		const result = this.#database.query(`INSERT INTO dashboard_phone VALUES (1, ?, ?, ?)
+			ON CONFLICT(singleton) DO UPDATE SET owner = excluded.owner,
+			credential_hash = excluded.credential_hash, code_expires_ms = excluded.code_expires_ms
+			WHERE owner != excluded.owner OR code_expires_ms IS NOT NULL`)
+			.run(owner, hashBearerToken(code), nowMs + 5 * 60_000)
+		return result.changes ? code : undefined
+	}
+
+	connectPhone(owner: string, code: string, nowMs: number): string | undefined {
+		const token = `cukup_phone_${randomBytes(32).toString('base64url')}`
+		// Consume the code and activate the token in one write, even across service processes.
+		const result = this.#database.query(`UPDATE dashboard_phone SET credential_hash = ?, code_expires_ms = NULL
+			WHERE owner = ? AND credential_hash = ? AND code_expires_ms > ?`)
+			.run(hashBearerToken(token), owner, hashBearerToken(code), nowMs)
+		return result.changes ? token : undefined
+	}
+
+	authenticatePhone(owner: string, token: string): boolean {
+		return Boolean(this.#database.query(`SELECT 1 FROM dashboard_phone
+			WHERE owner = ? AND credential_hash = ? AND code_expires_ms IS NULL`).get(owner, hashBearerToken(token)))
+	}
+
+	disconnectPhone(owner: string): void {
+		this.#database.query('DELETE FROM dashboard_phone WHERE owner = ?').run(owner)
 	}
 
 	issueBearer(nowMs = Date.now(), issued = generateBearerToken()): IssuedToken {

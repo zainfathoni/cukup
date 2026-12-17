@@ -204,6 +204,39 @@ describe('dashboard selection validation', () => {
 	})
 })
 
+describe('next Work day off', () => {
+	const selection: DashboardSelection = { track: 'play', projects: [], executors: [], range: { preset: 7 } }
+
+	test('looks beyond Sunday and requires all active Work schedules to be off', () => {
+		const groups = parseGroups([
+			{ name: 'Studio', track: 'work', projects: ['alpha'], periods: [
+				{ start: '2026-09-06', limit: 'range', minutes: Array(7).fill(0), upper: Array(7).fill(60), dates: { '2026-09-07': 0 } },
+			] },
+			{ name: 'Office', track: 'work', projects: ['beta'], limit: 'hard', minutes: [0, 60, 60, 60, 60, 0, 0] },
+			{ name: 'Games', track: 'play', projects: ['games'], limit: 'soft', minutes: Array(7).fill(30) },
+		])
+		const { store } = fixture()
+		for (const instant of ['2026-09-06T16:59Z', '2026-09-06T17:00Z']) {
+			const report = buildDashboardReport(store, selection, Date.parse(instant), groups)
+			expect(report.next_work_day_off).toEqual({ state: 'ready', data: { date: '2026-09-07', kind: 'day_off' } })
+			expect(preserveReportAsStale(report).next_work_day_off?.state).toBe('stale')
+		}
+	})
+
+	test('distinguishes a rest day, no scheduled day off and an unavailable schedule', () => {
+		const { store } = fixture(new Map([['2026-08-31', 240]]))
+		expect(buildDashboardReport(store, selection, now).next_work_day_off).toEqual({
+			state: 'ready', data: { date: '2026-09-05', kind: 'rest_day' },
+		})
+		const groups = parseGroups([{ name: 'Studio', track: 'work', projects: ['alpha'], periods: [
+			{ start: '2026-09-01', limit: 'hard', minutes: Array(7).fill(30), dates: { '2026-11-01': 0 } },
+		] }])
+		expect(buildDashboardReport(store, selection, now, groups).next_work_day_off).toEqual({ state: 'ready', data: null })
+		store.targetOverrides = () => { throw new Error('Schedule unavailable') }
+		expect(buildDashboardReport(store, selection, now).next_work_day_off?.state).toBe('unavailable')
+	})
+})
+
 describe('project groups', () => {
 	test.each([100, 101])('History respects the Activity filter limit for %i projects', count => {
 		const { events, store } = fixture()

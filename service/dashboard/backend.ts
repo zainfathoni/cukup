@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { DashboardConfiguration } from '../config.ts'
 import type { ProjectRules } from '../groups.ts'
-import type { ServiceStore } from '../store.ts'
+import { ServiceStore } from '../store.ts'
 import { groupChange, renderGroupEditor } from './group-editor.ts'
 import { DashboardAuth } from './auth.ts'
 import { filterLinks } from './filter-links.ts'
@@ -124,8 +124,33 @@ export class DashboardBackend {
 			}
 			return redirect('/', [this.#auth.clearSessionCookie(), this.#auth.clearOAuthCookie()])
 		}
-		if (url.pathname === '/dashboard/report') {
-			return this.#report(request)
+		if (url.pathname === '/dashboard/report' || url.pathname === '/mobile/report') {
+			return this.#report(request, url.pathname === '/mobile/report')
+		}
+		if (url.pathname === '/mobile/connect') {
+			if (request.method !== 'POST') return methodNotAllowed('POST')
+			const code = /^Bearer ([A-Za-z0-9_-]{22})$/.exec(request.headers.get('authorization') ?? '')?.[1]
+			const token = code && this.#store instanceof ServiceStore &&
+				this.#store.connectPhone(this.#config.allowedGithubUserId, code, this.#now())
+			return token ? json({ token }) : json({ error: 'unauthorized' }, 401)
+		}
+		if (['/app/phone', '/app/phone/code', '/app/phone/disconnect'].includes(url.pathname)) {
+			if (!this.#auth.hasValidSession(request.headers.get('cookie'))) return redirect('/', [])
+			if (!(this.#store instanceof ServiceStore)) return json({ error: 'not_found' }, 404)
+			const owner = this.#config.allowedGithubUserId
+			if (url.pathname === '/app/phone') {
+				if (request.method !== 'GET') return methodNotAllowed('GET')
+				return html(renderPhonePage(this.#store.phoneState(owner, this.#now())))
+			}
+			if (request.method !== 'POST') return methodNotAllowed('POST')
+			if (!isOwnerForm(request, this.#config.hostname)) return json({ error: 'invalid_request' }, 400)
+			if (url.pathname === '/app/phone/code') {
+				const code = this.#store.issuePhoneCode(owner, this.#now())
+				if (code) return html(renderPhonePage('pending', code))
+			} else {
+				this.#store.disconnectPhone(owner)
+			}
+			return redirect('/app/phone', [])
 		}
 		if (url.pathname === '/') {
 			if (request.method !== 'GET') return methodNotAllowed('GET')
@@ -148,8 +173,7 @@ export class DashboardBackend {
 			if (!settings || !this.#store.saveGroup) return json({ error: 'not_found' }, 404)
 			if (request.method === 'GET') return html(renderGroupEditor(settings, url))
 			if (request.method !== 'POST') return methodNotAllowed('GET, POST')
-			if (!isSameOriginBrowserRequest(request, this.#config.hostname) ||
-				(!request.headers.has('origin') && !request.headers.has('sec-fetch-site'))) return json({ error: 'invalid_request' }, 400)
+			if (!isOwnerForm(request, this.#config.hostname)) return json({ error: 'invalid_request' }, 400)
 			if (mediaType(request.headers.get('content-type')) !== 'application/x-www-form-urlencoded') return json({ error: 'unsupported_media_type' }, 415)
 			const text = await request.text()
 			if (Buffer.byteLength(text) > MAX_REPORT_REQUEST_BYTES) return json({ error: 'payload_too_large' }, 413)
@@ -169,9 +193,14 @@ export class DashboardBackend {
 		return json({ error: 'not_found' }, 404)
 	}
 
-	async #report(request: Request): Promise<Response> {
+	async #report(request: Request, mobile: boolean): Promise<Response> {
 		if (request.method !== 'POST') return methodNotAllowed('POST')
-		if (!this.#auth.hasValidSession(request.headers.get('cookie'))) {
+		if (mobile) {
+			const token = /^Bearer (cukup_phone_[A-Za-z0-9_-]{43})$/.exec(request.headers.get('authorization') ?? '')?.[1]
+			if (!token || !(this.#store instanceof ServiceStore) || !this.#store.authenticatePhone(this.#config.allowedGithubUserId, token)) {
+				return json({ error: 'unauthorized' }, 401)
+			}
+		} else if (!this.#auth.hasValidSession(request.headers.get('cookie'))) {
 			return json({ error: 'unauthorized' }, 401)
 		}
 		if (!isSameOriginBrowserRequest(request, this.#config.hostname)) {
@@ -183,10 +212,10 @@ export class DashboardBackend {
 		const body = await readJson(request)
 		if (body.outcome === 'too_large') return json({ error: 'payload_too_large' }, 413)
 		if (body.outcome === 'invalid') return json({ error: 'invalid_request' }, 400)
-		return this.#renderReport(body.value)
+		return this.#renderReport(body.value, mobile ? 'mobile' : undefined)
 	}
 
-	#renderReport(input: unknown, navigation?: DashboardNavigation): Response {
+	#renderReport(input: unknown, navigation?: DashboardNavigation | 'mobile'): Response {
 		let snapshot
 		try {
 			snapshot = this.#readSnapshot()
@@ -202,6 +231,7 @@ export class DashboardBackend {
 		if (!selection) return json({ error: 'invalid_request' }, 400)
 		const report = buildDashboardReport(this.#store, selection, this.#now(), this.#store.groupSettings?.() ?? this.#workProjects, snapshot)
 		this.#links.attach(report, selection)
+		if (navigation === 'mobile') return json({ ...report, read_only: true })
 		if (!navigation) return json(report)
 		const nonce = randomBytes(18).toString('base64url')
 		return html(renderDashboardDocument(report, selection, nonce, navigation), 200, [], nonce)
@@ -218,6 +248,11 @@ function asset(body: string, contentType: string) {
 		)
 		return response(matches ? null : body, matches ? 304 : 200, contentType, [], undefined, headers)
 	}
+}
+
+function isOwnerForm(request: Request, hostname: string): boolean {
+	return isSameOriginBrowserRequest(request, hostname) &&
+		(request.headers.has('origin') || request.headers.has('sec-fetch-site'))
 }
 
 function isSameOriginBrowserRequest(request: Request, hostname: string): boolean {
@@ -255,6 +290,25 @@ async function readJson(
 
 function mediaType(value: string | null): string | undefined {
 	return value?.split(';', 1)[0]?.trim().toLowerCase()
+}
+
+function renderPhonePage(state: ReturnType<ServiceStore['phoneState']>, code?: string): string {
+	const action = (path: string, label: string) =>
+		`<form method="post" action="/app/phone/${path}"><button type="submit">${label}</button></form>`
+	let content: string
+	if (state === 'connected') {
+		content = `<p>One phone has read-only access to your dashboard.</p>
+			<p>If the app did not finish connecting, disconnect the phone here. Then get a new code and try again.</p>
+			${action('disconnect', 'Disconnect phone')}`
+	} else if (state === 'pending') {
+		content = code
+			? `<p>Paste this code into Cukup on your phone within five minutes. Use it only once.</p><p><code>${code}</code></p><p><a href="/app/phone">Check connection</a></p>`
+			: `<p>A code is pending. A new code cancels the previous one.</p>${action('code', 'Get new code')}`
+		content += action('disconnect', 'Cancel access')
+	} else {
+		content = `<p>Connect one phone to read your dashboard. It cannot send events or change settings.</p>${action('code', 'Get connection code')}`
+	}
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Phone access · Cukup</title><link rel="stylesheet" href="/assets/dashboard.css"></head><body><main class="centered"><section class="phone-access"><p class="eyebrow">Cukup</p><h1>Phone access</h1>${content}<p><a href="/app">Back to dashboard</a></p></section></main></body></html>`
 }
 
 function renderMessagePage(title: string, message: string): string {

@@ -10,6 +10,7 @@ import { ServiceStore } from '../store.ts'
 import { DashboardBackend } from './backend.ts'
 import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME } from './auth.ts'
 import { EXPLAINER_ROUTES, type ExplainerAssets } from './explainer.ts'
+import { mobileFixtures, overlapGroups } from './mobile-fixtures.ts'
 
 const now = Date.parse('2026-08-31T05:00:00.000Z')
 const temporaryDirectories: string[] = []
@@ -108,7 +109,123 @@ async function dashboardSession(app: ReturnType<typeof createApp>): Promise<stri
 	return cookiePair(callback.headers.get('set-cookie')!, SESSION_COOKIE_NAME)
 }
 
+function bearer(value: string) {
+	return { authorization: `Bearer ${value}`, 'content-type': 'application/json' }
+}
+
+function phoneClient(app: ReturnType<typeof createApp>, cookie: string) {
+	const owner = { cookie, origin: 'https://cukup.dev' }
+	const post = (path: string, headers: Record<string, string>, body?: string) =>
+		app.fetch(request('cukup.dev', path, { method: 'POST', headers, body }))
+	const issue = async () => {
+		const issued = await post('/app/phone/code', owner)
+		expect(issued.status).toBe(200)
+		expect(issued.headers.get('cache-control')).toBe('no-store')
+		return /<code>([^<]+)<\/code>/.exec(await issued.text())![1]!
+	}
+	const connect = (code: string) => post('/mobile/connect', bearer(code))
+	return { owner, post, issue, connect }
+}
+
 describe('host and authentication boundaries', () => {
+	test('one owner code connects one read-only phone until the owner disconnects it', async () => {
+		const { app, store, logs, token } = fixture()
+		try {
+			const cookie = await dashboardSession(app)
+			const { owner, post, issue, connect } = phoneClient(app, cookie)
+			expect((await post('/app/phone/code', {})).status).toBe(303)
+			const code = await issue()
+			const connected = await connect(code)
+			expect(connected.status).toBe(200)
+			const phone = (await connected.json() as { token: string }).token
+			expect((await connect(code)).status).toBe(401)
+			expect((await post('/app/phone/code', owner)).status).toBe(303)
+			const body = JSON.stringify({ track: 'work', projects: [], executors: [], range: { preset: 30 } })
+			const read = () => post('/mobile/report', bearer(phone), body)
+			expect((await read()).status).toBe(200)
+			expect((await post('/mobile/report', bearer(token), body)).status).toBe(401)
+			expect((await post('/dashboard/report', bearer(phone), body)).status).toBe(401)
+			expect((await post('/app/groups', bearer(phone))).status).toBe(303)
+			for (const [path, method] of [['/v1/events:batch', 'POST'], ['/v1/groups', 'PUT'], ['/v1/target-overrides/2026-08-31', 'PUT']] as const) {
+				expect((await app.fetch(request('api.cukup.dev', path, { method, headers: bearer(phone), body }))).status).toBe(401)
+			}
+			expect((await post('/app/phone/disconnect', { cookie })).status).toBe(400)
+			expect((await post('/app/phone/disconnect', { ...owner, origin: 'https://other.test' })).status).toBe(400)
+			expect((await read()).status).toBe(200)
+			expect((await post('/app/phone/disconnect', owner)).status).toBe(303)
+			expect((await read()).status).toBe(401)
+			expect(logs.join('\n')).not.toContain(code)
+			expect(logs.join('\n')).not.toContain(phone)
+		} finally { store.close() }
+	})
+
+	test('the owner can recover when the phone loses the successful pairing response', async () => {
+		const { app, store } = fixture()
+		try {
+			const { issue, connect, post, owner } = phoneClient(app, await dashboardSession(app))
+			const code = await issue()
+			expect((await connect(code)).status).toBe(200)
+			expect((await connect(code)).status).toBe(401)
+			const page = await app.fetch(request('cukup.dev', '/app/phone', { headers: owner }))
+			const html = await page.text()
+			expect(html).toContain('get a new code')
+			expect(html).toContain('action="/app/phone/disconnect"')
+			expect(html).not.toContain(code)
+			await post('/app/phone/disconnect', owner)
+			expect((await connect(await issue())).status).toBe(200)
+		} finally { store.close() }
+	})
+
+	test('replaced, cancelled and five-minute-old phone codes cannot connect', async () => {
+		const clock = { nowMs: now }
+		const { app, store } = fixture(clock)
+		try {
+			const { issue, connect, post, owner } = phoneClient(app, await dashboardSession(app))
+			const first = await issue()
+			const second = await issue()
+			expect((await connect(first)).status).toBe(401)
+			await post('/app/phone/disconnect', owner)
+			expect((await connect(second)).status).toBe(401)
+			const third = await issue()
+			clock.nowMs += 300_000
+			expect((await connect(third)).status).toBe(401)
+		} finally { store.close() }
+	})
+
+	test('phone reports match browser goals, limits, days off and overlapping tracks', async () => {
+		const { app, store } = fixture()
+		try {
+			const samples = mobileFixtures()
+			store.seedGroups(overlapGroups)
+			for (const [projectSlug, minutes] of [['studio', 10], ['games', 7]] as const) {
+				const occurredAtMs = now - minutes * 60_000
+				store.ingest({ kind: 'oidc' }, {
+					schemaVersion: 2, projectSlug, eventId: crypto.randomUUID(), sourceInstance: crypto.randomUUID(),
+					sourceSequence: 1, sessionId: crypto.randomUUID(), kind: 'agent.start',
+					occurredAt: new Date(occurredAtMs).toISOString(), occurredAtMs,
+				}, now)
+			}
+			const { issue, connect, post, owner } = phoneClient(app, await dashboardSession(app))
+			const { token } = await (await connect(await issue())).json() as { token: string }
+			for (const [track, minutes] of [['work', 10], ['play', 7], ['all', 10]] as const) {
+				const body = JSON.stringify({ track, projects: [], executors: [], range: { preset: 30 } })
+				const browser = await post('/dashboard/report', { ...owner, 'content-type': 'application/json' }, body)
+				const phone = await post('/mobile/report', bearer(token), body)
+				expect(phone.status).toBe(200)
+				const report = await phone.json()
+				expect(report).toEqual({ ...await browser.json() as object, read_only: true })
+				// Filter links depend on the private dashboard's session key.
+				expect(report).toEqual({ ...JSON.parse(JSON.stringify(samples[`overlap-${track}`])), filter_refs: expect.any(Object) })
+				expect(report).toMatchObject({ next_work_day_off: { state: 'ready', data: { date: '2026-09-01', kind: 'day_off' } } })
+				expect(report).toMatchObject({ overall: { data: { today: { worked_minutes: minutes } } },
+					groups: { data: [
+						{ today: 10, today_limit: 10, limit: 'minimum', schedule: expect.arrayContaining([expect.objectContaining({ date: '2026-09-01', state: 'Day off' })]) },
+						{ today: 7, today_limit: 5, limit: 'hard' },
+					] } })
+			}
+		} finally { store.close() }
+	})
+
 	test('older Amp clients still receive v1 periods and seven plan days after groups activate', async () => {
 		const { app, store, token } = fixture()
 		try {
