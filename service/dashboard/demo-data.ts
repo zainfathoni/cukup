@@ -13,7 +13,7 @@ const studioStart = '2026-08-17'
 const archive = ['sky-atlas', 'atlas-notes']
 const studio = ['paper-kite', 'lantern-garden']
 
-export function demoGroups(store: DashboardReportStore) {
+export function demoGroups(store: DashboardReportStore, today = DEMO_DATE) {
 	const exceptions = [...store.targetOverrides()]
 	return parseGroups([
 		{ name: 'Atlas', track: 'work', projects: archive, periods: [{
@@ -25,7 +25,7 @@ export function demoGroups(store: DashboardReportStore) {
 			dates: Object.fromEntries(exceptions.filter(([date]) => date >= studioStart)),
 		}] },
 		{ name: 'Hobbies', track: 'play', projects: ['pixel-orchard', 'moon-melody'] },
-	], DEMO_DATE)
+	], today)
 }
 
 export function demoInitialSelection(): DashboardSelection {

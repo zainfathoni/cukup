@@ -10,6 +10,7 @@ import { ServiceStore } from '../store.ts'
 import { DashboardBackend } from './backend.ts'
 import { OAUTH_COOKIE_NAME, SESSION_COOKIE_NAME } from './auth.ts'
 import { EXPLAINER_ROUTES, type ExplainerAssets } from './explainer.ts'
+import { mobileFixtures, overlapGroups } from './mobile-fixtures.ts'
 
 const now = Date.parse('2026-08-31T05:00:00.000Z')
 const temporaryDirectories: string[] = []
@@ -158,6 +159,23 @@ describe('host and authentication boundaries', () => {
 		} finally { store.close() }
 	})
 
+	test('the owner can recover when the phone loses the successful pairing response', async () => {
+		const { app, store } = fixture()
+		try {
+			const { issue, connect, post, owner } = phoneClient(app, await dashboardSession(app))
+			const code = await issue()
+			expect((await connect(code)).status).toBe(200)
+			expect((await connect(code)).status).toBe(401)
+			const page = await app.fetch(request('cukup.dev', '/app/phone', { headers: owner }))
+			const html = await page.text()
+			expect(html).toContain('get a new code')
+			expect(html).toContain('action="/app/phone/disconnect"')
+			expect(html).not.toContain(code)
+			await post('/app/phone/disconnect', owner)
+			expect((await connect(await issue())).status).toBe(200)
+		} finally { store.close() }
+	})
+
 	test('replaced, cancelled and five-minute-old phone codes cannot connect', async () => {
 		const clock = { nowMs: now }
 		const { app, store } = fixture(clock)
@@ -177,11 +195,8 @@ describe('host and authentication boundaries', () => {
 	test('phone reports match browser goals, limits, days off and overlapping tracks', async () => {
 		const { app, store } = fixture()
 		try {
-			store.seedGroups(parseGroups([
-				{ name: 'Studio', projects: ['studio'], track: 'work', periods: [{ start: '2026-08-01',
-					limit: 'minimum', minutes: Array(7).fill(10), dates: { '2026-09-01': 0 } }] },
-				{ name: 'Games', projects: ['games'], track: 'play', limit: 'hard', minutes: Array(7).fill(5) },
-			]))
+			const samples = mobileFixtures()
+			store.seedGroups(overlapGroups)
 			for (const [projectSlug, minutes] of [['studio', 10], ['games', 7]] as const) {
 				const occurredAtMs = now - minutes * 60_000
 				store.ingest({ kind: 'oidc' }, {
@@ -199,6 +214,9 @@ describe('host and authentication boundaries', () => {
 				expect(phone.status).toBe(200)
 				const report = await phone.json()
 				expect(report).toEqual({ ...await browser.json() as object, read_only: true })
+				// Filter links depend on the private dashboard's session key.
+				expect(report).toEqual({ ...JSON.parse(JSON.stringify(samples[`overlap-${track}`])), filter_refs: expect.any(Object) })
+				expect(report).toMatchObject({ next_work_day_off: { state: 'ready', data: { date: '2026-09-01', kind: 'day_off' } } })
 				expect(report).toMatchObject({ overall: { data: { today: { worked_minutes: minutes } } },
 					groups: { data: [
 						{ today: 10, today_limit: 10, limit: 'minimum', schedule: expect.arrayContaining([expect.objectContaining({ date: '2026-09-01', state: 'Day off' })]) },

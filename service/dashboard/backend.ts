@@ -297,7 +297,9 @@ function renderPhonePage(state: ReturnType<ServiceStore['phoneState']>, code?: s
 		`<form method="post" action="/app/phone/${path}"><button type="submit">${label}</button></form>`
 	let content: string
 	if (state === 'connected') {
-		content = `<p>Your phone can read dashboard reports. Disconnect it to stop access or connect another phone.</p>${action('disconnect', 'Disconnect phone')}`
+		content = `<p>One phone has read-only access to your dashboard.</p>
+			<p>If the app did not finish connecting, disconnect the phone here. Then get a new code and try again.</p>
+			${action('disconnect', 'Disconnect phone')}`
 	} else if (state === 'pending') {
 		content = code
 			? `<p>Paste this code into Cukup on your phone within five minutes. Use it only once.</p><p><code>${code}</code></p><p><a href="/app/phone">Check connection</a></p>`

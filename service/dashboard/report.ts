@@ -169,6 +169,7 @@ export type DashboardReport = {
 	available_projects: string[]
 	available_executors: string[]
 	overall: Panel<OverallSummary>
+	next_work_day_off?: Panel<{ date: string; kind: 'day_off' | 'rest_day' } | null>
 	upcoming_time_off: Panel<Array<{ date: string; target_minutes: number }>>
 	timeline: Panel<Timeline>
 	trend: Panel<Trend>

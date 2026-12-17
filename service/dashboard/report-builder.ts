@@ -158,13 +158,14 @@ export function buildDashboardReport(
 ): DashboardReport {
 	const asOf = new Date(nowMs).toISOString()
 	const track = selection.track ?? 'all'
-	const today = civilDateString(localDateAt(nowMs, SERVICE_TIMEZONE))
+	const serviceDate = localDateAt(nowMs, SERVICE_TIMEZONE)
+	const today = civilDateString(serviceDate)
 	let computed: AttributedInterval[] | undefined
 	let overrides: ReadonlyMap<string, number> | undefined
 	const groups = workProjects && 'groups' in workProjects ? workProjects : undefined
 	let history = snapshot?.intervals
 	const sessions = () => history ??= sessionHistory(store.attributedEvents())
-	const targets = () => groups ? undefined : (overrides ??= store.targetOverrides())
+	const targets = () => overrides ??= store.targetOverrides()
 	const intervals = () => computed ??= currentIntervals(
 		sessions(), nowMs, track, workProjects,
 	)
@@ -194,8 +195,10 @@ export function buildDashboardReport(
 			groups: buildPanel('Group totals are unavailable.', () =>
 				buildGroupReports(currentIntervals(sessions(), nowMs, 'all', groups), groups, selection, nowMs)),
 		}),
+		next_work_day_off: buildPanel('Work schedule is unavailable.', () =>
+			nextWorkDayOff(serviceDate, groups ?? targets())),
 		upcoming_time_off: buildPanel('Upcoming time off could not be loaded.', () =>
-			[...(targets() ?? [])]
+			groups ? [] : [...targets()]
 				.filter(([date]) => date >= `${today.slice(0, 7)}-01` && mondayOffset(parseCivilDate(date)!) < 5)
 				.sort(([left], [right]) => left.localeCompare(right, 'en'))
 				.map(([date, target_minutes]) => ({ date, target_minutes })),
@@ -216,6 +219,27 @@ export function buildDashboardReport(
 			snapshot?.executors ?? buildExecutors(store.attributedEvents(), store.listBearerMetadata()),
 		),
 	}
+}
+
+function nextWorkDayOff(today: CivilDate, schedule: ProjectGroups | ReadonlyMap<string, number>) {
+	// Match the dashboard calendar: this month and the next two calendar months.
+	const days = civilDayNumber({ ...today, month: today.month + 3, day: 1 }) - civilDayNumber(today)
+	for (let offset = 0; offset < days; offset++) {
+		const day = addDays(today, offset)
+		const date = civilDateString(day)
+		let explicit: boolean
+		if ('groups' in schedule) {
+			const policies = schedule.groups.filter(group => group.track === 'work')
+				.map(group => policyOn(group, date)).filter(policy => policy !== undefined)
+			if (!policies.length || policies.some(policy => policy.state === 'Scheduled')) continue
+			explicit = policies.some(policy => policy.state === 'Day off')
+		} else {
+			if (targetMinutesFor(day, schedule) !== 0) continue
+			explicit = schedule.has(date)
+		}
+		return { date, kind: explicit ? 'day_off' as const : 'rest_day' as const }
+	}
+	return null
 }
 
 function buildGroupReports(
