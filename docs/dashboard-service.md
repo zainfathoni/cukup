@@ -37,6 +37,20 @@ A day in History links to Activity. History goal rates always use the full Work 
 
 Signed-out visitors still see the public introduction at `/`. Signed-in visitors and successful sign-ins go to `/app`. All four private pages require the owner session. The public demo redirects `/` to `/app` without authentication.
 
+## How do I connect a phone?
+
+Sign in with GitHub on the dashboard. Open **Phone access** and select **Get connection code**. Paste the code into the phone app within five minutes. A new code cancels the previous code. Only one phone can connect at a time.
+
+Use the HTTPS dashboard host for both requests. The phone needs no browser cookie, executor credential, or Mac relay.
+
+1. Send `POST /mobile/connect` with `Authorization: Bearer <code>` and no body. Save the returned `token` in the device Keychain. The service accepts the code once.
+2. Send `POST /mobile/report` with `Authorization: Bearer <token>` and `Content-Type: application/json`. For Work, start with `{"track":"work","projects":[],"executors":[],"range":{"preset":30}}`. Use the same [selection and report types](../service/dashboard/report.ts) as the website. The report adds `read_only: true`. Use the server's All total and `as_of` time. Do not show zero for an unavailable panel.
+3. On a report `401`, remove the token and private data. Ask the owner to connect again. On a connection `401`, request a new code.
+
+Browser sign-out does not disconnect the phone. To stop access, open **Phone access** and select **Disconnect phone** or **Cancel access**. This stops subsequent reads. It cannot erase reports already on the phone. Clear local data on app sign-out.
+
+The [service store](../service/store.ts) keeps one owner-bound credential hash in a separate SQLite table. Service restarts preserve access. A database restore can restore an old grant. Check phone access after a restore and disconnect any previous phone before resuming service.
+
 ## What external setup is required?
 
 Create a dedicated GitHub OAuth application. Register this exact callback:
