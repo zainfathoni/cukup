@@ -71,7 +71,8 @@ jobs:
           grep -qx 'User-agent: GPTBot' <<<"$robots"
           app=$(headers "$DEPLOY_URL/app")
           grep -qi '^HTTP/[0-9.]* 200' <<<"$app"
-          grep -qi '^x-robots-tag: noindex, nofollow' <<<"$app"
+          # Netlify sets its own noindex header on deploy permalinks, so accept any noindex value.
+          grep -qi '^x-robots-tag:.*noindex' <<<"$app"
           bot=$(headers --user-agent 'Mozilla/5.0 (compatible; GPTBot/1.4; +https://openai.com/gptbot)' "$DEPLOY_URL/app")
           grep -qi '^HTTP/[0-9.]* 403' <<<"$bot"
           printf 'Deployed the public demo: %s\n' "$DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
