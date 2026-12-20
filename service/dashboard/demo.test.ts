@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createDemoStore, DEMO_DATE, DEMO_HISTORY_START, DEMO_NOW, demoGroups, demoInitialSelection } from './demo-data.ts'
-import { createDemoHandler } from './demo.ts'
+import { createDemoHandler, DEMO_CDN_CACHE } from './demo.ts'
 import { buildDashboardReport } from './report-builder.ts'
 import type { DashboardReport, DashboardSelection, Panel } from './report.ts'
 
@@ -88,6 +88,27 @@ describe('public demo handler', () => {
 		expect(day('2026-08-17').period.target_minutes).toBe(360)
 		expect(day('2026-08-14').allocation![0]!.projectOverlap).toBe(90 * 60000)
 	})
+	test('keeps crawlers out cheaply and lets the CDN reuse frozen pages', async () => {
+		const robots = await request('/robots.txt')
+		expect(robots.status).toBe(200)
+		expect(robots.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+		expect(await robots.text()).toContain('User-agent: GPTBot\nDisallow: /')
+		const page = await request('/app/history?track=work&range=90')
+		expect(page.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+		expect(page.headers.get('netlify-cdn-cache-control')).toBe(DEMO_CDN_CACHE)
+		expect(page.headers.get('cache-control')).toBe('no-store')
+		expect((await request('/')).headers.get('netlify-cdn-cache-control')).toBe(DEMO_CDN_CACHE)
+		for (const response of [await request('/app?track=secret'), await request('/missing'), await report(demoInitialSelection())]) {
+			expect(response.headers.get('netlify-cdn-cache-control')).toBeNull()
+			expect(response.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+		}
+		const bot = await request('/app/history', { headers: { 'user-agent': 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.3; +https://openai.com/gptbot' } })
+		expect(bot.status).toBe(403)
+		expect(bot.headers.get('netlify-cdn-cache-control')).toBeNull()
+		const preview = createDemoHandler({ css: '', javascript: '' }, () => demoGroups(createDemoStore()))
+		expect((await preview(new Request('https://demo.example/app'))).headers.get('netlify-cdn-cache-control')).toBeNull()
+	})
+
 	test('redirects the root and serves all four direct pages without authentication', async () => {
 		const root = await request('/')
 		expect(root.status).toBe(303)
