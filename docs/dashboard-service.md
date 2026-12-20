@@ -14,7 +14,11 @@ The demo has no database, account credentials, OAuth routes, or ingestion routes
 
 The demo keeps crawler traffic cheap. Its data and clock are frozen, so each GET page depends only on its URL. The function marks successful GET responses as cacheable in the Netlify durable cache until the next deploy. Repeated requests then skip the function. `robots.txt`, the stylesheet, the script, and the favicon are static files. Every response has `X-Robots-Tag: noindex, nofollow`. `robots.txt` blocks GPTBot from the whole site and other crawlers from `/app` and `/dashboard/`. The function returns `403` to GPTBot, which once requested about 143,000 filter combinations a day.
 
-Run `bun run build:demo` to generate `dist/demo/`. Deploy only that directory to the existing Netlify site, with `public/` as the publish directory and `functions/` as the functions directory. The generated `netlify.toml` contains these settings. This site has no Git deployment connection; source changes need a separate, approved demo deployment. Do not use the private-service deployment workflow for it.
+Run `bun run build:demo` to generate `dist/demo/`. Deploy only that directory to the existing Netlify site, with `public/` as the publish directory and `functions/` as the functions directory. The generated `netlify.toml` contains these settings. The site has no Netlify Git connection. The [demo workflow](../.github/workflows/deploy-demo.yml) deploys it instead.
+
+A push to `main` that changes `service/`, the lockfile, or the workflow runs the demo workflow. It runs the checks, builds `dist/demo/`, deploys it to production with a pinned Netlify CLI, and tests the new deploy. It checks `robots.txt`, the `/app` noindex header, and the GPTBot `403`. To redeploy without a change, run the workflow manually from `main`. Each production deploy uses Netlify credits, so the workflow ignores changes outside these paths.
+
+The workflow needs one secret. Create a Netlify personal access token, then add it as `NETLIFY_AUTH_TOKEN` in a GitHub environment named `demo`. Restrict that environment to the `main` branch. Do not give the demo environment production service secrets, and do not use the private-service deployment workflow for the demo.
 
 For a local preview with the same data and handler, run `bun run service/dashboard/preview.ts`. The local preview also serves the signed-out page and explainer assets; the public demo does not.
 
