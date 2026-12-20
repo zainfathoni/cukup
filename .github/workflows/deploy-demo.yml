@@ -69,10 +69,11 @@ jobs:
           grep -qi '^HTTP/[0-9.]* 200' <<<"$robots_headers"
           robots=$(curl --silent --show-error --fail --retry 3 "$DEPLOY_URL/robots.txt")
           grep -qx 'User-agent: GPTBot' <<<"$robots"
+          # The CDN caches pages by URL, not user agent, so check GPTBot on a URL nobody has requested yet.
+          bot=$(headers --user-agent 'Mozilla/5.0 (compatible; GPTBot/1.4; +https://openai.com/gptbot)' \
+            "$DEPLOY_URL/app/schedule?smoke=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
+          grep -qi '^HTTP/[0-9.]* 403' <<<"$bot"
           app=$(headers "$DEPLOY_URL/app")
           grep -qi '^HTTP/[0-9.]* 200' <<<"$app"
-          # Netlify sets its own noindex header on deploy permalinks, so accept any noindex value.
-          grep -qi '^x-robots-tag:.*noindex' <<<"$app"
-          bot=$(headers --user-agent 'Mozilla/5.0 (compatible; GPTBot/1.4; +https://openai.com/gptbot)' "$DEPLOY_URL/app")
-          grep -qi '^HTTP/[0-9.]* 403' <<<"$bot"
+          grep -qi '^x-robots-tag: noindex, nofollow' <<<"$app"
           printf 'Deployed the public demo: %s\n' "$DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
