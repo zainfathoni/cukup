@@ -7,6 +7,12 @@ const minute = 60_000
 // Monday 14 December 2026, 07:00 in Asia/Jakarta.
 const weekStartMs = Date.UTC(2026, 11, 14, 0, 0)
 const source = '7ebc7d16-3945-4e30-b46e-2c288d747f6f'
+// The nightly workflow raises this to search far more cases than a pull request run.
+const runScale = Number(process.env.CUKUP_PROPERTY_RUN_SCALE ?? '1')
+if (!Number.isInteger(runScale) || runScale < 1) {
+	throw new Error('CUKUP_PROPERTY_RUN_SCALE must be a positive integer')
+}
+const runs = (base: number) => base * runScale
 
 type Turn = {
 	session: number
@@ -105,7 +111,7 @@ describe('aggregation properties', () => {
 					expect(covers(union, value * minute)).toBe(covers(intervals, value * minute))
 				}
 			}),
-			{ numRuns: 2_000 },
+			{ numRuns: runs(2_000) },
 		)
 	})
 
@@ -122,7 +128,7 @@ describe('aggregation properties', () => {
 				expect(summarizeWork(shuffled, nowMs)).toEqual(expected)
 				expect(summarizeWork(redelivered, nowMs)).toEqual(expected)
 			}),
-			{ numRuns: 1_000 },
+			{ numRuns: runs(1_000) },
 		)
 	})
 
@@ -139,7 +145,7 @@ describe('aggregation properties', () => {
 				expect(normal).toBeGreaterThanOrEqual(noGrace)
 				expect(noGrace).toBeGreaterThanOrEqual(withMode('excluded'))
 			}),
-			{ numRuns: 1_000 },
+			{ numRuns: runs(1_000) },
 		)
 	})
 
@@ -154,7 +160,7 @@ describe('aggregation properties', () => {
 					expect(interval.endMs).toBeLessThanOrEqual(nowMs)
 				}
 			}),
-			{ numRuns: 1_000 },
+			{ numRuns: runs(1_000) },
 		)
 	})
 
@@ -165,7 +171,7 @@ describe('aggregation properties', () => {
 				const startsOnly = events.filter((event) => event.kind === 'agent.start')
 				expect(totalMs(events, nowMs)).toBeGreaterThanOrEqual(totalMs(startsOnly, nowMs))
 			}),
-			{ numRuns: 1_000 },
+			{ numRuns: runs(1_000) },
 		)
 	})
 })
