@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import { DEMO_FAVICON, DEMO_ROBOTS_TAG, DEMO_ROBOTS_TXT } from './demo.ts'
 
 const root = new URL('../../', import.meta.url)
 const client = await Bun.build({
@@ -23,7 +24,27 @@ await Bun.write(new URL('functions/demo.mjs', output), bundle.outputs[0]!)
 // A separate Netlify site: publish this directory and use its sibling functions directory.
 // Unknown paths still reach our explicit 404, never the production service.
 await Bun.write(new URL('public/_redirects', output), '/* /.netlify/functions/demo 200\n')
-await Bun.write(new URL('netlify.toml', output), '[build]\n  publish = "public"\n  functions = "functions"\n\n[functions]\n  node_bundler = "esbuild"\n')
+// Static files shadow the non-forced rewrite above, so these requests never invoke the function.
+await Bun.write(new URL('public/robots.txt', output), DEMO_ROBOTS_TXT)
+await Bun.write(new URL('public/assets/dashboard.css', output), css)
+await Bun.write(new URL('public/assets/dashboard.js', output), javascript)
+await Bun.write(new URL('public/assets/favicon.svg', output), DEMO_FAVICON)
+await Bun.write(new URL('netlify.toml', output), `[build]
+  publish = "public"
+  functions = "functions"
+
+[functions]
+  node_bundler = "esbuild"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Robots-Tag = "${DEMO_ROBOTS_TAG}"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+    Cross-Origin-Resource-Policy = "same-origin"
+`)
 console.log(`Demo function: dist/demo/functions/demo.mjs (${bundle.outputs[0]!.size} bytes)`)
 console.log(`Embedded assets: CSS ${Buffer.byteLength(css)} bytes; browser JS ${Buffer.byteLength(javascript)} bytes`)
+console.log('Static: robots.txt and /assets/*. The function sets its own CDN cache and X-Robots-Tag headers.')
 console.log('Netlify publish: dist/demo/public; functions: dist/demo/functions. No environment variables required.')

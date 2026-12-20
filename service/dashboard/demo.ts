@@ -8,6 +8,17 @@ import { navigationFromUrl, selectionFromUrl } from './navigation.ts'
 
 export type DemoAssets = { css: string; javascript: string }
 const MAX_BODY_BYTES = 32 * 1024
+/** Crawlers that ignored robots.txt and requested every filter combination. */
+const BLOCKED_CRAWLERS = /GPTBot/i
+/**
+ * The demo data and clock are frozen, so a GET response depends only on its URL until the next deploy.
+ * A deploy invalidates the Netlify CDN cache, so a long TTL is safe. `durable` lets other edge nodes
+ * reuse a stored response instead of invoking the function again.
+ */
+export const DEMO_CDN_CACHE = 'public, durable, s-maxage=31536000, stale-while-revalidate=86400'
+export const DEMO_FAVICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#26201a"/><circle cx="16" cy="16" r="9" fill="#ffd84d"/></svg>'
+export const DEMO_ROBOTS_TAG = 'noindex, nofollow'
+export const DEMO_ROBOTS_TXT = 'User-agent: GPTBot\nDisallow: /\n\nUser-agent: *\nDisallow: /app\nDisallow: /dashboard/\n'
 
 /** A deliberately separate public surface: no backend/auth/DB imports or configuration. */
 export function createDemoHandler(assets: DemoAssets, previewGroups?: () => ProjectGroups): (request: Request) => Promise<Response> {
@@ -38,11 +49,19 @@ export function createDemoHandler(assets: DemoAssets, previewGroups?: () => Proj
 				'cross-origin-resource-policy': 'same-origin',
 				'cross-origin-opener-policy': 'same-origin',
 				'permissions-policy': 'camera=(), geolocation=(), microphone=(), payment=(), usb=()',
+				'x-robots-tag': DEMO_ROBOTS_TAG,
+				// The local preview has editable groups, so only the public demo is cached.
+				...(!previewGroups && request.method === 'GET' && status < 400 && { 'netlify-cdn-cache-control': DEMO_CDN_CACHE }),
 				...extra,
 			} })
 		}
 		const error = (message: string, status: number, extra = {}) => response(JSON.stringify({ error: message }), status, undefined, extra)
 		const methodNotAllowed = (allow: string) => error('method_not_allowed', 405, { allow })
+		if (BLOCKED_CRAWLERS.test(request.headers.get('user-agent') ?? '')) return error('crawler_blocked', 403)
+		if (path === '/robots.txt') {
+			if (request.method !== 'GET') return methodNotAllowed('GET')
+			return response(DEMO_ROBOTS_TXT, 200, 'text/plain; charset=utf-8')
+		}
 		if (path === '/dashboard/report') {
 			if (request.method !== 'POST') return methodNotAllowed('POST')
 			if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
@@ -78,7 +97,7 @@ export function createDemoHandler(assets: DemoAssets, previewGroups?: () => Proj
 			if (request.method !== 'GET') return methodNotAllowed('GET')
 			if (path === '/assets/dashboard.css') return response(assets.css, 200, 'text/css; charset=utf-8')
 			if (path === '/assets/dashboard.js') return response(assets.javascript, 200, 'text/javascript; charset=utf-8')
-			if (path === '/assets/favicon.svg') return response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#26201a"/><circle cx="16" cy="16" r="9" fill="#ffd84d"/></svg>', 200, 'image/svg+xml')
+			if (path === '/assets/favicon.svg') return response(DEMO_FAVICON, 200, 'image/svg+xml')
 			return response('', 303, 'text/plain; charset=utf-8', { location: '/app' })
 		}
 		const navigation = navigationFromUrl(url)
