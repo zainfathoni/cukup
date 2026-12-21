@@ -372,7 +372,7 @@ describe('append-only ingestion', () => {
 				workEvent({ eventId: '01990b2e-1c00-7000-8000-000000000002' }),
 				now,
 			),
-		).toEqual({ outcome: 'conflicted', reason: 'source_sequence_conflict' })
+		).toEqual({ outcome: 'conflicted', reason: 'source_sequence_conflict', latestSourceSequence: 1 })
 		expect(store.events()).toEqual([
 			expect.objectContaining({ eventId: original.eventId, sessionId: original.sessionId }),
 		])
@@ -420,7 +420,7 @@ describe('append-only ingestion', () => {
 				},
 				now + 1,
 			),
-		).toEqual({ outcome: 'conflicted', reason: 'source_sequence_conflict' })
+		).toEqual({ outcome: 'conflicted', reason: 'source_sequence_conflict', latestSourceSequence: 2 })
 		expect(reopened.events()).toEqual([
 			expect.objectContaining({ schemaVersion: 1 }),
 			expect.objectContaining({ schemaVersion: 2, projectSlug: 'cukup-service' }),
@@ -498,7 +498,7 @@ describe('append-only ingestion', () => {
 				}),
 				now,
 			),
-		).toEqual({ outcome: 'rejected', reason: 'source_sequence_order' })
+		).toEqual({ outcome: 'rejected', reason: 'source_sequence_order', latestSourceSequence: 3 })
 		expect(store.ingest(principal, later, now + 1).outcome).toBe('duplicate')
 		store.close()
 	})

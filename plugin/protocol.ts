@@ -29,10 +29,23 @@ export type OutboxEvent =
 
 export type DeliveryStatus = 'accepted' | 'duplicate' | 'conflict' | 'rejected'
 
-export type DeliveryResult = {
-	event_id: string
-	status: DeliveryStatus
-}
+/**
+ * A delivery result. `resequence` means the service did not store the event because its
+ * source_sequence was already used or too low, as after this plugin's database was restored from
+ * an older copy. The event, and every later one, should be resent from `next_source_sequence`.
+ * `source_sequence` is the sequence the event was sent with.
+ */
+export type DeliveryResult =
+	| { event_id: string; status: DeliveryStatus }
+	| {
+			event_id: string
+			status: 'resequence'
+			source_sequence: number
+			next_source_sequence: number
+	  }
+
+/** Request header with which the plugin opts in to `resequence` results. */
+export const SEQUENCE_RECOVERY_HEADER = 'Cukup-Sequence-Recovery'
 
 export type SummaryPeriod = {
 	status: 'UNDER' | 'COMPLETE' | 'OVER'
@@ -241,16 +254,27 @@ export class CukupServiceClient {
 			throw new ServiceRequestError('protocol', false)
 		}
 
-		const sent = new Set(events.map((event) => event.event_id))
+		const sent = new Map(events.map((event) => [event.event_id, event.source_sequence]))
 		const seen = new Set<string>()
-		return body.results.map((value) => {
+		return body.results.map((value): DeliveryResult => {
 			if (!isRecord(value) || typeof value.event_id !== 'string' || !sent.has(value.event_id)) {
 				throw new ServiceRequestError('protocol', false)
 			}
-			if (seen.has(value.event_id) || !isDeliveryStatus(value.status)) {
-				throw new ServiceRequestError('protocol', false)
-			}
+			if (seen.has(value.event_id)) throw new ServiceRequestError('protocol', false)
 			seen.add(value.event_id)
+			if (value.status === 'resequence') {
+				const next = value.next_source_sequence
+				if (typeof next !== 'number' || !Number.isSafeInteger(next) || next < 1) {
+					throw new ServiceRequestError('protocol', false)
+				}
+				return {
+					event_id: value.event_id,
+					status: 'resequence',
+					source_sequence: sent.get(value.event_id)!,
+					next_source_sequence: next,
+				}
+			}
+			if (!isDeliveryStatus(value.status)) throw new ServiceRequestError('protocol', false)
 			return { event_id: value.event_id, status: value.status }
 		})
 	}
@@ -383,6 +407,7 @@ export class CukupServiceClient {
 				headers: {
 					accept: 'application/json',
 					...(path.startsWith('/v1/summary') || path.startsWith('/v1/work-plan?') ? { 'Cukup-Groups': '1' } : {}),
+					...(path === '/v1/events:batch' ? { [SEQUENCE_RECOVERY_HEADER]: '1' } : {}),
 					authorization: `Bearer ${token}`,
 					...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
 				},

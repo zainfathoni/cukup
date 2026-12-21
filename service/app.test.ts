@@ -106,13 +106,19 @@ test('thread counting requires authentication and owned immutable session links,
 		expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [link] }, other)).status).toBe(409)
 		expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [link] }, workloadToken())).status).toBe(409)
 		expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [link, { ...link, thread_key: otherKey }] })).status).toBe(409)
-		expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [link, { ...link, session_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }] })).status).toBe(409)
 		expect((await (await send('/v1/summary', 'GET')).json()).daily.worked_minutes).toBe(10)
+		const unknownSession = { ...link, session_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
+		const partial = await send('/v1/thread-sessions:batch', 'POST', { sessions: [link, unknownSession] })
+		expect(partial.status).toBe(200)
+		expect(await partial.json()).toEqual({ linked: 2, skipped: 1 })
+		expect((await (await send('/v1/summary', 'GET')).json()).daily.worked_minutes).toBe(0)
 		for (const sessions of [[], Array(101).fill(link), [{ ...link, thread_id: 'T-private' }]]) {
 			expect((await send('/v1/thread-sessions:batch', 'POST', { sessions })).status).toBe(400)
 		}
 		for (let retry = 0; retry < 2; retry++) {
-			expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [link] })).status).toBe(200)
+			const retried = await send('/v1/thread-sessions:batch', 'POST', { sessions: [link] })
+			expect(retried.status).toBe(200)
+			expect(await retried.json()).toEqual({ linked: 1, skipped: 0 })
 		}
 		expect((await (await send('/v1/summary', 'GET')).json()).daily.worked_minutes).toBe(0)
 		expect((await send('/v1/thread-sessions:batch', 'POST', { sessions: [{ ...link, thread_key: otherKey }] })).status).toBe(409)

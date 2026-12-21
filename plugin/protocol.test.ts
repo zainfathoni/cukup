@@ -224,4 +224,24 @@ describe('CukupServiceClient', () => {
 			}
 		}
 	})
+
+	test('asks for sequence recovery and reads resequence results with the sequence it sent', async () => {
+		let headers: Headers | undefined
+		let results: unknown[] = [{ event_id: event.event_id, status: 'resequence', next_source_sequence: 9 }]
+		const client = new CukupServiceClient('https://cukup.dev', async (_url, init) => {
+			headers = new Headers(init?.headers)
+			return Response.json({ results })
+		})
+		expect(await client.uploadBatch(token, [event])).toEqual([{
+			event_id: event.event_id,
+			status: 'resequence',
+			source_sequence: event.source_sequence,
+			next_source_sequence: 9,
+		}])
+		expect(headers?.get('Cukup-Sequence-Recovery')).toBe('1')
+		for (const next of [undefined, 0, 1.5, '9']) {
+			results = [{ event_id: event.event_id, status: 'resequence', next_source_sequence: next }]
+			await expect(client.uploadBatch(token, [event])).rejects.toBeInstanceOf(ServiceRequestError)
+		}
+	})
 })

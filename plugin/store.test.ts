@@ -415,4 +415,28 @@ describe('WorkHoursStore', () => {
 		).toBe(0)
 		unchanged.close()
 	})
+
+	test('renumbers pending events in order past the sequence the service asks for', () => {
+		const store = new WorkHoursStore(databasePath())
+		const first = store.record({ threadId: 'T-one', messageId: '1', kind: 'start', atMs: 100 })!
+		store.recordEndIfStarted({ threadId: 'T-one', messageId: '1', kind: 'end', status: 'done', atMs: 200 })
+		store.record({ threadId: 'T-one', messageId: '2', kind: 'start', atMs: 300 })
+		const sent = store.pendingEvents(10)
+
+		store.applyDeliveryResults([
+			{ event_id: first.event_id, status: 'resequence', source_sequence: first.source_sequence, next_source_sequence: 10 },
+		])
+		const moved = store.pendingEvents(10)
+		expect(moved.map((event) => event.event_id)).toEqual(sent.map((event) => event.event_id))
+		expect(moved.map((event) => event.source_sequence)).toEqual([10, 11, 12])
+		expect(store.outboxCounts()).toEqual({ pending: 3, conflict: 0, rejected: 0 })
+
+		// A late answer to the request sent before the move changes nothing.
+		store.applyDeliveryResults([
+			{ event_id: first.event_id, status: 'resequence', source_sequence: first.source_sequence, next_source_sequence: 20 },
+		])
+		expect(store.pendingEvents(10).map((event) => event.source_sequence)).toEqual([10, 11, 12])
+		expect(store.record({ threadId: 'T-one', messageId: '3', kind: 'start', atMs: 400 })?.source_sequence).toBe(13)
+		store.close()
+	})
 })

@@ -9,7 +9,8 @@ import { SOCIAL_IMAGE_ROUTE } from './dashboard/social-image.ts'
 import { ServiceLogger } from './logger.ts'
 import {
 	MAX_REQUEST_BYTES,
-	batchResult,
+	SEQUENCE_RECOVERY_HEADER,
+	batchResults,
 	parseBatch,
 	isThreadKey,
 	parseCountingMode,
@@ -220,8 +221,9 @@ async function authenticatedResponse(
 		if (body.outcome === 'too_large') return json({ error: 'payload_too_large' }, 413)
 		const sessions = body.outcome === 'valid' ? parseThreadSessions(body.value) : undefined
 		if (!sessions) return json({ error: 'invalid_request' }, 400)
-		if (!store.linkThreadSessions(principal, sessions)) return json({ error: 'session_link_conflict' }, 409)
-		return json({ linked: sessions.length })
+		const linked = store.linkThreadSessions(principal, sessions)
+		if (!linked) return json({ error: 'session_link_conflict' }, 409)
+		return json(linked)
 	}
 	if (url.pathname.startsWith('/v1/target-overrides/')) {
 		if (store.groupSettings()) return json({ error: 'use_group_settings' }, 409)
@@ -288,15 +290,12 @@ async function authenticatedResponse(
 		if (!entries) return json({ error: 'invalid_request' }, 400)
 
 		const receivedAtMs = now()
-		const results: BatchResult[] = entries.map((entry) => {
-			if (!('event' in entry)) {
-				return {
-					event_id: entry.eventId ?? '',
-					status: 'rejected',
-				}
-			}
-			return batchResult(entry, store.ingest(principal, entry.event, receivedAtMs))
-		})
+		const results: BatchResult[] = batchResults(
+			entries,
+			(event) => store.ingest(principal, event, receivedAtMs),
+			(event) => store.isStored(event),
+			request.headers.get(SEQUENCE_RECOVERY_HEADER) === '1',
+		)
 		return json({ results })
 	}
 	return json({ error: 'not_found' }, 404)

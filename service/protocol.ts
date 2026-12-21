@@ -54,9 +54,52 @@ export type ParsedBatchEntry =
 			reason: 'invalid_event' | 'prohibited_field' | 'source_sequence_order'
 	  }
 
-export type BatchResult = {
-	event_id: string
-	status: 'accepted' | 'duplicate' | 'conflict' | 'rejected'
+export type BatchResult =
+	| {
+			event_id: string
+			status: 'accepted' | 'duplicate' | 'conflict' | 'rejected'
+	  }
+	| {
+			event_id: string
+			status: 'resequence'
+			/** Resend the event with this source_sequence or a higher one. */
+			next_source_sequence: number
+	  }
+
+/** Request header with which a plugin opts in to `resequence` batch results. */
+export const SEQUENCE_RECOVERY_HEADER = 'Cukup-Sequence-Recovery'
+
+/**
+ * Batch results with sequence recovery. When an event fails only because its source_sequence is
+ * taken or below the source's latest, as after a plugin database is restored from an older copy,
+ * the event is not stored. That event and every later event from the same source in the batch are
+ * answered `resequence`, so the plugin can renumber them in order. Later events that are already
+ * stored are answered `duplicate`.
+ */
+export function batchResults(
+	entries: readonly ParsedBatchEntry[],
+	ingest: (event: WorkEvent) => IngestOutcome,
+	isStored: (event: WorkEvent) => boolean,
+	sequenceRecovery: boolean,
+): BatchResult[] {
+	const resequenceFrom = new Map<string, number>()
+	return entries.map((entry) => {
+		if (!('event' in entry)) return { event_id: entry.eventId ?? '', status: 'rejected' }
+		const eventId = entry.eventId ?? ''
+		const halted = sequenceRecovery ? resequenceFrom.get(entry.event.sourceInstance) : undefined
+		if (halted !== undefined) {
+			return isStored(entry.event)
+				? { event_id: eventId, status: 'duplicate' }
+				: { event_id: eventId, status: 'resequence', next_source_sequence: halted }
+		}
+		const outcome = ingest(entry.event)
+		if (sequenceRecovery && 'latestSourceSequence' in outcome) {
+			const next = outcome.latestSourceSequence + 1
+			resequenceFrom.set(entry.event.sourceInstance, next)
+			return { event_id: eventId, status: 'resequence', next_source_sequence: next }
+		}
+		return batchResult(entry, outcome)
+	})
 }
 
 export function parseExecutorProfile(value: unknown): string | undefined {

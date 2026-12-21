@@ -34,6 +34,8 @@ export type LocalStack = {
 	/** The bearer token the local service store issued for this stack. */
 	token: string
 	client: CukupServiceClient
+	/** The service app's in-process fetch, for building clients that inject faults. */
+	fetch(request: Request): Promise<Response>
 	sync: SyncEngine
 	close(): Promise<void>
 }
@@ -101,6 +103,7 @@ export function createLocalStack(options: LocalStackOptions = {}): LocalStack {
 			serviceStore: createdServiceStore,
 			token: issued.token,
 			client,
+			fetch: (request) => app.fetch(request),
 			sync,
 			async close() {
 				try {
