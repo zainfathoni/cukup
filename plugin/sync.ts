@@ -29,6 +29,7 @@ export type SyncCycleResult = {
 export type ExecutorProfile =
 	| { kind: 'local'; hostname: string }
 	| { kind: 'remote'; executorLabel: typeof REMOTE_EXECUTOR_LABEL }
+	| { kind: 'contributor'; alias: string }
 
 type Timer = ReturnType<typeof setTimeout>
 
@@ -106,6 +107,10 @@ export class SyncEngine {
 		this.#trackingGap = undefined
 	}
 
+	get contributorAlias(): string | undefined {
+		return this.#executorProfile?.kind === 'contributor' ? this.#executorProfile.alias : undefined
+	}
+
 	async prepareNewTurn(): Promise<void> {
 		if (this.#attributionConfigured) return
 		let ready = this.#attributionReady
@@ -117,6 +122,7 @@ export class SyncEngine {
 	}
 
 	attributionForNewTurn(projectSlug: string | null): EventAttribution {
+		if (this.contributorAlias) return { schemaVersion: 2, projectSlug: this.contributorAlias }
 		return this.#preferredNewEventSchemaVersion === EVENT_SCHEMA_VERSION_V2
 			? { schemaVersion: EVENT_SCHEMA_VERSION_V2, projectSlug }
 			: UNASSIGNED_V1_ATTRIBUTION
@@ -167,11 +173,14 @@ export class SyncEngine {
 			const clock = await this.#client!.sampleTime(token)
 			this.#store.recordClockSample(clock)
 
+			const authoritativeSummary = !this.contributorAlias
 			if (Math.abs(clock.offsetMs) > MAX_CLIENT_CLOCK_SKEW_MS) {
-				const summary = await this.#client!.fetchSummary(token)
-				this.#store.cacheSummary(summary, this.#now())
+				if (authoritativeSummary) {
+					const summary = await this.#client!.fetchSummary(token)
+					this.#store.cacheSummary(summary, this.#now())
+				}
 				this.#recordFailure('clock-skew', true)
-				return { authoritativeSummary: true, errorKind: 'clock-skew' }
+				return { authoritativeSummary, errorKind: 'clock-skew' }
 			}
 
 			for (let batchNumber = 0; batchNumber < 10; batchNumber += 1) {
@@ -194,11 +203,13 @@ export class SyncEngine {
 				}
 				if (this.#store.pendingThreadSessions(1).length > 0) this.#schedule(0)
 			}
-			const summary = await this.#client!.fetchSummary(token)
-			this.#store.cacheSummary(summary, this.#now())
+			if (authoritativeSummary) {
+				const summary = await this.#client!.fetchSummary(token)
+				this.#store.cacheSummary(summary, this.#now())
+			}
 			this.#store.recordSyncSuccess()
 			if (this.#store.outboxCounts().pending > 0) this.#schedule(0)
-			return { authoritativeSummary: true }
+			return { authoritativeSummary }
 		} catch (error) {
 			if (error instanceof ServiceRequestError) {
 				this.#recordFailure(error.kind, error.retryable)
@@ -219,6 +230,13 @@ export class SyncEngine {
 	async #configureAttribution(token: string): Promise<void> {
 		if (!this.#executorProfile) return
 		const capabilities = await this.#client!.fetchCapabilities(token)
+		if (this.#executorProfile.kind === 'contributor') {
+			if (capabilities?.contributorAlias !== this.#executorProfile.alias || !supportsEventSchema(capabilities, 2)) {
+				throw new ServiceRequestError('protocol', false)
+			}
+			return
+		}
+		if (capabilities?.contributorAlias) throw new ServiceRequestError('protocol', false)
 		this.#threadCountingSupported = capabilities?.threadCounting === true
 		const hasPendingV2 = this.#store.hasPendingEventSchema(EVENT_SCHEMA_VERSION_V2)
 		if (!capabilities) {

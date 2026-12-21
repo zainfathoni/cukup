@@ -123,6 +123,7 @@ export type ServiceCapabilities = {
 	acceptedEventSchemaVersions: Array<1 | 2>
 	preferredNewEventSchemaVersion: 1 | 2
 	threadCounting?: boolean
+	contributorAlias?: string
 }
 
 export type TargetOverride = {
@@ -208,6 +209,7 @@ export class CukupServiceClient {
 		return {
 			acceptedEventSchemaVersions: [...acceptedEventSchemaVersions],
 			preferredNewEventSchemaVersion: body.preferred_new_event_schema_version,
+			...(typeof body.contributor_alias === 'string' ? { contributorAlias: body.contributor_alias } : {}),
 			...(body.thread_counting === true ? { threadCounting: true } : {}),
 		}
 	}

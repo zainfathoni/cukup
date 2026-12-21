@@ -62,7 +62,7 @@ function fixture(path = databasePath()): {
 			store,
 			apiHostname: 'api.cukup.dev',
 			dashboardHostname: 'cukup.dev',
-			oidcVerifier: { verify: async (value) => value === workloadToken() },
+			oidcVerifier: { verify: async (value) => value === workloadToken() ? { kind: 'oidc' } : false },
 			now: () => now,
 			logger: new ServiceLogger((line) => logs.push(line)),
 			fleetHostnames: new Set(['workstation-a', 'backup-host']),
@@ -79,6 +79,38 @@ function request(
 	if (token) headers.set('authorization', `Bearer ${token}`)
 	return new Request(`${origin}${path}`, { ...init, headers })
 }
+
+test('contributors can only upload their alias and cannot collide with other accounts', async () => {
+	const store = new ServiceStore(databasePath())
+	const app = createApp({ store, apiHostname: 'api.cukup.dev', dashboardHostname: 'cukup.dev',
+		now: () => now, logger: new ServiceLogger(() => {}),
+		oidcVerifier: { verify: async id => id === 'owner' ? { kind: 'oidc' } :
+			{ kind: 'oidc', contributor: { alias: id, namespace: `account-${id}` } } } })
+	const upload = async (token: string, events: unknown[]) => {
+		const response = await app.fetch(request('/v1/events:batch', { token, method: 'POST',
+			headers: { 'content-type': 'application/json' }, body: JSON.stringify({ events }) }))
+		const { results } = await response.json() as { results: { status: string }[] }
+		return results.map(r => r.status)
+	}
+	try {
+		for (const [method, path] of [['GET', 'summary'], ['GET', 'work-plan'], ['GET', 'groups'], ['PUT', 'groups'],
+			['PUT', 'executor-profile'], ['DELETE', 'target-overrides/2026-08-31'], ['POST', 'thread-sessions:batch'],
+			['PUT', `thread-counting/${'a'.repeat(64)}`], ['GET', 'future-route']]) {
+			expect((await app.fetch(request(`/v1/${path}`, { method, token: 'lab' }))).status).toBe(403)
+		}
+		expect(await upload('lab', [wireEvent(1), wireEvent(2, 'agent.start', { schema_version: 2, project_slug: 'studio' })]))
+			.toEqual(['rejected', 'rejected'])
+		for (const id of ['owner', 'lab', 'studio']) {
+			const fields = { schema_version: 2, project_slug: id }
+			const pair = [wireEvent(1, 'agent.start', fields), wireEvent(2, 'agent.end', fields)]
+			expect(await upload(id, pair)).toEqual(['accepted', 'accepted'])
+			expect(await upload(id, pair)).toEqual(['duplicate', 'duplicate'])
+		}
+		expect(store.events()).toHaveLength(6)
+		const report = await app.fetch(request('/v1/summary', { token: 'owner' }))
+		expect(await report.json()).toMatchObject({ daily: { worked_minutes: 10 } })
+	} finally { store.close() }
+})
 
 test('thread counting requires authentication and owned immutable session links, validates input, and keeps thread keys out of logs', async () => {
 	const { app, store, token, logs } = fixture()

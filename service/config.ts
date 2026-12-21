@@ -26,10 +26,20 @@ export function defaultServiceDatabasePath(): string {
 	return process.env.CUKUP_DATABASE_PATH?.trim() || join('data', 'cukup.sqlite')
 }
 
-export function configuredAllowedOidcUserId(): string {
-	const userId = process.env.CUKUP_OIDC_ALLOWED_USER_ID?.trim()
-	if (!userId) throw new Error('CUKUP_OIDC_ALLOWED_USER_ID is required')
-	return userId
+export function configuredOidcAccounts(environment = process.env) {
+	const owner = environment.CUKUP_OIDC_ALLOWED_USER_ID?.trim()
+	if (!owner || /[,\s]/.test(owner)) throw new Error('CUKUP_OIDC_ALLOWED_USER_ID must contain one ID')
+	const contributors = new Map<string, string>()
+	const value = environment.CUKUP_OIDC_CONTRIBUTORS?.trim()
+	for (const entry of value ? value.split(',') : []) {
+		const [id, alias] = entry.split(':')
+		if (!id || !/^[A-Za-z0-9_-]+$/.test(id) || !alias || !isCanonicalProjectSlug(alias) ||
+			entry !== `${id}:${alias}` || id === owner || contributors.has(id)) {
+			throw new Error('CUKUP_OIDC_CONTRIBUTORS requires unique non-owner ID:project-alias pairs')
+		}
+		contributors.set(id, alias)
+	}
+	return { owner, contributors }
 }
 
 export function configuredApiHostname(

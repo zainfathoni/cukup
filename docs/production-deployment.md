@@ -45,7 +45,9 @@ Kamal starts the service with `--groups`. On first use, the service requires the
 
 The workflows derive the source repository and GHCR image from the GitHub repository. Kamal uses its owner as the registry username. Keep the existing credentials. Do not rotate runtime secrets or change owner IDs as part of this migration: preflight checks the two hostnames, the database bind mount, and the runtime secrets against the running container before any deploy.
 
-The deploy check verifies the new Work list on the candidate container. The prior container can have a different list or no list. All other runtime hash inputs must match. If Kamal recreates the prior container during rollback, it uses the prior Work list or omits the setting if it was absent. The rollback check compares the full prior runtime hash. A changed list takes effect on a new release, not a repeat deployment of the current SHA.
+Keep the original Amp ID pinned. To allow [upload-only contributors](self-hosting.md#use-more-than-one-amp-account-for-the-same-owner), set the optional `production` secret `CUKUP_OIDC_CONTRIBUTORS` to comma-separated `ID:alias` pairs without spaces. Remove the secret to return to owner-only orb access.
+
+The deploy check verifies the Work list and extra Amp IDs on the candidate container. The prior container can have different lists or no lists. Changes require a new release. A repeat deployment of the current SHA rejects changes. Rollback restores the previous lists and checks the full prior runtime hash. If a release removes an account and rolls back, that account has access again.
 
 Leave the four `CUKUP_TRUST_BASE_*` variables unset for a deployment already running a verified GHCR release. If the host still runs the retained legacy trust-repair container, set all four to its approved exact identity: `CUKUP_TRUST_BASE_VERSION` (full commit SHA with suffix), `CUKUP_TRUST_BASE_IMAGE` (image and tag), `CUKUP_TRUST_BASE_IMAGE_ID` (`sha256:` digest), and `CUKUP_TRUST_BASE_CONTAINER_ID` (full container ID). This does not bypass the pinned runtime checks.
 

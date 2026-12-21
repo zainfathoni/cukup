@@ -127,6 +127,11 @@ async function authenticatedResponse(
 	preferredNewEventSchemaVersion: 1 | 2,
 	workProjects: ProjectRules | undefined,
 ): Promise<Response> {
+	const contributor = principal.kind === 'oidc' ? principal.contributor : undefined
+	if (contributor && !(request.method === 'GET' && ['/v1/time', '/v1/capabilities'].includes(url.pathname)) &&
+		!(request.method === 'POST' && url.pathname === '/v1/events:batch')) {
+		return json({ error: 'forbidden' }, 403)
+	}
 	if (url.pathname === '/v1/time') {
 		return request.method === 'GET'
 			? json({ server_time: new Date(now()).toISOString() })
@@ -250,9 +255,10 @@ async function authenticatedResponse(
 		return request.method === 'GET'
 			? json({
 					schema_version: 1,
-					accepted_event_schema_versions: [1, 2],
-					preferred_new_event_schema_version: preferredNewEventSchemaVersion,
-					thread_counting: true,
+					accepted_event_schema_versions: contributor ? [2] : [1, 2],
+					preferred_new_event_schema_version: contributor ? 2 : preferredNewEventSchemaVersion,
+					thread_counting: !contributor,
+					...(contributor && { contributor_alias: contributor.alias }),
 				})
 			: json({ error: 'method_not_allowed' }, 405, { allow: 'GET' })
 	}
@@ -311,7 +317,7 @@ async function authenticate(
 	if (!match) return undefined
 	const credential = match[1]!
 	if (isBearerToken(credential)) return store.authenticateBearer(credential)
-	return (await oidcVerifier.verify(credential)) ? { kind: 'oidc' } : undefined
+	return (await oidcVerifier.verify(credential)) || undefined
 }
 
 function isSecureRequest(request: Request, trustTlsProxy: boolean): boolean {
