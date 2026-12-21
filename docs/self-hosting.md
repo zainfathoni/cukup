@@ -20,6 +20,21 @@ amp orb id-token --audience https://cukup.dev | python3 -c 'import base64,json,s
 
 Keep `https://cukup.dev` as the Amp token **audience**. The plugin and service use this same audience for all installations. It does not select an installation or set the plugin's network destination.
 
+### Use more than one Amp account for the same owner
+
+Keep the original ID in `CUKUP_OIDC_ALLOWED_USER_ID`. The owner keeps the full plugin and GitHub dashboard login. For other accounts, use the upload-only contributor plugin on Amp orbs. It does nothing on local machines.
+
+Check workspace rules before you start. All turns in orbs the contributor owns share one alias. This includes turns that teammates start in the contributor's multiplayer threads. The plugin skips project lookup and thread links. The events contain timing, event type, opaque IDs, sequence numbers and the alias. Contributors cannot read personal reports or change settings.
+
+Each API request also sends a temporary [Amp identity token](https://ampcode.com/docs/orbs/handling-secrets#oidc) to the service. It can include the email address, user, workspace, project and thread IDs, visibility and multiplayer status. Cukup verifies the token but does not store the token or its raw claims. Multiplayer participants can access files and settings in the orb.
+
+1. Get each contributor ID with the command above. Set `CUKUP_OIDC_CONTRIBUTORS=user_second:studio,user_third:lab` on the service. Replace the example IDs and aliases. Use commas without spaces. Keep the owner out of this list.
+2. Check each alias against existing project slugs. Matching names combine activity in reports. Add each alias to the intended group if necessary. Unlisted aliases count as Play.
+3. Build both plugins with `bun run build:plugin`. In each contributor's personal User Plugins repository, install only `dist/contributor.js` as `cukup-contributor.js`. Do not install the owner plugin or use a shared workspace plugin. Check for [project or system plugins](https://ampcode.com/docs/customize/plugins#plugin-locations-and-precedence) with the same name. They override the personal plugin. Set `CUKUP_SERVICE_URL` to the HTTPS API origin and `CUKUP_PROJECT_ALIAS` to the account's alias in its personal orb settings. No machine token or pairing code is necessary.
+4. Start a fresh orb. Check `work_hours_sync_status` for pending uploads, errors and gaps. Confirm the alias on the owner's dashboard. A missing or mismatched alias blocks upload. Before changing an alias, finish pending uploads. Each account, origin and alias has a separate local queue.
+
+To stop orb access, remove the pair and recreate the container. Remove the contributor plugin to stop local recording. Existing activity stays in the dashboard. Machine credentials are independent of orb permissions.
+
 ## 2. Build and start the service
 
 Run these commands only for a fresh install, from a clean source checkout. Keep the real environment file outside the checkout. Replace the placeholders with your hostnames, IDs, OAuth credentials, and a session key. To generate a session key, run `openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'` in a private terminal. Do not share the result.
@@ -56,7 +71,7 @@ From another machine, check that `https://api.cukup.example.com/healthz` returns
 
 ## 3. Build and configure the Amp plugin
 
-On a machine with Bun installed, run `bun install --frozen-lockfile` and `bun run build:plugin` in the checkout. Install `dist/plugin.js` as `cukup.js` in one of the [Amp plugin locations](https://ampcode.com/docs/customize/plugins#plugin-locations-and-precedence). For a local install, use `~/.config/amp/plugins/cukup.js` (or `$XDG_CONFIG_HOME/amp/plugins/cukup.js` when set). For orbs, use your own personal plugin repository, or put the bundle in `.amp/plugins/cukup.js` in a project that the orb checks out. Do not install two copies in the same executor.
+These steps apply only to the owner. On a machine with Bun installed, run `bun install --frozen-lockfile` and `bun run build:plugin` in the checkout. Install `dist/plugin.js` as `cukup.js` in one of the [Amp plugin locations](https://ampcode.com/docs/customize/plugins#plugin-locations-and-precedence). For a local install, use `~/.config/amp/plugins/cukup.js` (or `$XDG_CONFIG_HOME/amp/plugins/cukup.js` when set). For orbs, use your own personal plugin repository, or put the bundle in `.amp/plugins/cukup.js` in a project that the orb checks out. Do not install two copies in the same executor.
 
 Set `CUKUP_SERVICE_URL=https://api.cukup.example.com` in the environment of **each** executor that uses the plugin. Export it before starting local Amp. For orbs add it to your [personal Amp environment variables](https://ampcode.com/docs/orbs/handling-secrets) and start a fresh orb. Use the API origin over HTTPS, without a path. An unset or blank value disables all Cukup delivery, not local turn tracking. New turns recorded in this state stay Unassigned and count as Play after sync. If you already use Cukup, set the destination before you replace the plugin.
 

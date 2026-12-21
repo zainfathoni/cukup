@@ -39,10 +39,11 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 		startedAt: number,
 		monotonicStartedAt: number,
 	): Promise<boolean> => {
-		const [, projectAttribution] = await Promise.all([
-			sync.prepareNewTurn(),
-			resolveProjectAttribution(),
-		])
+		let slug = sync.contributorAlias
+		if (!slug) {
+			const [, project] = await Promise.all([sync.prepareNewTurn(), resolveProjectAttribution()])
+			slug = project?.slug
+		}
 		const recorded = store.record(
 			{
 				threadId,
@@ -51,11 +52,11 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 				atMs: startedAt,
 			},
 			undefined,
-			sync.attributionForNewTurn(projectAttribution?.slug ?? null),
+			sync.attributionForNewTurn(slug ?? null),
 		)
 		if (recorded) monotonicStarts.set(turnKey({ threadId, messageId }), monotonicStartedAt)
 		sync.kick()
-		return projectAttribution !== undefined
+		return slug !== undefined
 	}
 
 	const recordEnd = (

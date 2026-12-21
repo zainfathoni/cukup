@@ -153,7 +153,7 @@ Stop if any integrity, checksum, authentication, attribution, target, or summary
 ## Incident boundaries
 
 - Revoke only the affected physical token.
-- Change the allowed OIDC user only as an intentional policy change.
+- Keep the OIDC owner ID fixed. To revoke a contributor, remove its mapping and [deploy a new release](production-deployment.md). A settings change alone does not stop uploads. Check the active mappings after rollback.
 - Never mutate accepted evidence to make a conflict pass.
 - Use authenticated checks and database tools for diagnosis.
 - Treat unauthenticated health as liveness only.
