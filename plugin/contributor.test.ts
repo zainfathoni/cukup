@@ -1,0 +1,67 @@
+import { expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createApp } from '../service/app.ts'
+import { ServiceLogger } from '../service/logger.ts'
+import { ServiceStore } from '../service/store.ts'
+import contributor from './contributor.ts'
+
+test('only the matching orb uploads, without project lookups, thread links or personal reports', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'cukup-contributor-'))
+	const store = new ServiceStore(join(root, 'service', 'state.sqlite'))
+	const token = 'synthetic-contributor-token'.repeat(2)
+	const app = createApp({ store, apiHostname: 'api.example.test', dashboardHostname: 'example.test',
+		logger: new ServiceLogger(() => {}), oidcVerifier: { verify: async value => value === token &&
+			{ kind: 'oidc', contributor: { namespace: 'account', alias: 'studio' } } } })
+	const settings = { XDG_STATE_HOME: root, CUKUP_SERVICE_URL: 'https://api.example.test',
+		CUKUP_PROJECT_ALIAS: 'studio', AMP_PROJECT_ID: 'private-project' }
+	const previous = new Map(Object.keys(settings).map(key => [key, process.env[key]]))
+	const originalFetch = globalThis.fetch
+	const requests: string[] = []
+	const commands: string[] = []
+	try {
+		Object.assign(process.env, settings)
+		globalThis.fetch = (async (url: string, init: RequestInit) => {
+			const request = new Request(url, init)
+			requests.push(request.url + ' ' + await request.clone().text())
+			return app.fetch(request)
+		}) as typeof fetch
+		contributor({ system: { executor: { kind: 'local' } } } as never)
+		for (const alias of ['wrong', 'studio']) {
+			process.env.CUKUP_PROJECT_ALIAS = alias
+			const hooks = new Map<string, (event: unknown, ctx: unknown) => Promise<void>>()
+			const tools = new Map<string, () => Promise<string>>()
+			let dispose = async () => {}
+			contributor({
+				system: { executor: { kind: 'remote' }, user: { id: 'test-user' } },
+				$: async (parts: TemplateStringsArray) => {
+					commands.push(parts[0]!)
+					return { exitCode: 0, stdout: token, stderr: '' }
+				},
+				threads: { get: () => ({ state: { get: async () => 'idle', subscribe: () => ({ unsubscribe() {} }) } }) },
+				on: hooks.set.bind(hooks), onDispose(callback: typeof dispose) { dispose = callback },
+				registerTool(tool: { name: string; execute: () => Promise<string> }) { tools.set(tool.name, tool.execute) },
+			} as never)
+			const event = { id: 'private-message', thread: { id: 'private-thread' }, status: 'done' }
+			const ctx = { ui: { notify: async () => {} } }
+			await hooks.get('agent.start')!(event, ctx)
+			await hooks.get('agent.end')!(event, ctx)
+			expect([...tools.keys()]).toEqual(['work_hours_sync_status'])
+			expect(await tools.get('work_hours_sync_status')!()).toContain('pending')
+			await dispose()
+			if (alias === 'wrong') expect(requests.every(r => r.endsWith('/capabilities '))).toBeTrue()
+		}
+		expect(store.events().map(e => e.projectSlug)).toEqual(['studio', 'studio'])
+		expect(commands.every(c => c.startsWith('amp orb id-token'))).toBeTrue()
+		expect(requests.join('\n')).not.toMatch(/private-|thread_key|summary|groups|work-plan|thread-sessions/)
+	} finally {
+		globalThis.fetch = originalFetch
+		for (const [key, value] of previous) {
+			if (value === undefined) delete process.env[key]
+			else process.env[key] = value
+		}
+		store.close()
+		rmSync(root, { recursive: true, force: true })
+	}
+})

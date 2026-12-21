@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from 'jose'
 import { OIDC_AUDIENCE, OIDC_ISSUER } from './config.ts'
+import type { OrbPrincipal } from './types.ts'
 
 const TOKEN_PREFIX = 'cukup_v1_'
 const TOKEN_PATTERN = /^cukup_v1_[A-Za-z0-9_-]{43}$/
@@ -22,7 +23,8 @@ export function hashBearerToken(token: string): string {
 }
 
 type OidcVerifierOptions = {
-	allowedUserId: string
+	owner: string
+	contributors: ReadonlyMap<string, string>
 	issuer?: string
 	audience?: string
 	fetch?: typeof globalThis.fetch
@@ -32,7 +34,8 @@ type OidcVerifierOptions = {
 type CachedJwks = { value: JSONWebKeySet; expiresAtMs: number }
 
 export class OidcVerifier {
-	readonly #allowedUserId: string
+	readonly #owner: string
+	readonly #contributors: ReadonlyMap<string, string>
 	readonly #issuer: string
 	readonly #audience: string
 	readonly #fetch: typeof globalThis.fetch
@@ -41,15 +44,15 @@ export class OidcVerifier {
 	#loadingJwks?: Promise<JSONWebKeySet>
 
 	constructor(options: OidcVerifierOptions) {
-		if (!options.allowedUserId.trim()) throw new Error('An allowed OIDC user_id is required')
-		this.#allowedUserId = options.allowedUserId
+		this.#owner = options.owner
+		this.#contributors = options.contributors
 		this.#issuer = options.issuer ?? OIDC_ISSUER
 		this.#audience = options.audience ?? OIDC_AUDIENCE
 		this.#fetch = options.fetch ?? globalThis.fetch
 		this.#now = options.now ?? Date.now
 	}
 
-	async verify(token: string): Promise<boolean> {
+	async verify(token: string): Promise<OrbPrincipal | false> {
 		if (token.length > 16_384 || token.split('.').length !== 3) return false
 		try {
 			return await this.#verifyWithJwks(token, await this.#jwks())
@@ -65,19 +68,20 @@ export class OidcVerifier {
 		}
 	}
 
-	async #verifyWithJwks(token: string, jwks: JSONWebKeySet): Promise<boolean> {
+	async #verifyWithJwks(token: string, jwks: JSONWebKeySet): Promise<OrbPrincipal | false> {
 		const result = await jwtVerify(token, createLocalJWKSet(jwks), {
 			algorithms: ['RS256'],
 			issuer: this.#issuer,
 			audience: this.#audience,
 			currentDate: new Date(this.#now()),
 		})
-		return (
-			typeof result.payload.exp === 'number' &&
-			Number.isFinite(result.payload.exp) &&
-			result.payload.token_use === 'exchanged' &&
-			result.payload.user_id === this.#allowedUserId
-		)
+		const { exp, token_use, user_id } = result.payload
+		if (!Number.isFinite(exp) || token_use !== 'exchanged' || typeof user_id !== 'string') return false
+		if (user_id === this.#owner) return { kind: 'oidc' }
+		const alias = this.#contributors.get(user_id)
+		if (!alias) return false
+		const namespace = createHash('sha256').update(`cukup-contributor\0${user_id}`).digest('hex')
+		return { kind: 'oidc', contributor: { namespace, alias } }
 	}
 
 	async #jwks(): Promise<JSONWebKeySet> {

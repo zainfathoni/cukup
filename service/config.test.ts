@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+	configuredOidcAccounts,
 	configuredApiHostname,
 	configuredDashboard,
 	configuredDashboardHostname,
@@ -9,6 +10,15 @@ import {
 	isCanonicalFleetHostname,
 	isCanonicalProjectSlug,
 } from './config.ts'
+
+test('requires one owner and rejects ambiguous or invalid contributor aliases', () => {
+	const owner = { CUKUP_OIDC_ALLOWED_USER_ID: 'user_owner' }
+	expect(configuredOidcAccounts(owner).contributors.size).toBe(0)
+	expect(() => configuredOidcAccounts({ CUKUP_OIDC_CONTRIBUTORS: 'user_extra:lab' })).toThrow('CUKUP_OIDC_ALLOWED_USER_ID')
+	for (const pairs of ['extra', 'a:lab,', 'a:lab,a:studio', 'user_owner:lab', 'a:Lab', 'a:b:c', '*:lab']) {
+		expect(() => configuredOidcAccounts({ ...owner, CUKUP_OIDC_CONTRIBUTORS: pairs })).toThrow('CUKUP_OIDC_CONTRIBUTORS')
+	}
+})
 
 describe('attribution configuration', () => {
 	test('parses only canonical, non-reserved Fleet hostnames', () => {

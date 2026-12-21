@@ -1,7 +1,7 @@
 import { createApp } from './app.ts'
 import { OidcVerifier } from './auth.ts'
 import {
-	configuredAllowedOidcUserId,
+	configuredOidcAccounts,
 	configuredApiHostname,
 	configuredDashboard,
 	configuredDashboardHostname,
@@ -31,7 +31,7 @@ if (!directTls && !behindTlsProxy && !loopbackOnly) {
 	throw new Error('Non-loopback service binding requires direct TLS or CUKUP_BEHIND_TLS_PROXY=1')
 }
 
-const allowedOidcUserId = configuredAllowedOidcUserId()
+const accounts = configuredOidcAccounts()
 const apiHostname = configuredApiHostname()
 const dashboardHostname = configuredDashboardHostname()
 if (apiHostname === dashboardHostname) throw new Error('API and dashboard hostnames must be different')
@@ -67,7 +67,7 @@ if (dashboardConfiguration) {
 }
 const app = createApp({
 	store,
-	oidcVerifier: new OidcVerifier({ allowedUserId: allowedOidcUserId }),
+	oidcVerifier: new OidcVerifier(accounts),
 	logger,
 	requireHttps: !loopbackOnly,
 	trustTlsProxy: behindTlsProxy,
