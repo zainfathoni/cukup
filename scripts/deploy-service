@@ -107,6 +107,17 @@ if [[ -n "${CUKUP_OIDC_CONTRIBUTORS:-}" && ! "$CUKUP_OIDC_CONTRIBUTORS" =~ ^$con
 	printf 'CUKUP_OIDC_CONTRIBUTORS must contain comma-separated ID:alias pairs without spaces\n' >&2
 	exit 1
 fi
+IFS=, read -r -a contributors <<< "${CUKUP_OIDC_CONTRIBUTORS:-}"
+seen_ids=",$CUKUP_OIDC_ALLOWED_USER_ID,"
+for pair in "${contributors[@]}"; do
+	id="${pair%%:*}"
+	slug="${pair#*:}"
+	if [[ "$seen_ids" == *",$id,"* ]] || (( ${#slug} > 64 )); then
+		printf 'Contributors must have unique non-owner IDs and aliases of at most 64 characters\n' >&2
+		exit 1
+	fi
+	seen_ids+="$id,"
+done
 [[ "$CUKUP_WORK_PROJECTS" =~ ^$project_slug(,$project_slug)*$ ]] || {
 	printf 'CUKUP_WORK_PROJECTS must contain comma-separated project slugs without spaces\n' >&2
 	exit 1

@@ -502,7 +502,8 @@ grep -Fq 'deployment failed at phase: runtime-configuration' "$root/mismatch-std
 assert_absent '(^| )(deploy|rollback)( |$)' "$root/kamal.log"
 assert_absent 'systemctl start cukup-backup.service' "$root/ssh.log"
 
-for control in TEST_RUNNING_API_HOST=wrong.example.test TEST_DATA_DIRECTORY=/srv/other TEST_BAD_IMAGE_SOURCE=1 TEST_CONFIG_BASE_VERSION= TEST_CONFIG_API_HOST= TEST_CONFIG_WORK_PROJECTS= TEST_CONFIG_WORK_PROJECTS=invalid_slug; do
+for control in TEST_RUNNING_API_HOST=wrong.example.test TEST_DATA_DIRECTORY=/srv/other TEST_BAD_IMAGE_SOURCE=1 TEST_CONFIG_BASE_VERSION= TEST_CONFIG_API_HOST= TEST_CONFIG_WORK_PROJECTS= TEST_CONFIG_WORK_PROJECTS=invalid_slug \
+	TEST_CONFIG_IDS=test:lab TEST_CONFIG_IDS=second:lab,second:studio TEST_CONFIG_IDS=second:$(printf 'a%.0s' {1..65}); do
 	: > "$root/kamal.log"
 	: > "$root/ssh.log"
 	if (export "$control"; run_operator "$root/target-summary" deploy) 2> "$root/target-stderr"; then

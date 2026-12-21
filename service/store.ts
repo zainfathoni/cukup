@@ -331,7 +331,7 @@ export class ServiceStore {
 			if (event.schemaVersion !== 2 || event.projectSlug !== alias) {
 				return { outcome: 'rejected', reason: 'source_not_authorized' }
 			}
-			// Scope each random UUID separately. Never store a common account identifier (ADR 0002).
+			// Scope each random UUID separately so stored events do not share an account identifier.
 			const scoped = (id: string) => createHash('sha256').update(`${namespace}:${id}`).digest('hex')
 			event = { ...event, sourceInstance: scoped(event.sourceInstance), eventId: scoped(event.eventId) }
 		}

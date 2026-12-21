@@ -48,7 +48,12 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 			await hooks.get('agent.start')!(event, ctx)
 			await hooks.get('agent.end')!(event, ctx)
 			expect([...tools.keys()]).toEqual(['work_hours_sync_status'])
-			expect(await tools.get('work_hours_sync_status')!()).toContain('pending')
+			const status = tools.get('work_hours_sync_status')!
+			const expected = alias === 'wrong' ? '2 pending' : '0 pending'
+			for (let attempt = 0; attempt < 100 && !(await status()).includes(expected); attempt++) {
+				await Bun.sleep(5)
+			}
+			expect(await status()).toContain(`${expected}, 0 rejected, 0 conflicts`)
 			await dispose()
 			if (alias === 'wrong') expect(requests.every(r => r.endsWith('/capabilities '))).toBeTrue()
 		}
