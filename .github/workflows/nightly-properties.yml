@@ -32,3 +32,9 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun test --timeout 1800000 service/aggregation.property.test.ts
+
+      - name: Run sync property tests with 20 times the pull request cases
+        # Each case runs real SQLite databases, so it is much slower than the aggregation cases.
+        env:
+          CUKUP_PROPERTY_RUN_SCALE: '20'
+        run: bun test --timeout 1800000 service/sync.property.test.ts
