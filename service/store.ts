@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { parseGroups, validPlayDefaults, type ProjectGroups } from './groups.ts'
 import { chmodSync, mkdirSync } from 'node:fs'
@@ -326,6 +326,15 @@ export class ServiceStore {
 	}
 
 	ingest(principal: Principal, event: WorkEvent, receivedAtMs: number): IngestOutcome {
+		if (principal.kind === 'oidc' && principal.contributor) {
+			const { alias, namespace } = principal.contributor
+			if (event.schemaVersion !== 2 || event.projectSlug !== alias) {
+				return { outcome: 'rejected', reason: 'source_not_authorized' }
+			}
+			// Scope each random UUID separately so stored events do not share an account identifier.
+			const scoped = (id: string) => createHash('sha256').update(`${namespace}:${id}`).digest('hex')
+			event = { ...event, sourceInstance: scoped(event.sourceInstance), eventId: scoped(event.eventId) }
+		}
 		const ingest = this.#database.transaction((): IngestOutcome => {
 			const owner = this.#database
 				.query<SourceOwnerRow, [string]>(

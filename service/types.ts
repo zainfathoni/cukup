@@ -36,9 +36,11 @@ export type AttributedStoredWorkEvent = StoredWorkEvent & {
 	executorLabel: ExecutorLabel
 }
 
+export type OrbPrincipal = { kind: 'oidc'; contributor?: { namespace: string; alias: string } }
+
 export type Principal =
 	| { kind: 'bearer'; tokenId: string }
-	| { kind: 'oidc' }
+	| OrbPrincipal
 
 export type IngestOutcome =
 	| { outcome: 'accepted'; receivedAt: string }
