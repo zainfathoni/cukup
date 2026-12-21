@@ -299,7 +299,7 @@ async function authenticatedResponse(
 		const results: BatchResult[] = batchResults(
 			entries,
 			(event) => store.ingest(principal, event, receivedAtMs),
-			(event) => store.isStored(event),
+			(event) => store.isStored(principal, event),
 			request.headers.get(SEQUENCE_RECOVERY_HEADER) === '1',
 		)
 		return json({ results })

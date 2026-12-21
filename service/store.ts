@@ -325,16 +325,9 @@ export class ServiceStore {
 		)
 	}
 
-	ingest(principal: Principal, event: WorkEvent, receivedAtMs: number): IngestOutcome {
-		if (principal.kind === 'oidc' && principal.contributor) {
-			const { alias, namespace } = principal.contributor
-			if (event.schemaVersion !== 2 || event.projectSlug !== alias) {
-				return { outcome: 'rejected', reason: 'source_not_authorized' }
-			}
-			// Scope each random UUID separately so stored events do not share an account identifier.
-			const scoped = (id: string) => createHash('sha256').update(`${namespace}:${id}`).digest('hex')
-			event = { ...event, sourceInstance: scoped(event.sourceInstance), eventId: scoped(event.eventId) }
-		}
+	ingest(principal: Principal, received: WorkEvent, receivedAtMs: number): IngestOutcome {
+		const event = scopedEvent(principal, received)
+		if (!event) return { outcome: 'rejected', reason: 'source_not_authorized' }
 		const ingest = this.#database.transaction((): IngestOutcome => {
 			const owner = this.#database
 				.query<SourceOwnerRow, [string]>(
@@ -765,8 +758,10 @@ export class ServiceStore {
 		migrate.immediate()
 	}
 
-	/** Whether this exact event is already stored, without storing anything. */
-	isStored(event: WorkEvent): boolean {
+	/** Whether this exact event, as this principal sent it, is already stored. Stores nothing. */
+	isStored(principal: Principal, received: WorkEvent): boolean {
+		const event = scopedEvent(principal, received)
+		if (!event) return false
 		const row = this.#eventById(event.eventId)
 		return row !== null && immutableEventEquals(row, event)
 	}
@@ -810,6 +805,19 @@ export class ServiceStore {
 			)
 			.get(sourceInstance, sourceSequence)
 	}
+}
+
+/**
+ * The event as the service stores it for this principal, or undefined if the principal may not
+ * send it. A contributor's random IDs are scoped separately so stored events do not share an
+ * account identifier.
+ */
+function scopedEvent(principal: Principal, event: WorkEvent): WorkEvent | undefined {
+	if (principal.kind !== 'oidc' || !principal.contributor) return event
+	const { alias, namespace } = principal.contributor
+	if (event.schemaVersion !== 2 || event.projectSlug !== alias) return undefined
+	const scoped = (id: string) => createHash('sha256').update(`${namespace}:${id}`).digest('hex')
+	return { ...event, sourceInstance: scoped(event.sourceInstance), eventId: scoped(event.eventId) }
 }
 
 function principalOwns(owner: SourceOwnerRow, principal: Principal): boolean {

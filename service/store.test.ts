@@ -688,4 +688,17 @@ describe('authentication and source ownership', () => {
 		expect(store.linkThreadSessions(principal, [{ ...known, thread_key: 'b'.repeat(64) }])).toBeUndefined()
 		store.close()
 	})
+
+	test('reports an event as stored only as the principal that sent it', () => {
+		const store = new ServiceStore(databasePath())
+		const alice = { kind: 'oidc' as const, contributor: { alias: 'alice', namespace: 'account-alice' } }
+		const bob = { kind: 'oidc' as const, contributor: { alias: 'alice', namespace: 'account-bob' } }
+		const event = workEvent({ schemaVersion: 2, projectSlug: 'alice' })
+		expect(store.isStored(alice, event)).toBeFalse()
+		expect(store.ingest(alice, event, now).outcome).toBe('accepted')
+		expect(store.isStored(alice, event)).toBeTrue()
+		expect(store.isStored(bob, event)).toBeFalse()
+		expect(store.isStored(alice, { ...event, projectSlug: 'bob' })).toBeFalse()
+		store.close()
+	})
 })
