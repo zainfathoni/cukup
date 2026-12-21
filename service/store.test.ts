@@ -671,4 +671,21 @@ describe('authentication and source ownership', () => {
 		).toEqual({ outcome: 'rejected', reason: 'source_not_authorized' })
 		store.close()
 	})
+
+	test('skips links for sessions whose start it does not have, and still rejects conflicting links', () => {
+		const store = new ServiceStore(databasePath())
+		const principal = store.authenticateBearer(store.issueBearer(now).token)!
+		const other = store.authenticateBearer(store.issueBearer(now).token)!
+		const start = workEvent()
+		expect(store.ingest(principal, start, now).outcome).toBe('accepted')
+		const key = 'a'.repeat(64)
+		const known = { source_instance_id: sourceA, session_id: start.sessionId, thread_key: key }
+		const lost = { ...known, session_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
+
+		expect(store.linkThreadSessions(principal, [known, lost])).toEqual({ linked: 2, skipped: 1 })
+		expect(store.linkThreadSessions(principal, [lost])).toEqual({ linked: 1, skipped: 1 })
+		expect(store.linkThreadSessions(other, [known])).toBeUndefined()
+		expect(store.linkThreadSessions(principal, [{ ...known, thread_key: 'b'.repeat(64) }])).toBeUndefined()
+		store.close()
+	})
 })
