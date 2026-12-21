@@ -12,7 +12,7 @@ backend="--backend=typescript"
 
 $quint typecheck "$spec"
 
-for main in safe pluginRestore serviceRestore; do
+for main in safe pluginRestore serviceRestore pluginRestoreUnfixed serviceRestoreUnfixed; do
 	$quint test "$spec" --main="$main" $backend --max-samples=20
 done
 

@@ -25,6 +25,8 @@ module cukupSync {
   const SKEW: bool             // allow future-dated evidence (service rejects it as clock_skew)
   const PLUGIN_RESTORE: bool   // fault: plugin state.sqlite goes back to an older copy
   const SERVICE_RESTORE: bool  // fault: service database goes back to an older backup
+  const MAX_SEQ: int           // highest source_sequence the model looks at (renumbering goes past MAX_EVENTS)
+  const FIXES: bool            // the two restore fixes: sequence recovery, and linking that skips lost starts
 
   // ------------------------------------------------------------------
   // Types
@@ -46,8 +48,17 @@ module cukupSync {
   // outbox.delivery_state; the rejected state is split by reason so the checks can tell them apart.
   type DeliveryState = Pending | Conflict | RejectedOrder | RejectedSkew
 
-  // IngestOutcome as mapped by batchResult in service/protocol.ts.
-  type Outcome = Accepted | Duplicate | Conflicted | RejectOrder | RejectSkew
+  // IngestOutcome, as batchResults in service/protocol.ts turns it into a batch result.
+  // ConflictSeq and RejectOrder carry the source's latest stored sequence. Resequence(n) means
+  // "not stored; resend from sequence n" (only with FIXES, when the plugin asks for it).
+  type Outcome =
+    | Accepted
+    | Duplicate
+    | ConflictId
+    | ConflictSeq(int)
+    | RejectOrder(int)
+    | RejectSkew
+    | Resequence(int)
 
   type Entry = { ev: Event, st: DeliveryState }
 
@@ -60,10 +71,15 @@ module cukupSync {
     linked: Set[int],        // thread_session_links
   }
 
-  type Result = { id: int, outcome: Outcome }
+  // seq is the source_sequence the event was sent with.
+  type Result = { id: int, seq: int, outcome: Outcome }
 
   // An HTTP request in flight. cursor = how many events the service has already committed.
-  type Request = { reqId: int, inst: str, proc: int, batch: List[Event], cursor: int, results: List[Result] }
+  // halt > 0 once an event of the batch failed on its sequence: later events are not stored and
+  // are answered Resequence(halt) (FIXES only).
+  type Request = {
+    reqId: int, inst: str, proc: int, batch: List[Event], cursor: int, results: List[Result], halt: int,
+  }
   type Response = { reqId: int, inst: str, proc: int, results: List[Result] }
 
   // What aggregation keeps of a session: it counts, and it is closed or runs to the crash cap.
@@ -112,7 +128,7 @@ module cukupSync {
 
   // pendingEvents(limit): pending rows ORDER BY source_sequence LIMIT n.
   pure def pendingBatch(p: Plugin, n: int): List[Event] =
-    range(1, MAX_EVENTS + 1).foldl(List(), (acc, s) =>
+    range(1, MAX_SEQ + 1).foldl(List(), (acc, s) =>
       p.outbox.keys()
         .filter(k => p.outbox.get(k).st == Pending and p.outbox.get(k).ev.seq == s)
         .fold(acc, (a, k) => if (a.length() < n) a.append(p.outbox.get(k).ev) else a))
@@ -126,11 +142,11 @@ module cukupSync {
     val byId = store.filter(x => x.id == e.id)
     val bySeq = store.filter(x => x.inst == e.inst and x.seq == e.seq)
     if (byId != Set())
-      { store: store, outcome: if (byId.contains(e)) Duplicate else Conflicted }
+      { store: store, outcome: if (byId.contains(e)) Duplicate else ConflictId }
     else if (bySeq != Set())
-      { store: store, outcome: if (bySeq.contains(e)) Duplicate else Conflicted }
+      { store: store, outcome: if (bySeq.contains(e)) Duplicate else ConflictSeq(latestSeq(store, e.inst)) }
     else if (e.seq < latestSeq(store, e.inst))
-      { store: store, outcome: RejectOrder }
+      { store: store, outcome: RejectOrder(latestSeq(store, e.inst)) }
     else if (e.skewed)
       { store: store, outcome: RejectSkew }
     else
@@ -141,18 +157,52 @@ module cukupSync {
       { ...p, outbox: p.outbox.set(id, { ...p.outbox.get(id), st: st }) }
     else p
 
-  // applyDeliveryResults: accepted/duplicate delete the row whatever its state; the others mark a
-  // pending row.
+  // applyDeliveryResults: accepted/duplicate delete the row whatever its state; conflicts and
+  // rejections mark a pending row; resequence results are collected for #resequence.
+  pure def applyOne(q: Plugin, r: Result): Plugin =
+    if (not(q.outbox.keys().contains(r.id))) q
+    else match r.outcome {
+      | Accepted => { ...q, outbox: without(q.outbox, r.id) }
+      | Duplicate => { ...q, outbox: without(q.outbox, r.id) }
+      | ConflictId => markIfPending(q, r.id, Conflict)
+      | ConflictSeq(_) => markIfPending(q, r.id, Conflict)
+      | RejectOrder(_) => markIfPending(q, r.id, RejectedOrder)
+      | RejectSkew => markIfPending(q, r.id, RejectedSkew)
+      | Resequence(_) => q
+    }
+
+  pure def nextFrom(o: Outcome): int = match o { | Resequence(n) => n | _ => 0 }
+
+  // A resequence result counts only while its row is pending with the sequence it was sent with.
+  pure def liveResequence(p: Plugin, r: Result): bool =
+    nextFrom(r.outcome) > 0 and p.outbox.keys().contains(r.id)
+      and p.outbox.get(r.id).st == Pending and p.outbox.get(r.id).ev.seq == r.seq
+
+  // WorkHoursStore.#resequence: the reported rows and every later pending row move, in order, to
+  // fresh sequences from max(nextSeq, the service's floor). legacy_migrations moves with them.
+  pure def resequence(p: Plugin, results: List[Result]): Plugin =
+    val live = results.foldl(List(), (acc, r) => if (liveResequence(p, r)) acc.append(r) else acc)
+    if (live.length() == 0) p
+    else
+      val from = live.foldl(MAX_SEQ + 1, (m, r) => if (r.seq < m) r.seq else m)
+      val floor = live.foldl(0, (m, r) => if (nextFrom(r.outcome) > m) nextFrom(r.outcome) else m)
+      val base = if (floor > p.nextSeq) floor else p.nextSeq
+      val moving = range(from, MAX_SEQ + 1).foldl(List(), (acc, sq) =>
+        p.outbox.keys()
+          .filter(k => p.outbox.get(k).st == Pending and p.outbox.get(k).ev.seq == sq)
+          .fold(acc, (a, k) => a.append(k)))
+      val moved = range(0, moving.length()).foldl(p, (q, j) =>
+        val k = moving[j]
+        val e2 = { ...q.outbox.get(k).ev, seq: base + j }
+        {
+          ...q,
+          outbox: q.outbox.set(k, { ...q.outbox.get(k), ev: e2 }),
+          local: q.local.map(x => if (x.id == k) e2 else x),
+        })
+      { ...moved, nextSeq: base + moving.length() }
+
   pure def applyResults(p: Plugin, results: List[Result]): Plugin =
-    results.foldl(p, (q, r) =>
-      if (not(q.outbox.keys().contains(r.id))) q
-      else match r.outcome {
-        | Accepted => { ...q, outbox: without(q.outbox, r.id) }
-        | Duplicate => { ...q, outbox: without(q.outbox, r.id) }
-        | Conflicted => markIfPending(q, r.id, Conflict)
-        | RejectOrder => markIfPending(q, r.id, RejectedOrder)
-        | RejectSkew => markIfPending(q, r.id, RejectedSkew)
-      })
+    resequence(results.foldl(p, applyOne), results)
 
   // buildSessionIntervals, reduced to which sessions count and whether each is closed.
   pure def summarize(store: Set[Event]): Set[Counted] =
@@ -223,7 +273,7 @@ module cukupSync {
       b.length() > 0,
       net' = {
         ...net,
-        requests: net.requests.union(Set({ reqId: net.nextReq, inst: i, proc: pr, batch: b, cursor: 0, results: List() })),
+        requests: net.requests.union(Set({ reqId: net.nextReq, inst: i, proc: pr, batch: b, cursor: 0, results: List(), halt: 0 })),
         inflight: net.inflight.set((i, pr), net.nextReq),
         nextReq: net.nextReq + 1,
       },
@@ -232,10 +282,32 @@ module cukupSync {
     }
 
   // The service commits one event (its own transaction). When the batch is done it answers.
+  pure def isStored(store: Set[Event], e: Event): bool = store.contains(e)
+
+  // batchResults with sequence recovery: after the first sequence failure in a batch, the service
+  // stores nothing more from that source in the batch.
+  pure def handle(store: Set[Event], c: Request, e: Event): { store: Set[Event], outcome: Outcome, halt: int } =
+    if (FIXES and c.halt > 0)
+      { store: store, outcome: if (isStored(store, e)) Duplicate else Resequence(c.halt), halt: c.halt }
+    else
+      val r = ingest(store, e)
+      match r.outcome {
+        | ConflictSeq(n) => if (FIXES) { store: store, outcome: Resequence(n + 1), halt: n + 1 }
+                            else { store: store, outcome: r.outcome, halt: 0 }
+        | RejectOrder(n) => if (FIXES) { store: store, outcome: Resequence(n + 1), halt: n + 1 }
+                            else { store: store, outcome: r.outcome, halt: 0 }
+        | _ => { store: r.store, outcome: r.outcome, halt: 0 }
+      }
+
   action serverStep(c: Request): bool =
     val e = c.batch[c.cursor]
-    val r = ingest(svc.events, e)
-    val c2 = { ...c, cursor: c.cursor + 1, results: c.results.append({ id: e.id, outcome: r.outcome }) }
+    val r = handle(svc.events, c, e)
+    val c2 = {
+      ...c,
+      cursor: c.cursor + 1,
+      results: c.results.append({ id: e.id, seq: e.seq, outcome: r.outcome }),
+      halt: r.halt,
+    }
     val done = c2.cursor == c2.batch.length()
     all {
       net' = {
@@ -252,7 +324,7 @@ module cukupSync {
 
   // A proxy or load balancer delivers the same HTTP request again.
   action redeliver(c: Request): bool = all {
-    net' = { ...net, requests: net.requests.union(Set({ ...c, cursor: 0, results: List() })) },
+    net' = { ...net, requests: net.requests.union(Set({ ...c, cursor: 0, results: List(), halt: 0 })) },
     plugins' = plugins, snapshots' = snapshots, svc' = svc, caches' = caches, ghost' = ghost,
     lastStep' = { name: "redeliver", inst: c.inst, proc: c.proc },
   }
@@ -301,12 +373,13 @@ module cukupSync {
     lastStep' = { name: "fetch", inst: i, proc: pr },
   }
 
-  // linkThreadSessions: the service validates the whole batch and answers 409 if any start is
-  // missing. The plugin then records a non-retryable protocol failure and skips fetchSummary.
+  // linkThreadSessions. Without FIXES the service answers 409 if any start is missing; the plugin
+  // then records a non-retryable protocol failure and skips fetchSummary. With FIXES it skips a
+  // session whose start it does not have.
   action link(i: str, pr: int): bool =
     val p = plugins.get(i)
     val cand = linkable(p)
-    val ok = cand.forall(s => svc.events.exists(x => x.inst == s.inst and x.session == s.session and x.kind == Start))
+    val ok = FIXES or cand.forall(s => svc.events.exists(x => x.inst == s.inst and x.session == s.session and x.kind == Start))
     all {
       net.inflight.get((i, pr)) == 0,
       cand != Set(),
@@ -392,23 +465,45 @@ module cukupSync {
   val AtMostOncePerSequence =
     svc.events.forall(a => svc.events.forall(b => (a.inst == b.inst and a.seq == b.seq) implies a == b))
 
-  // The service stores only what a plugin recorded, unchanged.
-  val NoPhantomEvents = svc.events.subseteq(ghost.recorded)
+  // Whether the service holds this event. Renumbering can change its sequence, so match by id.
+  def stored(id: int): bool = svc.events.exists(x => x.id == id)
+
+  pure def sameExceptSeq(a: Event, b: Event): bool =
+    a.id == b.id and a.inst == b.inst and a.session == b.session and a.kind == b.kind and a.skewed == b.skewed
+
+  // The service stores only what a plugin recorded; only the sequence may have been renumbered.
+  val NoPhantomEvents = svc.events.forall(x => ghost.recorded.exists(e => sameExceptSeq(e, x)))
 
   // The plugin deletes an outbox row only after the service has stored that event.
   val AckImpliesStored = INSTALLS.forall(i =>
     val p = plugins.get(i)
-    p.local.forall(e => p.outbox.keys().contains(e.id) or svc.events.contains(e)))
+    p.local.forall(e => p.outbox.keys().contains(e.id) or stored(e.id)))
+
+  def storedOrRetrying(e: Event): bool =
+    val ob = plugins.get(e.inst).outbox
+    or {
+      stored(e.id),
+      ob.keys().contains(e.id) and ob.get(e.id).st == Pending,
+      e.skewed,
+    }
 
   // Counted at least once: every recorded event is stored, still pending in an outbox (so it will
   // be retried), or was future-dated.
-  val NoLostEvents = ghost.recorded.forall(e =>
-    val ob = plugins.get(e.inst).outbox
-    or {
-      svc.events.contains(e),
-      ob.keys().contains(e.id) and ob.get(e.id).st == Pending,
-      e.skewed,
-    })
+  val NoLostEvents = ghost.recorded.forall(e => storedOrRetrying(e))
+
+  // The same, for the events a plugin still knows about. A restored state.sqlite forgets what it
+  // recorded after its copy was taken; nothing can bring that back.
+  val NoLostKnownEvents = INSTALLS.forall(i => plugins.get(i).local.forall(e => storedOrRetrying(e)))
+
+  // Renumbering keeps a session's end after its start, so aggregation still closes the session.
+  val SessionsCloseInOrder = svc.events.forall(e =>
+    e.kind == End implies svc.events.forall(s =>
+      (s.kind == Start and s.inst == e.inst and s.session == e.session) implies s.seq < e.seq))
+
+  // Every sequence stays within the range the model looks at.
+  val SequencesInBound = INSTALLS.forall(i =>
+    val p = plugins.get(i)
+    p.nextSeq <= MAX_SEQ + 1 and p.outbox.keys().forall(k => p.outbox.get(k).ev.seq <= MAX_SEQ))
 
   // No outbox row ends in conflict.
   val NoConflicts = INSTALLS.forall(i =>
@@ -443,6 +538,13 @@ module cukupSync {
   val ConvergesWhenQuiet = Quiescent implies INSTALLS.forall(i =>
     caches.summary.get(i) == summarize(ghost.recorded.filter(e => not(e.skewed))))
 
+  // After a restore: once things are quiet, everything the plugins still know is stored, and every
+  // installation shows the service's summary.
+  val KnownStoredWhenQuiet = Quiescent implies and {
+    INSTALLS.forall(i => plugins.get(i).local.forall(e => e.skewed or stored(e.id))),
+    INSTALLS.forall(i => caches.summary.get(i) == summarize(svc.events)),
+  }
+
   // All the safety properties that hold with no restore faults.
   val SyncSafety = and {
     AtMostOncePerEventId,
@@ -455,30 +557,42 @@ module cukupSync {
     LinksNeverConflict,
     SameRevisionSameSummary,
     ConvergesWhenQuiet,
+    SessionsCloseInOrder,
+    SequencesInBound,
   }
 
-  // What still holds when a plugin state.sqlite is restored from an older copy. NoConflicts,
-  // NoLostEvents and ConvergesWhenQuiet do not (see restoredPluginStrandsNewTurnTest).
+  // What holds, with FIXES, when a plugin state.sqlite is restored from an older copy. Only
+  // NoLostEvents and ConvergesWhenQuiet are left out: they count events recorded after the copy
+  // was taken, which the restore erased.
   val PluginRestoreSafety = and {
     AtMostOncePerEventId,
     AtMostOncePerSequence,
     NoPhantomEvents,
     AckImpliesStored,
+    NoLostKnownEvents,
+    NoConflicts,
     OnlySkewedRejected,
     LinksNeverConflict,
     SameRevisionSameSummary,
+    KnownStoredWhenQuiet,
+    SessionsCloseInOrder,
+    SequencesInBound,
   }
 
-  // What still holds when the service database is restored from an older backup.
-  // AckImpliesStored, NoLostEvents, LinksNeverConflict and ConvergesWhenQuiet do not
-  // (see restoredServiceWedgesLinkingTest).
+  // What holds, with FIXES, when the service database is restored from an older backup.
+  // AckImpliesStored, NoLostEvents, NoLostKnownEvents and the convergence checks are left out:
+  // events the plugins had already delivered are gone from the service, within the backup's
+  // recovery point.
   val ServiceRestoreSafety = and {
     AtMostOncePerEventId,
     AtMostOncePerSequence,
     NoPhantomEvents,
     NoConflicts,
     OnlySkewedRejected,
+    LinksNeverConflict,
     SameRevisionSameSummary,
+    SessionsCloseInOrder,
+    SequencesInBound,
   }
 
   // Witness (expected to be violated): a quiet state after every installation recorded all its
@@ -505,6 +619,8 @@ module safe {
     SKEW = true,
     PLUGIN_RESTORE = false,
     SERVICE_RESTORE = false,
+    MAX_SEQ = 8,
+    FIXES = true,
   ).*
 
   // Two installations each record one turn and sync; both show the same two closed sessions.
@@ -543,7 +659,7 @@ module safe {
       .expect(and { svc.events.size() == 2, Quiescent, SyncSafety })
 }
 
-// Same, plus a plugin state.sqlite going back to an older copy.
+// A plugin state.sqlite goes back to an older copy, with the fixes.
 module pluginRestore {
   import cukupSync(
     INSTALLS = Set("A"),
@@ -553,6 +669,63 @@ module pluginRestore {
     SKEW = false,
     PLUGIN_RESTORE = true,
     SERVICE_RESTORE = false,
+    MAX_SEQ = 16,
+    FIXES = true,
+  ).*
+
+  // As in restoredPluginStrandsNewTurnTest, the next turn reuses source_sequence 1. The service
+  // answers Resequence(2); the plugin renumbers the turn to 2 and the retry is stored.
+  run restoredPluginRecoversTest =
+    init
+      .then(pluginBackup("A"))
+      .then(recordStart("A", false))
+      .then(send("A", 1)).then(serveAny).then(deliverAny)
+      .then(pluginRestore("A"))
+      .then(recordStart("A", false))
+      .then(send("A", 1)).then(serveAny).then(deliverAny)
+      .expect(plugins.get("A").outbox.keys().forall(k => plugins.get("A").outbox.get(k).ev.seq == 2))
+      .then(send("A", 1)).then(serveAny).then(deliverAny).then(fetch("A", 1))
+      .expect(and { svc.events.size() == 2, Quiescent, PluginRestoreSafety, NoLostEvents })
+}
+
+// The service database goes back to an older backup, with the fixes.
+module serviceRestore {
+  import cukupSync(
+    INSTALLS = Set("A"),
+    PROCS = Set(1),
+    MAX_EVENTS = 4,
+    BATCH = 2,
+    SKEW = false,
+    PLUGIN_RESTORE = false,
+    SERVICE_RESTORE = true,
+    MAX_SEQ = 16,
+    FIXES = true,
+  ).*
+
+  // As in restoredServiceWedgesLinkingTest, but the service skips the lost session and the plugin
+  // links the rest and goes on syncing.
+  run restoredServiceKeepsSyncingTest =
+    init
+      .then(serviceBackup)
+      .then(recordStart("A", false))
+      .then(send("A", 1)).then(serveAny).then(deliverAny)
+      .then(serviceRestore)
+      .then(link("A", 1))
+      .expect(and { LinksNeverConflict, linkable(plugins.get("A")) == Set() })
+}
+
+// The same two faults without the fixes, as the code was before them.
+module pluginRestoreUnfixed {
+  import cukupSync(
+    INSTALLS = Set("A"),
+    PROCS = Set(1),
+    MAX_EVENTS = 4,
+    BATCH = 2,
+    SKEW = false,
+    PLUGIN_RESTORE = true,
+    SERVICE_RESTORE = false,
+    MAX_SEQ = 16,
+    FIXES = false,
   ).*
 
   // state.sqlite is copied while empty, one turn starts and syncs, then the copy is put back.
@@ -569,12 +742,11 @@ module pluginRestore {
       .expect(and {
         plugins.get("A").outbox.keys().exists(k => plugins.get("A").outbox.get(k).st == Conflict),
         not(NoConflicts),
-        not(NoLostEvents),
+        not(NoLostKnownEvents),
       })
 }
 
-// Same, plus the service database going back to an older backup.
-module serviceRestore {
+module serviceRestoreUnfixed {
   import cukupSync(
     INSTALLS = Set("A"),
     PROCS = Set(1),
@@ -583,6 +755,8 @@ module serviceRestore {
     SKEW = false,
     PLUGIN_RESTORE = false,
     SERVICE_RESTORE = true,
+    MAX_SEQ = 16,
+    FIXES = false,
   ).*
 
   // The service is backed up while empty, then accepts a start, then is restored. The plugin
