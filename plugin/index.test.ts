@@ -148,6 +148,31 @@ describe('work-hours plugin', () => {
 			expect(await editor.execute({}, context as never)).toContain('"play_defaults":{"soft":95,"upper":130}')
 			await expect(editor.execute(defaults, context as never)).rejects.toThrow('current revision')
 			expect(service.groupSettings()?.groups).toEqual([edit.group])
+			const days = tools.get('work_hours_update_days_off')!
+			const group = { name: 'Workshop', track: 'work', projects: [], limit: 'soft', minutes: [360,360,360,360,300,0,0] }
+			expect(service.saveGroup({ revision: 3, index: 1, group }).status).toBe(200)
+			const vacation = { group: group.name, changes: [
+				{ date: '2027-12-30', end: '2028-01-03', action: 'full_day_off' },
+				{ date: '2028-01-04', action: 'half_day' },
+			] }
+			approved = false
+			expect(await days.execute(vacation, context as never)).toContain('Approval was not given')
+			approved = true
+			responder = 'other'
+			expect(await days.execute(vacation, context as never)).toContain('No Cukup days changed')
+			responder = 'owner'
+			await expect(days.execute(vacation, { ...context, signal: AbortSignal.abort() } as never)).rejects.toThrow()
+			expect(service.groupSettings()?.revision).toBe(4)
+			previews.length = 0
+			expect(await days.execute({ group: group.name }, context as never)).toContain('No upcoming exceptions')
+			expect(await days.execute(vacation, context as never)).toContain('revision 5')
+			expect(await days.execute(vacation, context as never)).toContain('exception unchanged')
+			expect(previews).toHaveLength(1)
+			expect(previews[0]?.requireHuman).toBe(true)
+			expect(previews[0]?.message).toContain('Workshop (work)')
+			expect(previews[0]?.message).toContain('2027-12-31: soft 300 min → soft 0 min')
+			expect(previews[0]?.message).toContain('2028-01-04: soft 360 min → soft 180 min')
+			expect(service.groupSettings()?.groups[1]?.dates).toEqual({ '2027-12-30': 0, '2027-12-31': 0, '2028-01-03': 0, '2028-01-04': 180 })
 			const local = new Database(join(stateHome, 'amp-work-hours', 'state.sqlite'), { readonly: true })
 			try {
 				expect(local.query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?').get(`thread-counting:${threadId}`)?.value).toBe('no-grace')

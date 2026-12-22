@@ -272,6 +272,19 @@ export class CukupServiceClient {
 		return body.revision
 	}
 
+	async groupDaysOff(token: string, group: string, changes?: unknown, revision?: number) {
+		const response = await this.#request('/v1/groups/days-off', token, {
+			method: revision === undefined ? 'POST' : 'PUT', body: JSON.stringify({ group, changes, revision }),
+		}, true)
+		if (response.status === 404) throw new Error('This service does not support group days off. Check the service version and group settings.')
+		const body = await responseJSON(response)
+		if (!isRecord(body) || !isMinutes(body.revision) || typeof body.message !== 'string' || !body.message.startsWith(`${group} (`) ||
+			typeof body.changed !== 'boolean' || (revision !== undefined && body.revision !== revision + Number(body.changed))) {
+			throw new ServiceRequestError('protocol', false)
+		}
+		return { revision: body.revision, message: body.message, changed: body.changed }
+	}
+
 	async fetchSummary(token: string): Promise<AuthoritativeSummary> {
 		const response = await this.#request('/v1/summary', token, { method: 'GET' })
 		return parseSummary(await responseJSON(response))
@@ -396,7 +409,7 @@ export class CukupServiceClient {
 
 		if (response.ok || (allowNotFound && response.status === 404)) return response
 		if (path.startsWith('/v1/target-overrides/') && response.status === 409) throw new ServiceRequestError('group-schedule', false)
-		if (path === '/v1/groups' && (response.status === 409 || response.status === 400)) {
+		if ((path === '/v1/groups' || path === '/v1/groups/days-off') && (response.status === 409 || response.status === 400)) {
 			const body = await responseJSON(response)
 			throw new Error(isRecord(body) && typeof body.error === 'string' ? body.error : 'Read the groups again before editing.')
 		}
@@ -538,7 +551,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function serviceErrorMessage(kind: ServiceRequestError['kind']): string {
 	switch (kind) {
 		case 'group-schedule':
-			return 'Change days off in Edit groups or use work_hours_groups in Amp.'
+			return 'Change days off in Edit groups or supply the group name to work_hours_update_days_off.'
 		case 'authentication':
 			return 'Cukup authentication was rejected.'
 		case 'network':
