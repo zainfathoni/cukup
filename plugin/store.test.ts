@@ -209,7 +209,8 @@ describe('WorkHoursStore', () => {
 	})
 
 	test('deletes only accepted and exact duplicate rows while retaining conflicts and rejections', () => {
-		const store = new WorkHoursStore(databasePath())
+		const path = databasePath()
+		const store = new WorkHoursStore(path)
 		const events = [
 			store.record({ threadId: 'T-one', messageId: '1', kind: 'start', atMs: 100 }),
 			store.record({ threadId: 'T-two', messageId: '2', kind: 'start', atMs: 200 }),
@@ -217,14 +218,22 @@ describe('WorkHoursStore', () => {
 			store.record({ threadId: 'T-four', messageId: '4', kind: 'start', atMs: 400 }),
 		]
 		store.applyDeliveryResults([
-			{ event_id: events[0]!.event_id, status: 'accepted' },
-			{ event_id: events[1]!.event_id, status: 'duplicate' },
 			{ event_id: events[2]!.event_id, status: 'conflict' },
 			{ event_id: events[3]!.event_id, status: 'rejected' },
 		])
+		expect(store.lastConfirmedUpload()).toBeUndefined()
+		store.applyDeliveryResults([
+			{ event_id: events[0]!.event_id, status: 'accepted' },
+			{ event_id: events[1]!.event_id, status: 'duplicate' },
+		])
+		const confirmed = store.lastConfirmedUpload()
+		expect(confirmed).toBeDefined()
 		expect(store.outboxCounts()).toEqual({ pending: 0, conflict: 1, rejected: 1 })
 		expect(store.pendingEvents(10)).toEqual([])
 		store.close()
+		const reopened = new WorkHoursStore(path)
+		expect(reopened.lastConfirmedUpload()).toBe(confirmed)
+		reopened.close()
 	})
 
 	test('supports interleaved writes from multiple SQLite connections', () => {

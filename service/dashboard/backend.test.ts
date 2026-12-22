@@ -295,6 +295,11 @@ describe('host and authentication boundaries', () => {
 		const api = await app.fetch(request('api.cukup.dev', '/v1/groups', { headers: { authorization: `Bearer ${token}` } }))
 		expect(await api.json()).toMatchObject({ revision: 2, groups: [{ track: 'play', color: 'rose', dates: { '2026-09-06': 0 } }] })
 		expect(await (await get('/app?track=play')).text()).toContain('Studio · Soft limit')
+		for (const [index, color] of ['gold', 'orange'].entries()) {
+			expect((await post('https://cukup.dev', { revision: String(index + 2), color })).status).toBe(303)
+			expect(await (await get(path)).text()).toContain(`value="${color}" required checked`)
+			expect(await (await get('/app?track=play')).text()).toContain(`group-dot color-${color}`)
+		}
 		store.close()
 	})
 	test('dispatches exact original hosts first and fails unknown or cross-host routes closed', async () => {

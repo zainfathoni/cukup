@@ -24,6 +24,7 @@ const migrationNamespaceSetting = 'legacy-migration-namespace'
 const nextSequenceSetting = 'next-source-sequence'
 const trackingIncompleteSetting = 'tracking-incomplete'
 const trackingGapMetadataSetting = 'tracking-gap-metadata'
+const lastUploadSetting = 'last-upload-confirmed-at'
 
 export type TrackingGapReason =
 	| 'event-recording'
@@ -281,13 +282,15 @@ export class WorkHoursStore {
 	applyDeliveryResults(results: readonly DeliveryResult[]): void {
 		const apply = this.#database.transaction(() => {
 			const resequence: Extract<DeliveryResult, { status: 'resequence' }>[] = []
+			let confirmed = false
 			for (const result of results) {
 				if (result.status === 'resequence') {
 					resequence.push(result)
 					continue
 				}
 				if (result.status === 'accepted' || result.status === 'duplicate') {
-					this.#database.query('DELETE FROM outbox WHERE event_id = ?').run(result.event_id)
+					const removed = this.#database.query('DELETE FROM outbox WHERE event_id = ?').run(result.event_id)
+					if (removed.changes) confirmed = true
 					continue
 				}
 				this.#database
@@ -299,8 +302,13 @@ export class WorkHoursStore {
 					.run(result.status, result.event_id)
 			}
 			this.#resequence(resequence)
+			if (confirmed) this.#setSetting(lastUploadSetting, new Date().toISOString())
 		})
 		apply.immediate()
+	}
+
+	lastConfirmedUpload(): string | undefined {
+		return this.#setting(lastUploadSetting)
 	}
 
 	/**
