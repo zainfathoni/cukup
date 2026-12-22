@@ -1,15 +1,41 @@
 import type { PluginAPI } from '@ampcode/plugin'
 import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import { createOidcTokenProvider } from './auth.ts'
+import { runnerBinding } from '../service/runner-binding.ts'
+import { contributorDirectory, createOidcTokenProvider, readCredentialFile, TokenProviderError } from './auth.ts'
 import { createLegacyAmpAdapter } from './legacy-amp-adapter.ts'
 import { isProjectSlug } from './project.ts'
-import { CukupServiceClient } from './protocol.ts'
+import { CukupServiceClient, validateServiceURL } from './protocol.ts'
 import { trackingGapReasonLabel } from './status.ts'
 import { defaultDatabasePath, WorkHoursStore } from './store.ts'
 import { SyncEngine } from './sync.ts'
 
-export const description = 'Upload Amp orb activity under one project alias. Check local sync health without reading personal reports.'
+export const description = 'Upload Amp orb and runner activity under one project alias. Check sync health without reading personal reports.'
+
+function runnerProfile(user: string) {
+	const path = join(contributorDirectory(), `${createHash('sha256').update(user).digest('hex')}.json`)
+	function read() {
+		try {
+			const { origin, alias, token } = JSON.parse(readCredentialFile(path))
+			if (typeof origin !== 'string' || validateServiceURL(origin).origin !== origin ||
+				typeof alias !== 'string' || !isProjectSlug(alias) || typeof token !== 'string') return
+			const key = runnerBinding(user, origin, alias)
+			if (!token.startsWith(`cukup_runner_v1_${key}_`) || !/^cukup_runner_v1_[a-f0-9]{64}_[A-Za-z0-9_-]{43}$/.test(token)) return
+			return { origin, alias, token }
+		} catch {
+			// Never expose file contents or parser errors in plugin logs.
+			return
+		}
+	}
+	const initial = read()
+	if (!initial) return
+	const { origin, alias } = initial
+	return { origin, alias, tokenProvider: { async getToken() {
+		const current = read()
+		if (!current || current.origin !== origin || current.alias !== alias) throw new TokenProviderError('missing')
+		return current.token
+	} } }
+}
 
 function jakartaTime(value: string | number | null): string {
 	return value === null ? 'Unknown' : new Date(value).toLocaleString('en-GB', { timeZone: 'Asia/Jakarta' }) + ' WIB'
@@ -17,10 +43,10 @@ function jakartaTime(value: string | number | null): string {
 
 export default function contributor(amp: PluginAPI) {
 	let sync: SyncEngine | undefined
-	let status = () => 'Tracking inactive. This plugin only tracks Amp orbs.'
+	let status = () => 'Tracking inactive. Check your sign-in and runner credential file (0600).'
 	amp.registerCommand('tracking-status', {
 		title: 'Tracking status', category: 'cukup',
-		description: 'Check tracking and the last confirmed upload for this orb.',
+		description: 'Check tracking and the last confirmed upload on this executor.',
 	}, async ctx => {
 		const gap = sync?.trackingGap()
 		const action = await ctx.ui.select({ title: 'Cukup tracking status', message: status(),
@@ -41,24 +67,26 @@ export default function contributor(amp: PluginAPI) {
 				return
 			}
 		} catch {
-			await ctx.ui.notify('Cukup could not save the acknowledgment in this orb.')
+			await ctx.ui.notify('Cukup could not save the acknowledgment.')
 			return
 		}
 		await ctx.ui.notify('Historical gap acknowledged. Recorded activity is unchanged.')
 	})
-	if (amp.system.executor.kind !== 'remote') return
-	status = () => 'Tracking inactive. Check your sign-in, CUKUP_SERVICE_URL and CUKUP_PROJECT_ALIAS in this orb.'
-	const alias = process.env.CUKUP_PROJECT_ALIAS?.trim()
-	const origin = process.env.CUKUP_SERVICE_URL?.trim()
+	const kind = amp.system.executor.kind
 	const user = amp.system.user?.id
-	if (!user || !origin || !alias || !isProjectSlug(alias)) {
-		amp.logger.log('Cukup is inactive. Sign in and set CUKUP_SERVICE_URL and a valid CUKUP_PROJECT_ALIAS.')
-		return
+	if (kind === 'remote') status = () => 'Tracking inactive. Check your sign-in, CUKUP_SERVICE_URL and CUKUP_PROJECT_ALIAS in this orb.'
+	if (!user || (kind !== 'local' && kind !== 'remote')) return
+	const profile = kind === 'local' ? runnerProfile(user) : {
+		alias: process.env.CUKUP_PROJECT_ALIAS?.trim(), origin: process.env.CUKUP_SERVICE_URL?.trim(),
+		tokenProvider: createOidcTokenProvider(amp.$),
 	}
+	if (!profile?.origin || !profile.alias || !isProjectSlug(profile.alias)) return
+	const { origin, alias, tokenProvider } = profile
 	const client = new CukupServiceClient(origin)
-	const key = createHash('sha256').update(JSON.stringify([user, origin, alias])).digest('hex')
-	const store = new WorkHoursStore(join(dirname(defaultDatabasePath()), 'contributors', key, 'state.sqlite'))
-	sync = new SyncEngine({ store, client, tokenProvider: createOidcTokenProvider(amp.$),
+	const key = runnerBinding(user, origin, alias)
+	const location = kind === 'local' ? 'runner' : 'orb'
+	const store = new WorkHoursStore(join(dirname(defaultDatabasePath()), 'contributors', kind === 'local' ? 'runners' : '', key, 'state.sqlite'))
+	sync = new SyncEngine({ store, client, tokenProvider,
 		executorProfile: { kind: 'contributor', alias } })
 	const adapter = createLegacyAmpAdapter({ amp, store, sync })
 	status = () => {
@@ -70,7 +98,7 @@ export default function contributor(amp: PluginAPI) {
 			: error || rejected || conflict ? 'Upload issue'
 			: last && gap?.lastObservedAtMs != null && Date.parse(last) <= gap.lastObservedAtMs ? 'No confirmed upload since the gap'
 			: last ? 'Tracking active' : 'Waiting for the first upload'
-		const lines = [`${alias} · ${tracking} in this orb`, `Last confirmed upload: ${last ? jakartaTime(last) : 'None yet'}`,
+		const lines = [`${alias} · ${tracking} on this ${location}`, `Last confirmed upload: ${last ? jakartaTime(last) : 'None yet'}`,
 			`${pending} pending, ${rejected} rejected, ${conflict} conflicts.` + (error ? ` Last error: ${error}.` : '')]
 		if (gap) {
 			lines.push(`Historical gap: ${gap.reasons.map(trackingGapReasonLabel).join(', ')}. Some activity may be missing.`)
@@ -81,7 +109,7 @@ export default function contributor(amp: PluginAPI) {
 	}
 	amp.registerTool({
 		name: 'work_hours_sync_status',
-		description: 'Check local Cukup upload status for this orb only.',
+		description: 'Check local Cukup upload status for this executor only.',
 		inputSchema: { type: 'object', properties: {}, additionalProperties: false },
 		execute: async () => status(),
 	})

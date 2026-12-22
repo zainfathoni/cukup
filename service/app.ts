@@ -126,7 +126,7 @@ async function authenticatedResponse(
 	preferredNewEventSchemaVersion: 1 | 2,
 	workProjects: ProjectRules | undefined,
 ): Promise<Response> {
-	const contributor = principal.kind === 'oidc' ? principal.contributor : undefined
+	const { contributor } = principal
 	if (contributor && !(request.method === 'GET' && ['/v1/time', '/v1/capabilities'].includes(url.pathname)) &&
 		!(request.method === 'POST' && url.pathname === '/v1/events:batch')) {
 		return json({ error: 'forbidden' }, 403)
@@ -317,7 +317,8 @@ async function authenticate(
 	const match = authorization ? /^Bearer ([^\s]+)$/.exec(authorization) : null
 	if (!match) return undefined
 	const credential = match[1]!
-	if (isBearerToken(credential)) return store.authenticateBearer(credential)
+	if (isBearerToken(credential)) return credential.startsWith('cukup_runner_v1_')
+		? store.authenticateRunner(credential) : store.authenticateBearer(credential)
 	return (await oidcVerifier.verify(credential)) || undefined
 }
 

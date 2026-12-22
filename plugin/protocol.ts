@@ -381,6 +381,7 @@ export class CukupServiceClient {
 		try {
 			response = await this.#fetch(new URL(path, this.#baseURL).toString(), {
 				...init,
+				redirect: 'error',
 				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 				headers: {
 					accept: 'application/json',
