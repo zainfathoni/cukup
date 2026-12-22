@@ -41,10 +41,12 @@ To stop contributor access, revoke the runner tokens, remove the pair and recrea
 
 ### Private runners
 
-Use a personal runner that executes only your threads. The Amp turn events do not identify the thread owner on a shared runner. Do not enable this on runners that execute teammates' threads. Local CLI sessions for the same account also count. The runner needs no orb or OIDC token. Anyone with access to your OS account can read its credentials. A stolen runner token can submit false activity under its assigned alias. It cannot read reports or change settings.
+Use a personal runner that executes only your threads. Do not enable this on a [shared runner](https://ampcode.com/docs/cli/runners#share-a-runner-with-your-workspace). Other members could read your files and credentials. The [adapter](../plugin/legacy-amp-adapter.ts) also checks whether Amp permits a label read before it observes a runner thread. Amp denies that operation for another member's thread. Cukup discards the labels. If the check fails, Cukup skips observation and can miss activity. Local CLI sessions with the same permissions also count.
+
+The [contributor plugin](../plugin/contributor.ts) needs no orb or OIDC token on a runner. A stolen runner token can submit false activity under its assigned alias. The [service](../service/app.ts) denies access to reports and settings.
 
 1. Configure the account ID and alias on the service as in steps 1 and 2 above. Install only the contributor bundle in that account's personal plugins. Skip the orb settings and orb test. On multi-account machines, first update the full owner plugin and set `CUKUP_OWNER_USER_ID` to the owner's Amp user ID in the owner's runner environment. If the contributor directory exists, local owner tracking stays off without this pin. Avoid system-wide and project copies.
-2. On the service host, use a private shell with the running service's environment and database. Set `umask 077`. Run `bun run service:token issue-runner USER_ID desk > /secure-transfer/runner.json` from source, or use `bun /app/token-admin.js` in the container. Use a stable, non-sensitive machine label such as `desk`. Use one credential per account and machine. The label appears in reports. Do not issue or rotate credentials during deployment.
+2. On the service host, use a private shell with the running service's environment and database. Set `umask 077`. Run `bun run service:token issue-runner USER_ID desk > /secure-transfer/runner.json` from source, or use `bun /app/token-admin.js` in the container. Replace `desk` with the canonical Fleet hostname. Use one credential per account and machine. The label appears in reports. Do not change credentials during deployment.
 3. Transfer the JSON through a secure channel. Never paste it into a thread, repository, orb or environment variable. On the runner, set `id` to the contributor's Amp user ID and install the file as follows. Remove the transfer copies after verification.
 
 ```sh
@@ -56,7 +58,7 @@ install -m 600 /secure-transfer/runner.json "$dir/$name.json"
 
 4. Reload configuration or start a new private thread. Complete a turn. Check **cukup: Tracking status** for the alias, a confirmed upload and no pending events. Verify the machine label and group on the owner's dashboard. The plugin ignores the owner token and orb settings. A file for another account, origin or alias cannot upload. The plugin checks the account locally. The server authenticates possession of the issued credential, not the live Amp login.
 
-Use `list-runners` to see IDs and labels. Use `rotate-runner USER_ID desk TOKEN_ID` and install its JSON in place of the old file. The plugin reads it on the next sync. Keep the same label for retries. Use `revoke-runner TOKEN_ID` to stop one credential. An older service rejects these credentials and can display past runner events as orb events until you upgrade again.
+Use the [token administrator](../service/token-admin.ts) with `list-runners` to see IDs, labels and aliases. Use `rotate-runner USER_ID desk TOKEN_ID` and install its JSON in place of the old file. The plugin reads it on the next sync. Keep the same label for retries. Use `revoke-runner TOKEN_ID` to stop one credential. An older service rejects these credentials and can display past runner events as orb events until you upgrade again.
 
 ## 2. Build and start the service
 

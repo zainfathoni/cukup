@@ -188,7 +188,9 @@ export class ServiceStore {
 	}
 
 	listRunners() {
-		return this.#database.query(`SELECT token_id, machine, created_at, revoked_at FROM runner_credentials ORDER BY created_at`).all()
+		return this.#database.query<{ binding: string; token_id: string; machine: string; created_at: string; revoked_at: string | null }, []>(
+			'SELECT binding, token_id, machine, created_at, revoked_at FROM runner_credentials ORDER BY created_at',
+		).all().map(row => ({ ...row, alias: this.runnerAliases.get(row.binding) ?? null }))
 	}
 
 	authenticateRunner(token: string): Principal | undefined {

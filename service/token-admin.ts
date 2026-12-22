@@ -1,5 +1,5 @@
-import { runnerBinding } from './auth.ts'
-import { configuredApiHostname, configuredOidcAccounts, defaultServiceDatabasePath, isCanonicalFleetHostname } from './config.ts'
+import { runnerAliases, runnerBinding } from './runner-binding.ts'
+import { configuredApiHostname, configuredFleetHostnames, configuredOidcAccounts, defaultServiceDatabasePath, isCanonicalFleetHostname } from './config.ts'
 import { ServiceStore } from './store.ts'
 
 function usage(): never {
@@ -18,13 +18,16 @@ function usage(): never {
 export function runTokenAdmin(args: string[]): void {
 	const [command, identifier, optionalDatabase] = args
 	const needsIdentifier = command === 'rotate' || command === 'revoke'
-	const database = command?.includes('-runner') ? undefined : needsIdentifier ? optionalDatabase : identifier
-	const store = new ServiceStore(database ?? defaultServiceDatabasePath())
+	const database = needsIdentifier ? optionalDatabase : command === 'issue' || command === 'list' ? identifier : undefined
+	const aliases = command === 'list-runners' ? runnerAliases(configuredOidcAccounts().contributors, configuredApiHostname()) : undefined
+	const store = new ServiceStore(database ?? defaultServiceDatabasePath(), aliases)
 	try {
 		if (command === 'issue-runner' || command === 'rotate-runner') {
 			const [, , machine, replace] = args
 			if (!identifier || !machine || !isCanonicalFleetHostname(machine) ||
 				(command === 'issue-runner' ? args.length !== 3 : args.length !== 4 || !replace)) usage()
+			const fleet = configuredFleetHostnames()
+			if (fleet.size && !fleet.has(machine)) throw new Error('Unknown Fleet machine')
 			const alias = configuredOidcAccounts().contributors.get(identifier)
 			if (!alias) throw new Error('Unknown contributor')
 			const origin = `https://${configuredApiHostname()}`

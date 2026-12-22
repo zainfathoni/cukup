@@ -9,10 +9,6 @@ const OIDC_CACHE_MS = 5 * 60 * 1_000
 
 export type IssuedToken = { tokenId: string; token: string; tokenHash: string }
 
-export function runnerBinding(user: string, origin: string, alias: string): string {
-	return createHash('sha256').update(JSON.stringify([user, origin, alias])).digest('hex')
-}
-
 export function generateBearerToken(binding?: string): IssuedToken {
 	const prefix = binding ? `cukup_runner_v1_${binding}_` : TOKEN_PREFIX
 	const token = `${prefix}${randomBytes(32).toString('base64url')}`

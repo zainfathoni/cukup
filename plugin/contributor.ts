@@ -1,6 +1,7 @@
 import type { PluginAPI } from '@ampcode/plugin'
 import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
+import { runnerBinding } from '../service/runner-binding.ts'
 import { contributorDirectory, createOidcTokenProvider, readCredentialFile, TokenProviderError } from './auth.ts'
 import { createLegacyAmpAdapter } from './legacy-amp-adapter.ts'
 import { isProjectSlug } from './project.ts'
@@ -11,10 +12,6 @@ import { SyncEngine } from './sync.ts'
 
 export const description = 'Upload Amp orb and runner activity under one project alias. Check sync health without reading personal reports.'
 
-function profileKey(user: string, origin: string, alias: string) {
-	return createHash('sha256').update(JSON.stringify([user, origin, alias])).digest('hex')
-}
-
 function runnerProfile(user: string) {
 	const path = join(contributorDirectory(), `${createHash('sha256').update(user).digest('hex')}.json`)
 	function read() {
@@ -22,7 +19,7 @@ function runnerProfile(user: string) {
 			const { origin, alias, token } = JSON.parse(readCredentialFile(path))
 			if (typeof origin !== 'string' || validateServiceURL(origin).origin !== origin ||
 				typeof alias !== 'string' || !isProjectSlug(alias) || typeof token !== 'string') return
-			const key = profileKey(user, origin, alias)
+			const key = runnerBinding(user, origin, alias)
 			if (!token.startsWith(`cukup_runner_v1_${key}_`) || !/^cukup_runner_v1_[a-f0-9]{64}_[A-Za-z0-9_-]{43}$/.test(token)) return
 			return { origin, alias, token }
 		} catch {
@@ -86,7 +83,7 @@ export default function contributor(amp: PluginAPI) {
 	if (!profile?.origin || !profile.alias || !isProjectSlug(profile.alias)) return
 	const { origin, alias, tokenProvider } = profile
 	const client = new CukupServiceClient(origin)
-	const key = profileKey(user, origin, alias)
+	const key = runnerBinding(user, origin, alias)
 	const location = kind === 'local' ? 'runner' : 'orb'
 	const store = new WorkHoursStore(join(dirname(defaultDatabasePath()), 'contributors', kind === 'local' ? 'runners' : '', key, 'state.sqlite'))
 	sync = new SyncEngine({ store, client, tokenProvider,

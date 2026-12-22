@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from '../service/app.ts'
-import { runnerBinding } from '../service/auth.ts'
+import { runnerBinding } from '../service/runner-binding.ts'
 import { ServiceLogger } from '../service/logger.ts'
 import { ServiceStore } from '../service/store.ts'
 import contributor from './contributor.ts'
@@ -34,14 +34,17 @@ test('private runners isolate accounts, credentials and offline queues on one ma
 	}
 	let offline = true
 	const requests: string[] = []
-	async function turn(id: string, message: string) {
+	async function turn(id: string, message: string, owned = true) {
 		const hooks = new Map<string, (event: unknown, ctx: unknown) => Promise<void>>()
 		let dispose = async () => {}
 		contributor({ system: { user: { id }, executor: { kind: 'local' } }, registerCommand() {}, registerTool() {},
-			threads: { get: () => ({ state: { get: async () => 'idle', subscribe: () => ({ unsubscribe() {} }) } }) },
+			threads: { get: () => ({
+				labels: async () => { if (!owned) throw new Error('denied'); return ['private-label'] },
+				state: { get: async () => owned ? 'idle' : 'running', subscribe: () => ({ unsubscribe() {} }) },
+			}) },
 			on: hooks.set.bind(hooks), onDispose(callback: typeof dispose) { dispose = callback } } as never)
 		const event = { id: message, thread: { id: 'private-thread' }, status: 'done' }
-		for (const hook of ['agent.start', 'agent.end']) await hooks.get(hook)?.(event, { ui: { notify() {} } })
+		for (const hook of ['session.start', 'agent.start', 'agent.end']) await hooks.get(hook)?.(event, { ui: { notify() {} } })
 		await dispose()
 		return hooks.size > 0
 	}
@@ -65,12 +68,14 @@ test('private runners isolate accounts, credentials and offline queues on one ma
 		expect(await turn('first', 'one')).toBeTrue()
 		offline = false
 		issue('second', 'lab')
+		await turn('second', 'other-member', false)
+		expect(store.events()).toHaveLength(0)
 		await turn('second', 'one')
 		expect(store.events().map(e => e.projectSlug)).toEqual(['lab', 'lab'])
 		issue('first', 'studio', first.tokenId)
 		await turn('first', 'two')
 		expect(store.events().filter(e => e.projectSlug === 'studio')).toHaveLength(4)
-		expect(requests.join(' ')).not.toMatch(/private-thread|wrong|summary|thread-sessions|executor-profile/)
+		expect(requests.join(' ')).not.toMatch(/private-|wrong|summary|thread-sessions|executor-profile/)
 	} finally {
 		globalThis.fetch = original
 		for (const [key, value] of previous) {
