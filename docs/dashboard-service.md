@@ -26,7 +26,7 @@ The demo keeps crawler traffic cheap. Its data and clock are frozen, so each GET
 
 Run `bun run build:demo` to generate `dist/demo/`. Deploy only that directory to the existing Netlify site, with `public/` as the publish directory and `functions/` as the functions directory. The generated `netlify.toml` contains these settings. The site has no Netlify Git connection. The [demo workflow](../.github/workflows/deploy-demo.yml) deploys it instead.
 
-A push to `main` that changes `service/`, the lockfile, or the workflow runs the demo workflow. It runs the checks, builds `dist/demo/`, deploys it to production with a pinned Netlify CLI, and tests the new deploy. It checks `robots.txt`, the `/app` noindex header, and the GPTBot `403`. To redeploy without a change, run the workflow manually from `main`. Each production deploy uses Netlify credits, so the workflow ignores changes outside these paths.
+Run the demo workflow manually from `main` to update the demo. A push to `main` does not deploy the demo. Each production deploy uses 15 Netlify credits, and the `zainfathoni` team has 300 credits each month. The workflow runs the checks, builds `dist/demo/`, deploys it to production with a pinned Netlify CLI, and tests the new deploy. It checks `robots.txt`, the `/app` noindex header, and the GPTBot `403`.
 
 The workflow needs one secret. Create a Netlify personal access token, then add it as `NETLIFY_AUTH_TOKEN` in a GitHub environment named `demo`. Restrict that environment to the `main` branch. Do not give the demo environment production service secrets, and do not use the private-service deployment workflow for the demo.
 
