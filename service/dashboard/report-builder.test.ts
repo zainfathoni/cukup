@@ -460,6 +460,8 @@ describe('project groups', () => {
 		const monday = overview(now).split('id="groups-title"')[1]!
 		expect(monday.split('<dt>This week')[0]).toContain(state)
 		expect(monday.match(/class="meter-upper"/g)).toHaveLength(2)
+		expect(monday.includes('fill="url(#range-0-day)"')).toBe(upper > lower)
+		expect(monday).toContain('fill="url(#range-0-week)"')
 		expect(monday).toContain('Studio · This week: 1h 45m recorded; Target')
 		const saturday = overview(now + 5 * 86_400_000)
 		expect(saturday).toContain('0m · Off')

@@ -124,7 +124,7 @@ function weekdayIndex(date: string): number | null {
  * Worked-versus-target meter drawn as SVG geometry. The Content Security Policy
  * forbids inline style attributes, so proportions become element attributes.
  */
-function timeMeter(minutes: number, target: number, label: string, policy: string, upper?: number): string {
+function timeMeter(minutes: number, target: number, label: string, policy: string, upper?: number, bandId?: string): string {
 	if (target === 0 && upper === undefined) return ''
 	const scale = Math.max(minutes, upper ?? target, 1) * 1.1
 	const inner = meterWidth - 4
@@ -132,8 +132,15 @@ function timeMeter(minutes: number, target: number, label: string, policy: strin
 	const targetX = 2 + (target / scale) * inner
 	const upperX = upper === undefined ? undefined : 2 + (upper / scale) * inner
 	const description = `${formatMinutes(minutes)} recorded; ${policy}`
+	const band = bandId && upperX !== undefined && upperX > targetX
+		? `<defs><pattern id="${bandId}" patternUnits="userSpaceOnUse" width="10" height="10"><path class="range-stripe" d="M-1 1L1 -1M0 10L10 0M9 11L11 9"/></pattern></defs>
+			<rect class="range-band" x="${targetX.toFixed(2)}" y="2" width="${(upperX - targetX).toFixed(2)}" height="${meterHeight - 4}" fill="url(#${bandId})"/>`
+		: ''
 	const upperMark = upperX === undefined ? '' : `<line class="meter-upper" x1="${upperX.toFixed(2)}" y1="0" x2="${upperX.toFixed(2)}" y2="${meterHeight}" vector-effect="non-scaling-stroke"></line>`
-	return `<svg class="verdict-meter" viewBox="0 0 ${meterWidth} ${meterHeight}" role="img" aria-label="${escapeHtml(`${label}: ${description}`)}" preserveAspectRatio="none"><rect class="meter-track" x="1" y="1" width="${meterWidth - 2}" height="${meterHeight - 2}" rx="8" vector-effect="non-scaling-stroke"></rect><rect class="meter-fill" x="2" y="2" width="${worked.toFixed(2)}" height="${meterHeight - 4}" rx="7" vector-effect="non-scaling-stroke"></rect><line class="meter-target" x1="${targetX.toFixed(2)}" y1="0" x2="${targetX.toFixed(2)}" y2="${meterHeight}" vector-effect="non-scaling-stroke"></line>${upperMark}</svg>`
+	return `<svg class="verdict-meter" viewBox="0 0 ${meterWidth} ${meterHeight}" role="img" aria-label="${escapeHtml(`${label}: ${description}`)}" preserveAspectRatio="none">
+		<rect class="meter-track" x="1" y="1" width="${meterWidth - 2}" height="${meterHeight - 2}" rx="8" vector-effect="non-scaling-stroke"></rect>
+		<rect class="meter-fill" x="2" y="2" width="${worked.toFixed(2)}" height="${meterHeight - 4}" rx="7" vector-effect="non-scaling-stroke"></rect>
+		${band}<line class="meter-target" x1="${targetX.toFixed(2)}" y1="0" x2="${targetX.toFixed(2)}" y2="${meterHeight}" vector-effect="non-scaling-stroke"></line>${upperMark}</svg>`
 }
 
 function periodPresentation(period: ActivityPeriod): { tone: string; label: string; caption: string; policy: string } {
@@ -892,7 +899,7 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 	})
 	const heading = page === 'schedule' ? 'Group schedules' : 'Project groups'
 	const row = (label: string, value: string) => `<div><dt>${label}</dt><dd>${value}</dd></div>`
-	const cards = groups.map(group => {
+	const cards = groups.map((group, index) => {
 		const kind = group.archived ? 'Archived' : group.limit === 'minimum' ? 'Minimum' : group.limit === 'range' ? 'Target range' : group.limit === 'hard' ? 'Hard limit' : group.limit === 'soft' ? 'Soft limit' : 'No limit'
 		function usage(label: string, minutes: number, limit?: number): string {
 			if (limit === undefined) return row(label, formatMinutes(minutes))
@@ -913,7 +920,7 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 				const state = minutes < limit ? `${formatMinutes(limit - minutes)} to go`
 					: minutes > maximum ? `<strong class="group-warning">${formatMinutes(minutes - maximum)} above target</strong>`
 					: `<strong><span aria-hidden="true">✓</span> ${limit === maximum ? 'Target met' : 'In range'}</strong>`
-				const meter = timeMeter(minutes, limit, `${group.name} · ${label}`, target, maximum)
+				const meter = timeMeter(minutes, limit, `${group.name} · ${label}`, target, maximum, `range-${index}-${label === 'Today' ? 'day' : 'week'}`)
 				return `<div><dt>${label}</dt><dd>${formatMinutes(minutes)} · ${target}<span class="group-range">${state}</span></dd><dd class="group-meter target-range color-${group.color ?? 'sky'}">${meter}</dd></div>`
 			}
 			const allowance = limit === 0 ? 'Off' : `Limit ${formatMinutes(limit)}`

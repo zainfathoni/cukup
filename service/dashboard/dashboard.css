@@ -2034,6 +2034,12 @@ td {
 	fill: var(--group-color);
 }
 
+.range-stripe {
+	stroke: var(--ink);
+	stroke-width: 3;
+	opacity: .48;
+}
+
 .target-range :is(.meter-target, .meter-upper) {
 	stroke: light-dark(black, white);
 	filter: drop-shadow(1px 0 0 black);
