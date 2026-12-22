@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { mockDashboardReport } from './fixture.ts'
+import { preserveReportAsStale } from './controller.ts'
+import { mobileFixtures } from './mobile-fixtures.ts'
 import { renderDashboardContent, renderDashboardDocument } from './render.ts'
 import { trackPeriod } from './report-builder.ts'
 import type { DashboardSelection } from './report.ts'
@@ -11,6 +13,32 @@ const activity: DashboardNavigation = { page: 'activity', history: { view: 'cale
 const schedule: DashboardNavigation = { page: 'schedule', history: { view: 'calendar' } }
 
 describe('dashboard rendering', () => {
+	test('warns only for confirmed stops below each active daily minimum', () => {
+		const report = mobileFixtures()['overlap-all']!
+		if (report.groups?.state !== 'ready') throw new Error('Missing groups')
+		const group = { ...report.groups.data[0]!, today_limit: 52 }
+		const stopped = { project: 'studio', state: 'stopped' as const, observed_at: report.as_of }
+		report.live = [stopped, { ...stopped, project: 'games' }]
+		report.groups.data = [group, { ...group, name: 'Second', projects: ['games'] }]
+		const html = () => renderDashboardContent(report, selection)
+		expect(html().match(/is not running\./g)).toHaveLength(2)
+		expect(html()).toContain('42m left')
+		expect(html()).toContain('href="#live-group-1"')
+		expect(renderDashboardContent(preserveReportAsStale(report), selection)).not.toContain('Live now')
+		for (const change of [{ today: 52 }, { today_limit: 0 }, { archived: true }, { limit: 'hard' }, { limit: 'soft' }] as const) {
+			report.groups.data = [{ ...group, ...change }]
+			expect(html()).not.toContain('is not running.')
+		}
+		report.groups.data = [{ ...group, projects: ['studio', 'games'] }]
+		for (const state of ['running', 'awaiting-approval', 'unconfirmed'] as const) {
+			report.live = [stopped, { ...stopped, project: 'games', state }]
+			expect(html()).not.toContain('is not running.')
+			expect(html()).toContain(`live-${state}`)
+		}
+		report.live = [stopped]
+		expect(html()).not.toContain('is not running.')
+	})
+
 	test('renders one native radio selection, with All as the default', () => {
 		const html = renderDashboardContent(mockDashboardReport, selection)
 		expect(html.match(/type="radio" name="track"/g)).toHaveLength(3)

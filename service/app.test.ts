@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from './app.ts'
+import { buildDashboardReport, dashboardSnapshotReader } from './dashboard/report-builder.ts'
 import { runnerBinding } from './runner-binding.ts'
 import { MAX_CLOCK_SKEW_MS } from './config.ts'
 import { ServiceLogger, redactSensitive } from './logger.ts'
@@ -80,6 +81,34 @@ function request(
 	if (token) headers.set('authorization', `Bearer ${token}`)
 	return new Request(`${origin}${path}`, { ...init, headers })
 }
+
+test('live uploads are scoped, expire without rebuilding history, and cannot reopen ended turns', async () => {
+	const store = new ServiceStore(databasePath())
+	const app = createApp({ store, apiHostname: 'api.cukup.dev', dashboardHostname: 'cukup.dev', now: () => now,
+		logger: new ServiceLogger(() => {}), oidcVerifier: { verify: async id => ({ kind: 'oidc', contributor: { alias: id, namespace: id } }) } })
+	const post = (path: string, token: string, body: unknown) => app.fetch(request(`/v1/${path}`, { token, method: 'POST',
+		headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
+	const snapshot = dashboardSnapshotReader(store)
+	const report = (at = now) => buildDashboardReport(store, { projects: [], executors: [], range: { preset: 7 } }, at, undefined, snapshot())
+	const fields = { schema_version: 2, project_slug: 'lab' }
+	const start = wireEvent(1, 'agent.start', fields)
+	const beat = { signals: [{ start_id: start.event_id, state: 'running', observed_ms: now }] }
+	try {
+		await post('events:batch', 'lab', { events: [start] })
+		expect(report().live?.[0].state).toBe('unconfirmed')
+		expect((await post('live', 'other', beat)).status).toBe(204)
+		expect(report().live?.[0].state).toBe('unconfirmed')
+		expect((await post('live', 'lab', beat)).status).toBe(204)
+		expect(report(now + 149999).live?.[0].state).toBe('running')
+		expect(report(now + 150000).live?.[0].state).toBe('unconfirmed')
+		expect(store.events()).toHaveLength(1)
+		expect((await app.fetch(request('/v1/live', { token: 'lab' }))).status).toBe(403)
+		expect((await post('live', 'lab', { signals: [{ ...beat.signals[0], thread_id: 'private' }] })).status).toBe(400)
+		await post('events:batch', 'lab', { events: [wireEvent(2, 'agent.end', fields)] })
+		await post('live', 'lab', beat)
+		expect(report().live).toEqual([{ project: 'lab', state: 'stopped', observed_at: new Date(now - 300000).toISOString() }])
+	} finally { store.close() }
+})
 
 test('contributors can only upload their alias and cannot collide with other accounts', async () => {
 	const binding = runnerBinding('second', 'https://api.cukup.dev', 'lab')

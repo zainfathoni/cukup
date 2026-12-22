@@ -14,8 +14,8 @@ import { SERVICE_TIMEZONE } from '../config.ts'
 import { defaultGroupColor } from '../group-colors.ts'
 import { defaultPlayMinutes, policyOn, projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
 import { allocateDays } from './allocation.ts'
-import type { AttributedStoredWorkEvent, StoredWorkEvent } from '../types.ts'
-import { maxFilterValues, withPlayAllowance } from './report.ts'
+import { LIVE_HISTORY_MS, LIVE_TTL_MS, type AttributedStoredWorkEvent, type LiveSignal, type StoredWorkEvent } from '../types.ts'
+import { liveStates, type LiveProject, maxFilterValues, withPlayAllowance } from './report.ts'
 import type {
 	ActivityInterval,
 	ActivityPeriod,
@@ -35,6 +35,7 @@ import type {
 } from './report.ts'
 
 export type DashboardReportStore = {
+	liveSignal?(startId: string): LiveSignal | undefined
 	dashboardRevision?(): string
 	events(): StoredWorkEvent[]
 	attributedEvents(): AttributedStoredWorkEvent[]
@@ -172,14 +173,17 @@ export function buildDashboardReport(
 	let rules: PeriodRules
 	const periods = () => rules ??= groups ? comparisonRules(groups, sessions(), nowMs) : targets()
 	let labels: DashboardLabels = { projects: [], executors: [] }
+	let live: LiveProject[] | undefined
 	try {
 		labels = availableDashboardLabelsForWeek(intervals(), selection, nowMs)
+		if (store.liveSignal) live = liveProjects(sessions(), store, nowMs, track, workProjects)
 	} catch {
 		// Label discovery is not allowed to make otherwise independent panels look healthy.
 	}
 	return {
 		schema_version: 1,
 		track,
+		...(live && { live }),
 		as_of: asOf,
 		timezone: SERVICE_TIMEZONE,
 		timeline_date: selection.timeline_date ?? today,
@@ -481,9 +485,30 @@ function availableDashboardLabelsForWeek(
 
 function sessionHistory(events: readonly AttributedStoredWorkEvent[]) {
 	// Keep future starts and full grace periods. Each request clips them to its own clock.
-	return buildSessionIntervals(events, Infinity).map(({ startMs, endMs, start }) => ({
+	return buildSessionIntervals(events, Infinity).map(({ startMs, endMs, start, end }) => ({
 		startMs, endMs, slug: start.projectSlug, executor: start.executorLabel,
+		startId: start.eventId, stoppedMs: end?.occurredAtMs,
 	}))
+}
+
+// Accounting extends finished sessions and caps open ones. Neither rule applies to presence.
+function liveProjects(history: ReturnType<typeof sessionHistory>, store: DashboardReportStore,
+	now: number, track: Track, rules?: ProjectRules): LiveProject[] {
+	const projects = new Map<string, LiveProject>()
+	for (const { startId, startMs, stoppedMs, slug } of history) {
+		if (startMs > now || (track !== 'all' && track !== projectTrack(slug, rules))) continue
+		const signal = stoppedMs === undefined ? store.liveSignal?.(startId) : undefined
+		const observed = stoppedMs ?? signal?.observed_ms ?? startMs
+		if (observed > now || now - observed >= LIVE_HISTORY_MS) continue
+		const state = stoppedMs !== undefined ? 'stopped' : now - observed >= LIVE_TTL_MS ? 'unconfirmed'
+			: signal?.state ?? 'running'
+		const project = slug ?? 'Unassigned'
+		const previous = projects.get(project)
+		if (previous && (liveStates.indexOf(previous.state) < liveStates.indexOf(state) ||
+			(previous.state === state && Date.parse(previous.observed_at) >= observed))) continue
+		projects.set(project, { project, state, observed_at: new Date(observed).toISOString() })
+	}
+	return [...projects.values()].sort((a, b) => labelOrder(a.project, b.project))
 }
 
 function currentIntervals(

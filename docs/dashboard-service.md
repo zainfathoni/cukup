@@ -2,6 +2,14 @@
 
 The single-owner dashboard is deployed at `cukup.dev`. Ingestion stays at `api.cukup.dev`. This document does not authorize configuration or production changes.
 
+## What does Live now show?
+
+The overview and the read-only phone report use the same optional `live` list. Each item gives a project name or alias, its state, and `observed_at`. A running turn takes priority over an approval request, then an unconfirmed turn, then a stop. A group shows a warning only if all its projects have confirmed stops within 24 hours and the group is below today's scheduled minimum. A missing report or project cannot trigger a warning.
+
+An accepted start confirms activity. An end clears it without waiting for the accounting grace period. While a turn runs, each plugin checks the current state every minute and sends up to 100 observations per `POST /v1/live`. Each observation contains only the start event ID, state, and time. The service checks the source and contributor alias. Contributors cannot read reports. A plugin sends one approval update and pauses until work resumes. It does not retry failed observations or keep the orb awake.
+
+After 150 seconds without confirmation, the state changes to **Unconfirmed**. This can happen after suspension, a lost connection, or a missed stop. The dashboard refreshes every 30 seconds while visible. The service keeps observations in memory only. A restart discards them. Older plugins send starts and stops only, so long turns can show as unconfirmed until the plugins are updated. Deploy the service before releasing the plugins.
+
 ## How does the public demo stay separate?
 
 The public demo runs at [demo.cukup.dev](https://demo.cukup.dev/). It uses a separate Netlify site, `cukup-demo` (`e44deccb-c80b-48ef-b35f-93ad76174790`), in the `zainfathoni` team. The Netlify address, `cukup-demo.netlify.app`, also serves the demo.

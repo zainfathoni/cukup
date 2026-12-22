@@ -157,7 +157,15 @@ export type GroupReport = {
 	schedule: Array<{ date: string; minutes: number; state?: string; upper?: number; limit?: Commitment['limit'] }>
 }
 
+export const liveStates = ['running', 'awaiting-approval', 'unconfirmed', 'stopped'] as const
+export type LiveProject = {
+	project: string
+	state: typeof liveStates[number]
+	observed_at: string
+}
+
 export type DashboardReport = {
+	live?: LiveProject[]
 	read_only?: boolean
 	groups?: Panel<GroupReport[]>
 	filter_refs?: Record<'project' | 'executor', Record<string, string>>

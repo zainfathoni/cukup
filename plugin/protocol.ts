@@ -233,6 +233,10 @@ export class CukupServiceClient {
 		}
 	}
 
+	async uploadLive(token: string, signals: readonly import('../service/types.ts').LiveSignal[]): Promise<void> {
+		await this.#request('/v1/live', token, { method: 'POST', body: JSON.stringify({ signals }) })
+	}
+
 	async uploadBatch(token: string, events: readonly OutboxEvent[]): Promise<DeliveryResult[]> {
 		const response = await this.#request('/v1/events:batch', token, {
 			method: 'POST',

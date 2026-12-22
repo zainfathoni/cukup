@@ -10,6 +10,7 @@ export function contributorDirectory(): string {
 
 export interface TokenProvider {
 	getToken(): Promise<string>
+	invalidate?(token: string): void
 }
 
 export class TokenProviderError extends Error {
@@ -48,17 +49,31 @@ type AmpShell = (
 ) => Promise<{ exitCode: number; stdout: string; stderr: string }>
 
 export function createOidcTokenProvider(shell: AmpShell): TokenProvider {
+	let cached: { token: string; until: number } | undefined
+	let pending: Promise<string> | undefined
+	async function mint() {
+		let result: Awaited<ReturnType<AmpShell>>
+		try {
+			result = await shell`amp orb id-token --audience ${CUKUP_OIDC_AUDIENCE}`
+		} catch {
+			throw new TokenProviderError('mint-failed')
+		}
+		if (result.exitCode !== 0) throw new TokenProviderError('mint-failed')
+		const token = validateToken(result.stdout.trim(), 'mint-failed')
+		// Only the service verifies identity. The local expiry is a cache hint.
+		try {
+			const { exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+			if (Number.isSafeInteger(exp)) cached = { token, until: Math.min(exp * 1000 - 60_000, Date.now() + 540_000) }
+		} catch { /* Opaque tokens are never reused. */ }
+		return token
+	}
 	return {
 		async getToken() {
-			let result: Awaited<ReturnType<AmpShell>>
-			try {
-				result = await shell`amp orb id-token --audience ${CUKUP_OIDC_AUDIENCE}`
-			} catch {
-				throw new TokenProviderError('mint-failed')
-			}
-			if (result.exitCode !== 0) throw new TokenProviderError('mint-failed')
-			return validateToken(result.stdout.trim(), 'mint-failed')
+			if (cached && Date.now() < cached.until) return cached.token
+			cached = undefined
+			return pending ??= mint().finally(() => { pending = undefined })
 		},
+		invalidate(token) { if (cached?.token === token) cached = undefined },
 	}
 }
 

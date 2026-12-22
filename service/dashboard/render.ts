@@ -6,13 +6,14 @@ import type {
 	DayDetail,
 	ExecutorSummary,
 	GroupReport,
+	LiveProject,
 	Panel,
 	Timeline,
 	TimelineLane,
 	Track,
 	Trend,
 } from './report.ts'
-import { effectiveTimelineDate, isoWeekStart, reportTimelineDate, sameIsoWeek } from './report.ts'
+import { effectiveTimelineDate, isoWeekStart, liveStates, reportTimelineDate, sameIsoWeek } from './report.ts'
 import { activityUrl, dashboardPages, dashboardUrl, groupDayLink, type DashboardNavigation, type DashboardPage, type HistorySelection } from './navigation.ts'
 import { retrospective } from './retrospective.ts'
 
@@ -886,9 +887,47 @@ function renderExecutors(panel: DashboardReport['executors'], timezone: string):
 	return `<section aria-labelledby="executors-title"><div class="section-heading"><div><p class="eyebrow">Operational context, not presence</p><h2 id="executors-title">Executors</h2></div></div><p class="guidance">Last activity is evidence, not an online/offline health signal. Last synchronized records when evidence reached Cukup.</p>${panelNotice(panel)}${panel.state === 'unavailable' ? '' : `<div class="executor-grid">${panel.data.map((executor) => executorCard(executor, timezone)).join('')}</div>`}</section>`
 }
 
+const liveLabels = { running: 'Running', 'awaiting-approval': 'Awaiting approval', unconfirmed: 'Unconfirmed', stopped: 'Not running' }
+
+function liveBadge(state: LiveProject['state']) {
+	return `<span class="live-state live-${state}">${liveLabels[state]}</span>`
+}
+
+function renderLive(report: DashboardReport, groups: GroupReport[]) {
+	const live = report.live!
+	const byProject = new Map(live.map(p => [p.project, p]))
+	const warnings: string[] = []
+	const cards = groups.map((group, index) => {
+		const projects = group.projects.map(name => byProject.get(name))
+		const state = liveStates.find(s => projects.some(p => (p?.state ?? 'unconfirmed') === s))
+		if (!state) return { badge: '', warn: false }
+		const left = (group.today_limit ?? 0) - group.today
+		const warn = !group.archived && group.limit === 'minimum' && left > 0 && state === 'stopped'
+		if (warn) warnings.push(`<div class="live-warning"><strong>${escapeHtml(group.name)} is not running.</strong> <span>${formatMinutes(left)} left to reach today’s minimum.</span> <a href="#live-group-${index}">View progress</a></div>`)
+		const rows = projects.map((p, i) => `<li>${escapeHtml(group.projects[i]!)} · ${p ? `${liveLabels[p.state]} · ${formatTimestamp(p.observed_at, report.timezone)}` : 'No recent update'}</li>`).join('')
+		return { warn, badge: `<details class="live-detail"><summary data-focus-key="live:${escapeHtml(group.name)}" aria-label="${escapeHtml(group.name)}: ${liveLabels[state]}">${liveBadge(state)}</summary><ul>${rows}</ul></details>` }
+	})
+	const lanes = liveStates.filter(s => s !== 'stopped').map(state => {
+		const matches = live.filter(p => p.state === state)
+		if (!matches.length) return ''
+		const rows = matches.map(p => {
+			const index = groups.findIndex(group => group.projects.includes(p.project))
+			const name = escapeHtml(p.project)
+			const project = index < 0 ? name : `<a href="#live-group-${index}">${name}</a>`
+			const seconds = Math.floor((Date.parse(report.as_of) - Date.parse(p.observed_at)) / 1000)
+			const age = seconds < 60 ? `${seconds}s` : formatMinutes(Math.floor(seconds / 60))
+			return `<li><strong>${project}</strong><time datetime="${escapeHtml(p.observed_at)}">${state === 'awaiting-approval' ? 'Asked' : 'Seen'} ${age} ago</time></li>`
+		}).join('')
+		return `<div><h3>${liveBadge(state)} ${matches.length}</h3><ul>${rows}</ul>${state === 'unconfirmed' ? '<p class="guidance">No recent update. Work may still be running.</p>' : ''}</div>`
+	}).join('')
+	const body = lanes ? `<div class="live-lanes">${lanes}</div>` : '<p class="guidance">No running projects reported.</p>'
+	return { cards, section: `<section class="live-panel" aria-labelledby="live-title"><div class="section-heading"><h2 id="live-title">Live now</h2><span>As of ${formatClock(report.as_of, report.timezone)} WIB</span></div>${warnings.join('')}${body}</section>` }
+}
+
 function renderGroups(report: DashboardReport, page: DashboardPage): string {
 	const panel = report.groups
-	if (!panel || page === 'activity') return ''
+	if (!panel) return page === 'overview' && report.live ? renderLive(report, []).section : ''
+	if (page === 'activity') return ''
 	if (panel.state === 'unavailable') return panelNotice(panel)
 	const track = report.track ?? 'all'
 	const groups = panel.data.filter(group => {
@@ -898,6 +937,7 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 		return page === 'schedule' ? group.schedule.length : group.today_limit !== undefined
 	})
 	const heading = page === 'schedule' ? 'Group schedules' : 'Project groups'
+	const live = page === 'overview' && panel.state === 'ready' && report.live ? renderLive(report, groups) : undefined
 	const row = (label: string, value: string) => `<div><dt>${label}</dt><dd>${value}</dd></div>`
 	const cards = groups.map((group, index) => {
 		const kind = group.archived ? 'Archived' : group.limit === 'minimum' ? 'Minimum' : group.limit === 'range' ? 'Target range' : group.limit === 'hard' ? 'Hard limit' : group.limit === 'soft' ? 'Soft limit' : 'No limit'
@@ -943,13 +983,16 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 			: page === 'history' ? row(`${escapeHtml(group.start_date)}<span class="group-range">to ${escapeHtml(group.end_date)}</span>`, formatMinutes(group.range))
 			: page === 'schedule' ? group.schedule.map(day => row(formatCivilDay(day.date), day.minutes || day.upper ? formatMinutes(day.minutes) + (day.upper ? ` to ${formatMinutes(day.upper)}` : '') : day.state ?? 'Off')).join('')
 			: usage('Today', group.today, group.today_limit) + usage('This week', group.week, group.week_limit)
-		return `<article class="executor-card"><h3><span aria-hidden="true" class="group-dot color-${group.color ?? 'sky'}"></span>${escapeHtml(group.name)} · ${kind}</h3><dl>${row(group.track === 'work' ? 'Work' : 'Play', projects)}${rows}</dl></article>`
+		const activity = live?.cards[index]
+		const title = `<h3><span aria-hidden="true" class="group-dot color-${group.color ?? 'sky'}"></span>${escapeHtml(group.name)} · ${kind}</h3>`
+		const header = activity ? `<div class="live-heading">${title}${activity.badge}</div>` : title
+		return `<article class="executor-card${activity?.warn ? ' live-below' : ''}"${activity ? ` id="live-group-${index}"` : ''}>${header}<dl>${row(group.track === 'work' ? 'Work' : 'Play', projects)}${rows}</dl></article>`
 	}).join('')
 	const note = page === 'history' ? 'Each group counts its own time. Overlaps count once in the combined chart.'
 		: page === 'schedule' ? 'This week in Jakarta. Each group has its own days off.'
 		: 'Each group counts overlapping time once. Time continues to count after a warning or reminder.'
 	const edit = report.read_only ? '' : '<a class="button" href="/app/groups">Edit groups</a>'
-	return `<section aria-labelledby="groups-title"><div class="section-heading"><h2 id="groups-title">${heading}</h2>${edit}</div>${panelNotice(panel)}<p class="guidance">${note}</p>${cards ? `<div class="executor-grid">${cards}</div>` : '<p>No active groups in this track.</p>'}</section>`
+	return `${live?.section ?? ''}<section aria-labelledby="groups-title"><div class="section-heading"><h2 id="groups-title">${heading}</h2>${edit}</div>${panelNotice(panel)}<p class="guidance">${note}</p>${cards ? `<div class="executor-grid">${cards}</div>` : '<p>No active groups in this track.</p>'}</section>`
 }
 
 /* ---------- Document ---------- */

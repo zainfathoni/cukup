@@ -11,6 +11,7 @@ import {
 	MAX_REQUEST_BYTES,
 	batchResult,
 	parseBatch,
+	parseSignals,
 	isThreadKey,
 	parseCountingMode,
 	parseExecutorProfile,
@@ -128,8 +129,17 @@ async function authenticatedResponse(
 ): Promise<Response> {
 	const { contributor } = principal
 	if (contributor && !(request.method === 'GET' && ['/v1/time', '/v1/capabilities'].includes(url.pathname)) &&
-		!(request.method === 'POST' && url.pathname === '/v1/events:batch')) {
+		!(request.method === 'POST' && ['/v1/events:batch', '/v1/live'].includes(url.pathname))) {
 		return json({ error: 'forbidden' }, 403)
+	}
+	if (url.pathname === '/v1/live') {
+		if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { allow: 'POST' })
+		if (!isJsonRequest(request)) return json({ error: 'unsupported_media_type' }, 415)
+		const body = await requestBody(request)
+		const signals = body.outcome === 'valid' && parseSignals(body.value)
+		if (!signals) return json({ error: 'invalid_request' }, body.outcome === 'too_large' ? 413 : 400)
+		store.observe(principal, signals, now())
+		return empty(204)
 	}
 	if (url.pathname === '/v1/time') {
 		return request.method === 'GET'
