@@ -1,4 +1,5 @@
 import { TokenProviderError, type TokenProvider } from './auth.ts'
+import type { LiveSignal } from '../service/types.ts'
 import {
 	EVENT_SCHEMA_VERSION_V1,
 	EVENT_SCHEMA_VERSION_V2,
@@ -63,6 +64,25 @@ export class SyncEngine {
 	#attributionReady: Promise<void> | undefined
 	#executorProfileBound = false
 	#threadCountingSupported = false
+	#liveSupported = false
+	onStartDelivered?: (id: string) => void
+	#offsetMs = 0
+
+	async publishLive(signals: LiveSignal[]): Promise<void> {
+		if (!this.#liveSupported || this.#disposed || !this.#client || !this.#tokenProvider || !signals.length) return
+		let token = ''
+		try {
+			token = await this.#tokenProvider.getToken()
+			for (let i = 0; i < signals.length && !this.#disposed; i += 100) {
+				await this.#client.uploadLive(token, signals.slice(i, i + 100).map(signal => ({
+					...signal, observed_ms: signal.observed_ms + this.#offsetMs,
+				})))
+			}
+		} catch (error) {
+			// Presence expires. Never put a failed observation in the accounting outbox.
+			if (error instanceof ServiceRequestError && error.kind === 'authentication') this.#tokenProvider.invalidate?.(token)
+		}
+	}
 
 	constructor(options: SyncEngineOptions) {
 		this.#store = options.store
@@ -185,11 +205,17 @@ export class SyncEngine {
 				return { authoritativeSummary, errorKind: 'clock-skew' }
 			}
 
+			this.#offsetMs = Math.round(clock.offsetMs)
 			for (let batchNumber = 0; batchNumber < 10; batchNumber += 1) {
 				const events = this.#store.pendingEvents(OUTBOX_BATCH_SIZE)
 				if (events.length === 0) break
 				const results = await this.#client!.uploadBatch(token, events)
 				this.#store.applyDeliveryResults(results)
+				for (const result of results) {
+					if (this.#liveSupported && (result.status === 'accepted' || result.status === 'duplicate')) {
+						this.onStartDelivered?.(result.event_id)
+					}
+				}
 				if (results.length !== events.length) {
 					this.#recordFailure('partial-response', true)
 					return { authoritativeSummary: false, errorKind: 'partial-response' }
@@ -214,6 +240,7 @@ export class SyncEngine {
 			return { authoritativeSummary }
 		} catch (error) {
 			if (error instanceof ServiceRequestError) {
+				if (error.kind === 'authentication') this.#tokenProvider?.invalidate?.(token)
 				this.#recordFailure(error.kind, error.retryable)
 				return { authoritativeSummary: false, errorKind: error.kind }
 			}
@@ -232,6 +259,7 @@ export class SyncEngine {
 	async #configureAttribution(token: string): Promise<void> {
 		if (!this.#executorProfile) return
 		const capabilities = await this.#client!.fetchCapabilities(token)
+		this.#liveSupported = capabilities?.live === true && capabilities.contributorAlias === this.contributorAlias
 		if (this.#executorProfile.kind === 'contributor') {
 			if (capabilities?.contributorAlias !== this.#executorProfile.alias || !supportsEventSchema(capabilities, 2)) {
 				throw new ServiceRequestError('protocol', false)

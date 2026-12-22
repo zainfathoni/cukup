@@ -111,6 +111,8 @@ describe('SyncEngine', () => {
 		expect(event).toMatchObject({ schema_version: 2, project_slug: 'project-one' })
 		expect(await engine.runNow()).toEqual({ authoritativeSummary: true })
 		expect(uploaded).toEqual([event])
+		await engine.publishLive([{ start_id: event.event_id, state: 'running', observed_ms: nowMs }])
+		expect(requests.some(url => url.endsWith('/v1/live'))).toBeFalse()
 		expect(requests.filter((url) => url.endsWith('/v1/executor-profile'))).toHaveLength(1)
 		expect(requests.findIndex((url) => url.endsWith('/v1/executor-profile'))).toBeLessThan(
 			requests.findIndex((url) => url.endsWith('/v1/events:batch')),

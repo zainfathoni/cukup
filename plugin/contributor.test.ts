@@ -140,6 +140,7 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 			const hooks = new Map<string, (event: unknown, ctx: unknown) => Promise<void>>()
 			const tools = new Map<string, () => Promise<string>>()
 			let failSubscription = false
+			let updateState: (value: string) => void = () => {}
 			let dispose = async () => {}
 			contributor({
 				registerCommand,
@@ -155,6 +156,7 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 					},
 					subscribe: (emit: (value: string) => void) => {
 						if (failSubscription) throw new Error('private-subscription')
+						updateState = emit
 						emit('idle')
 						return { unsubscribe() {} }
 					},
@@ -165,12 +167,21 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 			const event = { id: 'private-message', thread: { id: 'private-thread' }, status: 'done' }
 			const ctx = { ui: { notify: async () => {} } }
 			await hooks.get('agent.start')!(event, ctx)
+			if (alias === 'studio') {
+				updateState('awaiting-approval')
+				const signal = () => store.liveSignal(store.events()[0]?.eventId ?? '')
+				for (let attempt = 0; attempt < 200 && !signal(); attempt++) await Bun.sleep(5)
+				expect(signal()?.state).toBe('awaiting-approval')
+				expect(requests.filter(r => r.includes('/v1/live '))).toHaveLength(1)
+			}
 			await hooks.get('agent.end')!(event, ctx)
 			expect([...tools.keys()]).toEqual(['work_hours_sync_status'])
 			const status = tools.get('work_hours_sync_status')!
 			const expected = alias === 'wrong' ? '2 pending' : '0 pending'
 			const ready = alias === 'wrong' ? 'Upload issue' : 'Tracking active'
-			for (let attempt = 0; attempt < 100 && !(await status()).includes(ready); attempt++) {
+			for (let attempt = 0; attempt < 100; attempt++) {
+				const current = await status()
+				if (current.includes(ready) && current.includes(expected)) break
 				await Bun.sleep(5)
 			}
 			expect(await status()).toContain(`${expected}, 0 rejected, 0 conflicts`)
