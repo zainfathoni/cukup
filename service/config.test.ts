@@ -15,7 +15,7 @@ test('requires one owner and rejects ambiguous or invalid contributor aliases', 
 	const owner = { CUKUP_OIDC_ALLOWED_USER_ID: 'user_owner' }
 	expect(configuredOidcAccounts(owner).contributors.size).toBe(0)
 	expect(() => configuredOidcAccounts({ CUKUP_OIDC_CONTRIBUTORS: 'user_extra:lab' })).toThrow('CUKUP_OIDC_ALLOWED_USER_ID')
-	for (const pairs of ['extra', 'a:lab,', 'a:lab,a:studio', 'user_owner:lab', 'a:Lab', 'a:b:c', '*:lab']) {
+	for (const pairs of ['extra', 'a:lab,', 'a:lab,a:studio', 'user_owner:lab', 'a:lab,user_owner:studio', 'a:Lab', 'a:b:c', '*:lab']) {
 		expect(() => configuredOidcAccounts({ ...owner, CUKUP_OIDC_CONTRIBUTORS: pairs })).toThrow('CUKUP_OIDC_CONTRIBUTORS')
 	}
 })
