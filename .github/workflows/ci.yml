@@ -32,3 +32,5 @@ jobs:
           bun install --frozen-lockfile
           bun run check
           bun run build:demo
+      - name: Check the plugin release files without publishing
+        run: bash scripts/package-plugins.sh
