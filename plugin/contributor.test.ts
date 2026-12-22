@@ -27,13 +27,27 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 			requests.push(request.url + ' ' + await request.clone().text())
 			return app.fetch(request)
 		}) as typeof fetch
-		contributor({ system: { executor: { kind: 'local' } } } as never)
+		let message = ''
+		const ui = { select: async (dialog: { message: string }) => { message = dialog.message } }
+		let show = async () => {}
+		function registerCommand(id: string, options: { title: string; category: string }, run: (ctx: { ui: typeof ui }) => Promise<void>) {
+			expect(id).toBe('tracking-status')
+			expect(options).toMatchObject({ title: 'Tracking status', category: 'cukup' })
+			show = () => run({ ui })
+		}
+		contributor({ registerCommand, system: { executor: { kind: 'local' } } } as never)
+		await show()
+		expect(message).toContain('Tracking inactive')
+		contributor({ registerCommand, logger: { log() {} }, system: { executor: { kind: 'remote' } } } as never)
+		await show()
+		expect(message).toContain('Check your sign-in')
 		for (const alias of ['wrong', 'studio']) {
 			process.env.CUKUP_PROJECT_ALIAS = alias
 			const hooks = new Map<string, (event: unknown, ctx: unknown) => Promise<void>>()
 			const tools = new Map<string, () => Promise<string>>()
 			let dispose = async () => {}
 			contributor({
+				registerCommand,
 				system: { executor: { kind: 'remote' }, user: { id: 'test-user' } },
 				$: async (parts: TemplateStringsArray) => {
 					commands.push(parts[0]!)
@@ -54,6 +68,12 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 				await Bun.sleep(5)
 			}
 			expect(await status()).toContain(`${expected}, 0 rejected, 0 conflicts`)
+			const count = requests.length
+			await show()
+			expect(message).toBe(await status())
+			expect(message).toContain(alias === 'wrong' ? 'Last confirmed upload: None yet' : ' WIB')
+			expect(message.includes('Tracking active')).toBe(alias === 'studio')
+			expect(requests.length).toBe(count)
 			await dispose()
 			if (alias === 'wrong') expect(requests.every(r => r.endsWith('/capabilities '))).toBeTrue()
 		}
