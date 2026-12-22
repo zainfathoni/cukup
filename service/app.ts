@@ -136,6 +136,15 @@ async function authenticatedResponse(
 			? json({ server_time: new Date(now()).toISOString() })
 			: json({ error: 'method_not_allowed' }, 405, { allow: 'GET' })
 	}
+	if (url.pathname === '/v1/groups/days-off') {
+		if (url.search) return json({ error: 'invalid_request' }, 400)
+		if (request.method !== 'POST' && request.method !== 'PUT') return json({ error: 'method_not_allowed' }, 405, { allow: 'POST, PUT' })
+		if (!isJsonRequest(request)) return json({ error: 'unsupported_media_type' }, 415)
+		const body = await requestBody(request)
+		if (body.outcome !== 'valid') return json({ error: 'invalid_request' }, body.outcome === 'too_large' ? 413 : 400)
+		const result = store.groupDaysOff(body.value, request.method === 'PUT', now())
+		return json(result, result.status)
+	}
 	if (url.pathname === '/v1/groups') {
 		const settings = store.groupSettings()
 		if (!settings) return json({ error: 'groups_not_enabled' }, 404)

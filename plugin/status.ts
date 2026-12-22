@@ -103,7 +103,7 @@ export async function readWorkPlan(input: {
 				`${p.limit} ${formatMinutes(p.minutes)}${p.upper === undefined ? '' : ` to ${formatMinutes(p.upper)}`}`).join(' · ')
 			return `${g.name}: ${g.minutes ? `${g.limit} · ${g.minutes.map(n => n ? formatMinutes(n) : 'Off').join(' · ')}` : 'No limit'}`
 		}),
-		'Use work_hours_groups to change a schedule. ' + unchanged,
+		'Use work_hours_update_days_off for date exceptions and work_hours_groups for schedule changes. ' + unchanged,
 	].join('\n')
 	const total = plan.days.reduce((sum, day) => sum + day.target_minutes, 0)
 	return [

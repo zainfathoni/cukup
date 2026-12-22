@@ -159,6 +159,12 @@ To enable groups, put `groups.json` next to the SQLite database (`/var/lib/cukup
 
 Select **Edit groups** on Overview, History or Schedule. Select an existing group or **New group**. In Amp, ask Cukup to change the group with `work_hours_groups`. Check the old and new settings before you approve. Both editors use the same database. If someone saves a change while you edit, reload the settings and apply your change again.
 
+To read all upcoming exceptions, ask Amp, “Show upcoming days off for Lantern Garden.” To change them, give Amp the group name and dates together. For example, “For Lantern Garden, take December 30, 2027 through January 3, 2028 off. Set January 4 to a half day, set January 5 to 90 minutes and clear January 6.”
+
+Each range includes the first and last dates. Use up to 366 distinct dates in Asia/Jakarta. The days-off tool (`work_hours_update_days_off`) changes only the selected dates in one group. You can include yesterday or other past dates. Amp warns you that these changes can affect historical comparisons. Check the old and new targets before you approve the batch. Recorded activity stays the same.
+
+A half day uses the regular target. Specify whole minutes if the regular target has an odd number of minutes or two different bounds. Cukup skips regular rest days unless an exception already sets a positive target. For that exception, specify minutes or request a full day off. A half day is ambiguous because the regular target is zero. Clear an exception to restore the regular schedule. If any date is ambiguous, overlaps another selection or has no schedule, Cukup saves none of the changes.
+
 Select **Play defaults** or ask Amp to change the daily Play limits. The soft limit starts at 180 minutes and the upper limit at 240 minutes. Use 1 to 1440 whole minutes for each. Set both to the same value for no tolerance. Overview uses these limits every day, including weekends, and adds them to Work for All. If an active Play group has a limit, Overview uses the Play group limits instead. Cukup keeps counting in all cases.
 
 This example uses fictional projects. The first group takes Wednesday off on one date. The second works on Saturdays and one Sunday.
@@ -182,7 +188,7 @@ Give each group a unique name and a `work` or `play` track. Use each exact proje
 
 For a dated commitment, enter the first day and the inclusive last day in Jakarta time. Leave the last day blank for an ongoing commitment. Cukup archives a group after its final period ends. Its past schedules remain in History. For an undated group, `archived: true` keeps the group in **History → All** only.
 
-Use **New period** for a new schedule. To correct an existing schedule or its exceptions, select that period and confirm the correction before saving. Amp can add a period or close an open one, but must keep all earlier schedules and exceptions. Only Work supports minimum targets and target ranges. Play is optional.
+Use **New period** for a new schedule. To correct an existing schedule or its exceptions in the dashboard, select that period and confirm the correction before saving. General Amp group edits (`work_hours_groups`) can add a period or close an open one. They must preserve past schedules and existing exceptions. Only Work supports minimum targets and target ranges. Play is optional.
 
 Enter one limit in whole minutes (0 to 1440) for each day, Monday through Sunday. Zero means a day off. An entry in `dates` replaces that day's limit in Jakarta time. Omit `limit`, `minutes`, and `dates` together for a group without a limit.
 
