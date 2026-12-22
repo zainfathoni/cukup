@@ -24,7 +24,9 @@ describe('dashboard rendering', () => {
 		expect(html().match(/is not running\./g)).toHaveLength(2)
 		expect(html()).toContain('42m left')
 		expect(html()).toContain('href="#live-group-1"')
-		expect(renderDashboardContent(preserveReportAsStale(report), selection)).not.toContain('Live now')
+		const stale = renderDashboardContent(preserveReportAsStale(report), selection)
+		expect(stale).toContain('Live status unavailable')
+		expect(stale).not.toContain('is not running.')
 		for (const change of [{ today: 52 }, { today_limit: 0 }, { archived: true }, { limit: 'hard' }, { limit: 'soft' }] as const) {
 			report.groups.data = [{ ...group, ...change }]
 			expect(html()).not.toContain('is not running.')

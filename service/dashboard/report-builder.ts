@@ -4,6 +4,7 @@ import {
 	buildSessionIntervals,
 	localDateAt,
 	periodStatus,
+	sessionPairs,
 	startOfZonedDay,
 	targetMinutesFor,
 	unionIntervals,
@@ -14,7 +15,7 @@ import { SERVICE_TIMEZONE } from '../config.ts'
 import { defaultGroupColor } from '../group-colors.ts'
 import { defaultPlayMinutes, policyOn, projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
 import { allocateDays } from './allocation.ts'
-import { LIVE_HISTORY_MS, LIVE_TTL_MS, type AttributedStoredWorkEvent, type LiveSignal, type StoredWorkEvent } from '../types.ts'
+import { LIVE_TTL_MS, type AttributedStoredWorkEvent, type LiveSignal, type StoredWorkEvent } from '../types.ts'
 import { liveStates, type LiveProject, maxFilterValues, withPlayAllowance } from './report.ts'
 import type {
 	ActivityInterval,
@@ -53,6 +54,7 @@ type AttributedInterval = Interval & { project: string; executor: string }
 type DashboardSnapshot = {
 	labels: DashboardLabels
 	intervals: ReturnType<typeof sessionHistory>
+	presence?: ReturnType<typeof presenceHistory>
 	executors: ExecutorSummary[]
 }
 
@@ -68,6 +70,7 @@ export function dashboardSnapshotReader(store: DashboardReportStore) {
 		const snapshot = {
 			labels: dashboardLabels(events, credentials),
 			intervals: sessionHistory(events),
+			presence: store.liveSignal ? presenceHistory(events) : undefined,
 			executors: buildExecutors(events, credentials),
 		}
 		if (revision !== undefined && revision === store.dashboardRevision?.()) cached = { revision, snapshot }
@@ -165,7 +168,9 @@ export function buildDashboardReport(
 	let overrides: ReadonlyMap<string, number> | undefined
 	const groups = workProjects && 'groups' in workProjects ? workProjects : undefined
 	let history = snapshot?.intervals
-	const sessions = () => history ??= sessionHistory(store.attributedEvents())
+	let raw: AttributedStoredWorkEvent[] | undefined
+	const events = () => raw ??= store.attributedEvents()
+	const sessions = () => history ??= sessionHistory(events())
 	const targets = () => overrides ??= store.targetOverrides()
 	const intervals = () => computed ??= currentIntervals(
 		sessions(), nowMs, track, workProjects,
@@ -173,17 +178,17 @@ export function buildDashboardReport(
 	let rules: PeriodRules
 	const periods = () => rules ??= groups ? comparisonRules(groups, sessions(), nowMs) : targets()
 	let labels: DashboardLabels = { projects: [], executors: [] }
-	let live: LiveProject[] | undefined
+	let live: DashboardReport['live'] = store.liveSignal ? null : undefined
 	try {
 		labels = availableDashboardLabelsForWeek(intervals(), selection, nowMs)
-		if (store.liveSignal) live = liveProjects(sessions(), store, nowMs, track, workProjects)
+		if (store.liveSignal) live = liveProjects(snapshot?.presence ?? presenceHistory(events()), store, nowMs, track, workProjects)
 	} catch {
 		// Label discovery is not allowed to make otherwise independent panels look healthy.
 	}
 	return {
 		schema_version: 1,
 		track,
-		...(live && { live }),
+		...(live !== undefined && { live }),
 		as_of: asOf,
 		timezone: SERVICE_TIMEZONE,
 		timeline_date: selection.timeline_date ?? today,
@@ -485,22 +490,35 @@ function availableDashboardLabelsForWeek(
 
 function sessionHistory(events: readonly AttributedStoredWorkEvent[]) {
 	// Keep future starts and full grace periods. Each request clips them to its own clock.
-	return buildSessionIntervals(events, Infinity).map(({ startMs, endMs, start, end }) => ({
+	return buildSessionIntervals(events, Infinity).map(({ startMs, endMs, start }) => ({
 		startMs, endMs, slug: start.projectSlug, executor: start.executorLabel,
-		startId: start.eventId, stoppedMs: end?.occurredAtMs,
 	}))
 }
 
-// Accounting extends finished sessions and caps open ones. Neither rule applies to presence.
-function liveProjects(history: ReturnType<typeof sessionHistory>, store: DashboardReportStore,
+// Count exclusions, grace and crash caps affect totals only. A later turn on the same
+// linked thread and source supersedes a missing stop. Contributors have no thread links.
+function presenceHistory(events: readonly AttributedStoredWorkEvent[]) {
+	const turns = new Map<string, { sequence: number; startId: string; slug?: string; observed: number; stopped: boolean }>()
+	for (const { start, end } of sessionPairs(events)) {
+		const key = start.threadKey ? `${start.sourceInstance}:${start.threadKey}` : start.eventId
+		if ((turns.get(key)?.sequence ?? -1) >= start.sourceSequence) continue
+		const latest = end ?? start
+		turns.set(key, { sequence: start.sourceSequence, startId: start.eventId, slug: start.projectSlug,
+			observed: Math.min(latest.occurredAtMs, latest.receivedAtMs), stopped: !!end })
+	}
+	return [...turns.values()]
+}
+
+function liveProjects(history: ReturnType<typeof presenceHistory>, store: DashboardReportStore,
 	now: number, track: Track, rules?: ProjectRules): LiveProject[] {
 	const projects = new Map<string, LiveProject>()
-	for (const { startId, startMs, stoppedMs, slug } of history) {
-		if (startMs > now || (track !== 'all' && track !== projectTrack(slug, rules))) continue
-		const signal = stoppedMs === undefined ? store.liveSignal?.(startId) : undefined
-		const observed = stoppedMs ?? signal?.observed_ms ?? startMs
-		if (observed > now || now - observed >= LIVE_HISTORY_MS) continue
-		const state = stoppedMs !== undefined ? 'stopped' : now - observed >= LIVE_TTL_MS ? 'unconfirmed'
+	for (const turn of history) {
+		const { startId, stopped, slug } = turn
+		if (track !== 'all' && track !== projectTrack(slug, rules)) continue
+		const signal = stopped ? undefined : store.liveSignal?.(startId)
+		const observed = signal?.observed_ms ?? turn.observed
+		if (observed > now) continue
+		const state = stopped ? 'stopped' : now - observed >= LIVE_TTL_MS ? 'unconfirmed'
 			: signal?.state ?? 'running'
 		const project = slug ?? 'Unassigned'
 		const previous = projects.get(project)

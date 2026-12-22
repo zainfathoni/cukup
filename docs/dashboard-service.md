@@ -4,11 +4,11 @@ The single-owner dashboard is deployed at `cukup.dev`. Ingestion stays at `api.c
 
 ## What does Live now show?
 
-The overview and the read-only phone report use the same optional `live` list. Each item gives a project name or alias, its state, and `observed_at`. A running turn takes priority over an approval request, then an unconfirmed turn, then a stop. A group shows a warning only if all its projects have confirmed stops within 24 hours and the group is below today's scheduled minimum. A missing report or project cannot trigger a warning.
+The overview and the read-only phone report use the same [project status](../service/dashboard/report.ts). Live now helps you see if a project needs attention before you reach its daily minimum. A thread can run even if you exclude its time from the quota.
 
-An accepted start confirms activity. An end clears it without waiting for the accounting grace period. While a turn runs, each plugin checks the current state every minute and sends up to 100 observations per `POST /v1/live`. Each observation contains only the start event ID, state, and time. The service checks the source and contributor alias. Contributors cannot read reports. A plugin sends one approval update and pauses until work resumes. It does not retry failed observations or keep the orb awake.
+**Unconfirmed** means the [service](../service/dashboard/report-builder.ts) cannot confirm a stop or recent activity. Check Amp if an orb suspended, a machine disconnected, or the service restarted. An upload can confirm only what a plugin reports. Contributors cannot read reports or send thread identities. If a contributor misses a stop, Cukup cannot link a later turn to that thread to clear the uncertainty.
 
-After 150 seconds without confirmation, the state changes to **Unconfirmed**. This can happen after suspension, a lost connection, or a missed stop. The dashboard refreshes every 30 seconds while visible. The service keeps observations in memory only. A restart discards them. Older plugins send starts and stops only, so long turns can show as unconfirmed until the plugins are updated. Deploy the service before releasing the plugins.
+Deploy the service before releasing the [plugins](../plugin/live.ts). Older plugins send starts and stops only, so long turns can show as unconfirmed until you update them. A service rollback disables live updates after the next [capability check](../plugin/sync.ts). Working Time does not depend on these updates.
 
 ## How does the public demo stay separate?
 

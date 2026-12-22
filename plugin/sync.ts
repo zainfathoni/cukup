@@ -64,11 +64,12 @@ export class SyncEngine {
 	#attributionReady: Promise<void> | undefined
 	#executorProfileBound = false
 	#threadCountingSupported = false
+	#liveSupported = false
 	onStartDelivered?: (id: string) => void
 	#offsetMs = 0
 
 	async publishLive(signals: LiveSignal[]): Promise<void> {
-		if (this.#disposed || !this.#client || !this.#tokenProvider || !signals.length) return
+		if (!this.#liveSupported || this.#disposed || !this.#client || !this.#tokenProvider || !signals.length) return
 		let token = ''
 		try {
 			token = await this.#tokenProvider.getToken()
@@ -211,7 +212,9 @@ export class SyncEngine {
 				const results = await this.#client!.uploadBatch(token, events)
 				this.#store.applyDeliveryResults(results)
 				for (const result of results) {
-					if (result.status === 'accepted' || result.status === 'duplicate') this.onStartDelivered?.(result.event_id)
+					if (this.#liveSupported && (result.status === 'accepted' || result.status === 'duplicate')) {
+						this.onStartDelivered?.(result.event_id)
+					}
 				}
 				if (results.length !== events.length) {
 					this.#recordFailure('partial-response', true)
@@ -256,6 +259,7 @@ export class SyncEngine {
 	async #configureAttribution(token: string): Promise<void> {
 		if (!this.#executorProfile) return
 		const capabilities = await this.#client!.fetchCapabilities(token)
+		this.#liveSupported = capabilities?.live === true && capabilities.contributorAlias === this.contributorAlias
 		if (this.#executorProfile.kind === 'contributor') {
 			if (capabilities?.contributorAlias !== this.#executorProfile.alias || !supportsEventSchema(capabilities, 2)) {
 				throw new ServiceRequestError('protocol', false)

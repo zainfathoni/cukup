@@ -91,7 +91,7 @@ type EventRow = {
 	receivedAtMs: number
 }
 
-type AttributedEventRow = EventRow & { executorLabel: string }
+type AttributedEventRow = EventRow & { executorLabel: string; threadKey: string | null }
 type SourceOwnerRow = { ownerKind: 'bearer' | 'oidc'; ownerId: string | null }
 
 function scopedId(namespace: string, id: string) {
@@ -701,19 +701,20 @@ export class ServiceStore {
 				        e.kind, e.occurred_at AS occurredAt,
 				        e.occurred_at_ms AS occurredAtMs,
 				        e.monotonic_duration_ms AS monotonicDurationMs,
-				        e.received_at AS receivedAt, e.received_at_ms AS receivedAtMs,
+				        e.received_at AS receivedAt, e.received_at_ms AS receivedAtMs, s.thread_key AS threadKey,
 				        CASE source_owners.owner_kind
 				          WHEN 'oidc' THEN COALESCE(runner_sources.machine, 'amp-orb')
 				          ELSE COALESCE(auth_tokens.executor_label, 'unassigned-executor')
 				        END AS executorLabel
 				 FROM events e
 				 JOIN source_owners ON source_owners.source_instance = e.source_instance
+				 LEFT JOIN session_threads s ON s.source_instance = e.source_instance AND s.session_id = e.session_id
 				 LEFT JOIN runner_sources ON runner_sources.source_instance = e.source_instance
 				 LEFT JOIN auth_tokens ON auth_tokens.token_id = source_owners.owner_id
 				 ORDER BY e.source_instance, e.source_sequence`,
 			)
 			.all()
-			.map((row) => ({ ...storedEvent(row), executorLabel: row.executorLabel })))
+			.map((row) => ({ ...storedEvent(row), executorLabel: row.executorLabel, ...(row.threadKey && { threadKey: row.threadKey }) })))
 	}
 
 	integrityCheck(): string {

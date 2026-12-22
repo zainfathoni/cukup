@@ -165,7 +165,7 @@ export type LiveProject = {
 }
 
 export type DashboardReport = {
-	live?: LiveProject[]
+	live?: LiveProject[] | null
 	read_only?: boolean
 	groups?: Panel<GroupReport[]>
 	filter_refs?: Record<'project' | 'executor', Record<string, string>>

@@ -1017,7 +1017,8 @@ export function renderDashboardContent(
 	if ((page !== 'schedule' || report.groups) && track !== (report.track ?? 'all')) {
 		content = `<div class="panel-notice" role="status" aria-busy="${refreshing}">${refreshing ? 'Loading selected track…' : 'Selected track could not be loaded. <button type="button" class="button" data-action="refresh" data-focus-key="retry-track">Retry</button>'}</div>`
 	} else if (page === 'overview') {
-		content = `${renderOverall(report, track)}${renderGroups(report, page)}<div class="overview-actions"><a class="button" href="${escapeHtml(dashboardUrl('history', selection, history))}">Explore history</a><a class="button" href="${escapeHtml(dashboardUrl('activity', selection, history))}">Inspect activity</a></div>${report.groups ? '' : renderNextTimeOff(report, selection, history)}`
+		const unavailable = report.live === null ? '<section class="live-panel"><h2>Live now</h2><p role="status">Live status unavailable. Check again after the next refresh.</p></section>' : ''
+		content = `${renderOverall(report, track)}${unavailable}${renderGroups(report, page)}<div class="overview-actions"><a class="button" href="${escapeHtml(dashboardUrl('history', selection, history))}">Explore history</a><a class="button" href="${escapeHtml(dashboardUrl('activity', selection, history))}">Inspect activity</a></div>${report.groups ? '' : renderNextTimeOff(report, selection, history)}`
 	} else if (page === 'history') {
 		const trend = report.trend.state !== 'unavailable' && report.trend.data
 		const groups = report.groups && report.groups.state !== 'unavailable' && report.groups.data

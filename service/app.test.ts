@@ -85,7 +85,7 @@ function request(
 test('live uploads are scoped, expire without rebuilding history, and cannot reopen ended turns', async () => {
 	const store = new ServiceStore(databasePath())
 	const app = createApp({ store, apiHostname: 'api.cukup.dev', dashboardHostname: 'cukup.dev', now: () => now,
-		logger: new ServiceLogger(() => {}), oidcVerifier: { verify: async id => ({ kind: 'oidc', contributor: { alias: id, namespace: id } }) } })
+		logger: new ServiceLogger(() => {}), oidcVerifier: { verify: async id => ({ kind: 'oidc', contributor: { alias: 'lab', namespace: id } }) } })
 	const post = (path: string, token: string, body: unknown) => app.fetch(request(`/v1/${path}`, { token, method: 'POST',
 		headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
 	const snapshot = dashboardSnapshotReader(store)
@@ -107,6 +107,23 @@ test('live uploads are scoped, expire without rebuilding history, and cannot reo
 		await post('events:batch', 'lab', { events: [wireEvent(2, 'agent.end', fields)] })
 		await post('live', 'lab', beat)
 		expect(report().live).toEqual([{ project: 'lab', state: 'stopped', observed_at: new Date(now - 300000).toISOString() }])
+	} finally { store.close() }
+})
+
+test('another machine cannot confirm an owner turn even with the correct start ID', async () => {
+	const { store, token, app } = fixture()
+	const other = store.issueBearer(now)
+	const start = wireEvent(1)
+	const post = (path: string, token: string, body: unknown) => app.fetch(request(`/v1/${path}`, {
+		method: 'POST', token, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+	}))
+	try {
+		await post('events:batch', token, { events: [start] })
+		const signal = { start_id: String(start.event_id), observed_ms: now, state: 'running' } as const
+		expect((await post('live', other.token, { signals: [signal] })).status).toBe(204)
+		expect(store.liveSignal(signal.start_id)).toBeUndefined()
+		expect((await post('live', token, { signals: [signal] })).status).toBe(204)
+		expect(store.liveSignal(signal.start_id)).toEqual(signal)
 	} finally { store.close() }
 })
 
@@ -279,6 +296,7 @@ describe('HTTP boundary', () => {
 			accepted_event_schema_versions: [1, 2],
 			preferred_new_event_schema_version: 1,
 			thread_counting: true,
+			live: true,
 		})
 
 		const v2Preferred = createApp({

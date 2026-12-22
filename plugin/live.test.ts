@@ -2,6 +2,25 @@ import { expect, test } from 'bun:test'
 import type { LiveSignal } from '../service/types.ts'
 import { liveTurns } from './live.ts'
 
+test('one stalled read does not block a healthy turn or recovery after a transient failure', async () => {
+	let attempts = 0
+	const batches: string[][] = []
+	const tracker = liveTurns(async thread => {
+		if (thread === 'stalled') return new Promise<never>(() => {})
+		if (thread === 'recovering' && !attempts++) throw new Error('temporary')
+		return 'running'
+	}, async signals => { batches.push(signals.map(s => s.start_id).sort()) }, Date.now, 8)
+	try {
+		for (const id of ['stalled', 'healthy', 'recovering']) {
+			tracker.begin(id, 'm', 'running', Date.now())
+			tracker.recorded(id, 'm', id)
+			tracker.delivered(id)
+		}
+		for (let i = 0; i < 50 && batches.length < 2; i++) await Bun.sleep(5)
+		expect(batches.slice(0, 2)).toEqual([['healthy'], ['healthy', 'recovering']])
+	} finally { tracker.dispose() }
+})
+
 test('only delivered running turns send heartbeats, batched without thread identifiers', async () => {
 	const batches: LiveSignal[][] = []
 	const first = Promise.withResolvers<void>()

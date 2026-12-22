@@ -275,6 +275,7 @@ async function authenticatedResponse(
 					accepted_event_schema_versions: contributor ? [2] : [1, 2],
 					preferred_new_event_schema_version: contributor ? 2 : preferredNewEventSchemaVersion,
 					thread_counting: !contributor,
+					live: true,
 					...(contributor && { contributor_alias: contributor.alias }),
 				})
 			: json({ error: 'method_not_allowed' }, 405, { allow: 'GET' })

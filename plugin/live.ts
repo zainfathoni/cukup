@@ -1,7 +1,7 @@
 import type { ThreadState } from '@ampcode/plugin'
 import type { LiveSignal } from '../service/types.ts'
 
-type Turn = { message: string; start?: string; delivered: boolean; state: ThreadState | undefined; at: number }
+type Turn = { message: string; start?: string; delivered: boolean; state: ThreadState; at: number }
 
 export function liveTurns(read: (thread: string) => Promise<ThreadState>, send: (signals: LiveSignal[]) => Promise<void>,
 	now: () => number, interval = 60_000) {
@@ -24,11 +24,14 @@ export function liveTurns(read: (thread: string) => Promise<ThreadState>, send: 
 		timer = undefined
 		checking = true
 		const signals: LiveSignal[] = []
+		const deadline = Promise.withResolvers<undefined>()
+		const timeout = setTimeout(() => deadline.resolve(undefined), Math.min(interval, 5_000))
 		await Promise.all([...turns].map(async ([thread, turn]) => {
 			if (!turn.delivered || !turn.start || turn.state !== 'running') return
 			const at = now()
-			// If the thread disappears, wait for the subscription instead of polling indefinitely.
-			const state = await read(thread).catch(() => undefined)
+			// A failed read is not a stop. Try again at the next normal interval.
+			const state = await Promise.race([read(thread), deadline.promise]).catch(() => undefined)
+			if (!state) return
 			if (turns.get(thread) !== turn || turn.at > at || turn.state !== 'running') return
 			turn.state = state
 			turn.at = at
@@ -36,6 +39,7 @@ export function liveTurns(read: (thread: string) => Promise<ThreadState>, send: 
 				signals.push({ start_id: turn.start, observed_ms: at, state })
 			}
 		}))
+		clearTimeout(timeout)
 		if (signals.length) await send(signals)
 		checking = false
 		schedule()

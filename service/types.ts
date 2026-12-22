@@ -42,6 +42,7 @@ export type ExecutorLabel = string | 'amp-orb' | 'unassigned-executor'
 
 export type AttributedStoredWorkEvent = StoredWorkEvent & {
 	executorLabel: ExecutorLabel
+	threadKey?: string
 }
 
 export type OrbPrincipal = { kind: 'oidc'; contributor?: { namespace: string; alias: string } }

@@ -115,6 +115,32 @@ function fixture(targetOverrides = new Map<string, number>()): {
 	}
 }
 
+test('presence keeps confirmed stops and uncertain turns separate from counted time', () => {
+	const { store, events } = fixture()
+	store.liveSignal = () => undefined
+	const project = { project: 'studio', source: 'desk', executor: 'desk' }
+	const friday = now - 72 * 60 * minute
+	events.splice(0, events.length, ...session({ ...project, index: 1, start: friday - minute, end: friday }))
+	const report = () => buildDashboardReport(store, { projects: [], executors: [], range: { preset: 7 } }, now)
+	expect(report().live?.[0]?.state).toBe('stopped')
+	events.push(...session({ ...project, index: 2, start: now - 30 * minute, end: now - 25 * minute }))
+	const before = report().overall
+	events.push(...session({ ...project, index: 3, start: now - minute }).map(event => ({ ...event, countingMode: 'excluded' as const })))
+	expect(report().live?.[0]?.state).toBe('running')
+	expect(report().overall).toEqual(before)
+	events.pop()
+	events.push(...session({ ...project, index: 4, start: now + 5 * minute, receivedOffset: -5 * minute }))
+	expect(report().live).toEqual([{ project: 'studio', state: 'running', observed_at: new Date(now).toISOString() }])
+	events.pop()
+	events.push(...session({ ...project, index: 5, start: friday }))
+	expect(report().live?.[0]?.state).toBe('unconfirmed')
+	const threadKey = 'b'.repeat(64)
+	events.at(-1)!.threadKey = threadKey
+	events.push(...session({ ...project, index: 6, start: now - minute, end: now }).map(event => ({ ...event, threadKey })))
+	expect(report().live?.[0]?.state).toBe('stopped')
+	expect(JSON.stringify(report())).not.toContain(threadKey)
+})
+
 function readySeries(report: ReturnType<typeof buildDashboardReport>): TrendSeries[] {
 	if (report.trend.state === 'unavailable') throw new Error('Expected trend')
 	return report.trend.data.series
