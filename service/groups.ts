@@ -14,14 +14,18 @@ export type Commitment = {
 	dates?: Record<string, number>
 }
 
-export function policyOn(group: ProjectGroup, date: string) {
-	const schedule = group.periods ? group.periods.find(p => p.start <= date && (!p.end || p.end >= date))
+export function scheduleOn(group: ProjectGroup, date: string) {
+	return group.periods ? group.periods.find(p => p.start <= date && (!p.end || p.end >= date))
 		: group.archived ? undefined : group
+}
+
+export function policyOn(group: ProjectGroup, date: string, regular = false) {
+	const schedule = scheduleOn(group, date)
 	if (!schedule?.minutes || !schedule.limit) return undefined
 	// Older previews allowed Play targets. Keep the stored policy for correction, but never apply it.
 	if (group.track === 'play' && (schedule.limit === 'minimum' || schedule.limit === 'range')) return undefined
 	const weekday = (new Date(`${date}T00:00Z`).getUTCDay() + 6) % 7
-	const exception = schedule.dates?.[date]
+	const exception = regular ? undefined : schedule.dates?.[date]
 	const minutes = exception ?? schedule.minutes[weekday]!
 	const upper = 'upper' in schedule && schedule.upper ? exception ?? schedule.upper[weekday] : undefined
 	return { limit: schedule.limit, minutes, upper,
@@ -60,7 +64,7 @@ export function configuredProjectRules(databasePath: string, seed?: string): Pro
 	return rules
 }
 
-function validMinutes(value: unknown): value is number {
+export function validMinutes(value: unknown): value is number {
 	return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1440
 }
 
@@ -69,7 +73,7 @@ export function validPlayDefaults(value: unknown): value is PlayDefaults {
 		validMinutes(value.soft) && value.soft > 0 && validMinutes(value.upper) && value.upper >= value.soft
 }
 
-const jakartaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: SERVICE_TIMEZONE })
+export const jakartaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: SERVICE_TIMEZONE })
 
 export function parseGroups(input: unknown, today = jakartaDate.format(Date.now()), saved?: 'load' | readonly ProjectGroup[]): ProjectGroups {
 	if (!Array.isArray(input)) throw new Error('groups.json must contain an array')

@@ -98,6 +98,7 @@ test('contributors can only upload their alias and cannot collide with other acc
 	}
 	try {
 		for (const [method, path] of [['GET', 'summary'], ['GET', 'work-plan'], ['GET', 'groups'], ['PUT', 'groups'],
+			['POST', 'groups/days-off'], ['PUT', 'groups/days-off'],
 			['PUT', 'executor-profile'], ['DELETE', 'target-overrides/2026-08-31'], ['POST', 'thread-sessions:batch'],
 			['PUT', `thread-counting/${'a'.repeat(64)}`], ['GET', 'future-route']]) {
 			expect((await app.fetch(request(`/v1/${path}`, { method, token: 'lab' }))).status).toBe(403)
