@@ -223,7 +223,7 @@ export default function (amp: PluginAPI) {
 							action: {
 								type: 'string',
 								enum: ['full_day_off', 'half_day', 'custom', 'clear'],
-								description: 'Half uses the regular target (4h for legacy Work). Clear restores the schedule. Group rest days stay off.',
+								description: 'Half uses the regular target (4h for legacy Work). Clear restores the schedule. Rest days stay off unless they already have a positive exception. For that exception, use custom minutes instead of half_day.',
 							},
 						},
 						required: ['date', 'action'],

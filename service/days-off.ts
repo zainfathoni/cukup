@@ -60,13 +60,15 @@ export function planDaysOff(group: ProjectGroup, changes: unknown, today: string
 		} else if (regular.state === 'Rest day' && !old) {
 			note = 'rest day, unchanged'
 		} else {
+			if (action === 'half_day' && regular.state === 'Rest day') {
+				throw new Error(`${date}: the regular target is zero. Specify custom minutes for the ${old}-minute exception.`)
+			}
 			if (action === 'half_day' && (regular.minutes % 2 || (regular.upper !== undefined && regular.upper !== regular.minutes))) {
 				throw new Error(`${date}: ${target(regular)} has no single whole-minute half. Specify custom minutes.`)
 			}
-			const next = action === 'full_day_off' || regular.state === 'Rest day' ? 0 : action === 'half_day' ? regular.minutes / 2 : minutes
+			const next = action === 'full_day_off' ? 0 : action === 'half_day' ? regular.minutes / 2 : minutes
 			if (old !== next) {
 				if (old !== undefined) note += ', replaces existing exception'
-				if (regular.state === 'Rest day') note += ', regular rest day stays off'
 				schedule.dates ??= {}
 				schedule.dates[date] = next
 				changed = true

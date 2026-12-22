@@ -2,6 +2,43 @@ import { expect, test } from 'bun:test'
 import { createLocalStack } from './fixture.ts'
 import { parseGroups, type Commitment, type ProjectGroup } from './groups.ts'
 
+test('custom minutes replace yesterday’s positive rest-day exception and skip an ordinary weekend', async () => {
+	const stack = createLocalStack({ nowMs: Date.parse('2028-03-05T17:00Z') }) // Monday in Jakarta
+	const { client, token, serviceStore: store } = stack
+	try {
+		const period = { start: '2028-03-01', limit: 'hard', minutes: [360,360,360,360,360,0,0], dates: { '2028-03-05': 120 } }
+		const group = { name: 'Lab', projects: [], track: 'work', periods: [period] }
+		store.seedGroups(parseGroups([group]))
+		const corrected = { ...group, periods: [{ ...period, dates: { '2028-03-05': 60 } }] }
+		expect(store.saveGroup({ revision: 1, index: 0, group: corrected }).status).toBe(400)
+		const changes = [{ date: '2028-03-05', action: 'custom', minutes: 60 },
+			{ date: '2028-03-11', end: '2028-03-12', action: 'custom', minutes: 60 }]
+		const preview = await client.groupDaysOff(token, 'Lab', changes)
+		expect(preview.message).toContain('Warning: past dates')
+		expect(preview.message).toContain('2028-03-05: hard 120 min → hard 60 min')
+		expect(preview.message).not.toContain('stays off')
+		await client.groupDaysOff(token, 'Lab', changes, preview.revision)
+		expect(store.groupSettings()?.groups[0]?.periods?.[0]?.dates).toEqual({ '2028-03-05': 60 })
+	} finally { await stack.close() }
+})
+
+test('a positive rest-day exception blocks a half-day batch but permits a full day off', async () => {
+	const stack = createLocalStack()
+	const { client, token, serviceStore: store } = stack
+	try {
+		store.seedGroups(parseGroups([{ name: 'Lab', projects: [], track: 'work', limit: 'soft',
+			minutes: [360,360,360,360,360,0,0], dates: { '2028-03-05': 120 } }]))
+		const initial = store.groupSettings()
+		const range = { date: '2028-03-03', end: '2028-03-05', action: 'half_day' }
+		for (const revision of [undefined, 1]) {
+			await expect(client.groupDaysOff(token, 'Lab', [range], revision)).rejects.toThrow('2028-03-05:')
+			expect(store.groupSettings()).toEqual(initial)
+		}
+		await client.groupDaysOff(token, 'Lab', [{ ...range, action: 'full_day_off' }], 1)
+		expect(store.groupSettings()?.groups[0]?.dates).toEqual({ '2028-03-03': 0, '2028-03-05': 0 })
+	} finally { await stack.close() }
+})
+
 test('one revision covers a vacation across schedules, leap day and the Jakarta date boundary', async () => {
 	const stack = createLocalStack({ nowMs: Date.parse('2028-02-28T17:00Z') })
 	const { client, token, serviceStore: store } = stack
