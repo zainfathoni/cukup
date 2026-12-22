@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from './app.ts'
+import { runnerBinding } from './auth.ts'
 import { MAX_CLOCK_SKEW_MS } from './config.ts'
 import { ServiceLogger, redactSensitive } from './logger.ts'
 import { ServiceStore } from './store.ts'
@@ -81,7 +82,10 @@ function request(
 }
 
 test('contributors can only upload their alias and cannot collide with other accounts', async () => {
-	const store = new ServiceStore(databasePath())
+	const binding = runnerBinding('second', 'https://api.cukup.dev', 'lab')
+	const aliases = new Map([[binding, 'lab']])
+	const store = new ServiceStore(databasePath(), aliases)
+	const runner = store.issueRunner(binding, 'desk')
 	const app = createApp({ store, apiHostname: 'api.cukup.dev', dashboardHostname: 'cukup.dev',
 		now: () => now, logger: new ServiceLogger(() => {}),
 		oidcVerifier: { verify: async id => id === 'owner' ? { kind: 'oidc' } :
@@ -97,7 +101,12 @@ test('contributors can only upload their alias and cannot collide with other acc
 			['PUT', 'executor-profile'], ['DELETE', 'target-overrides/2026-08-31'], ['POST', 'thread-sessions:batch'],
 			['PUT', `thread-counting/${'a'.repeat(64)}`], ['GET', 'future-route']]) {
 			expect((await app.fetch(request(`/v1/${path}`, { method, token: 'lab' }))).status).toBe(403)
+			expect((await app.fetch(request(`/v1/${path}`, { method, token: runner.token }))).status).toBe(403)
 		}
+		expect(store.authenticateBearer(runner.token)).toBeUndefined()
+		expect(redactSensitive(runner.token)).not.toContain(runner.token)
+		expect(await upload(runner.token, [wireEvent(1), wireEvent(2, 'agent.start', { schema_version: 2, project_slug: 'studio' })]))
+			.toEqual(['rejected', 'rejected'])
 		expect(await upload('lab', [wireEvent(1), wireEvent(2, 'agent.start', { schema_version: 2, project_slug: 'studio' })]))
 			.toEqual(['rejected', 'rejected'])
 		for (const id of ['owner', 'lab', 'studio']) {
@@ -107,6 +116,22 @@ test('contributors can only upload their alias and cannot collide with other acc
 			expect(await upload(id, pair)).toEqual(['duplicate', 'duplicate'])
 		}
 		expect(store.events()).toHaveLength(6)
+		const fields = { schema_version: 2, project_slug: 'lab' }
+		const pair = [wireEvent(1, 'agent.start', fields), wireEvent(2, 'agent.end', fields)]
+		expect(await upload(runner.token, pair)).toEqual(['accepted', 'accepted'])
+		const other = store.issueRunner(binding, 'laptop')
+		expect(() => store.issueRunner(binding, 'desk', other.tokenId)).toThrow()
+		const rotated = store.issueRunner(binding, 'desk', runner.tokenId)
+		const time = async (token: string) => (await app.fetch(request('/v1/time', { token }))).status
+		expect(await time(runner.token)).toBe(401)
+		expect(await upload(rotated.token, pair)).toEqual(['duplicate', 'duplicate'])
+		expect(await upload(other.token, pair)).toEqual(['accepted', 'accepted'])
+		expect(store.attributedEvents().filter(event => event.executorLabel === 'desk')).toHaveLength(2)
+		expect(store.revokeRunner(rotated.tokenId)).toBeTrue()
+		expect(await time(rotated.token)).toBe(401)
+		expect(await time(other.token)).toBe(200)
+		aliases.clear()
+		expect(await time(other.token)).toBe(401)
 		const report = await app.fetch(request('/v1/summary', { token: 'owner' }))
 		expect(await report.json()).toMatchObject({ daily: { worked_minutes: 10 } })
 	} finally { store.close() }
