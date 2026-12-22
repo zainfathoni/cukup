@@ -896,9 +896,14 @@ function liveBadge(state: LiveProject['state']) {
 function renderLive(report: DashboardReport, groups: GroupReport[]) {
 	const live = report.live!
 	const byProject = new Map(live.map(p => [p.project, p]))
+	const unassigned = byProject.get('Unassigned')?.state
+	const uncertain = unassigned === 'running' || unassigned === 'awaiting-approval'
 	const warnings: string[] = []
 	const cards = groups.map((group, index) => {
-		const projects = group.projects.map(name => byProject.get(name))
+		const projects = group.projects.map(name => {
+			const project = byProject.get(name)
+			return uncertain && project?.state === 'stopped' ? { ...project, state: 'unconfirmed' as const } : project
+		})
 		const state = liveStates.find(s => projects.some(p => (p?.state ?? 'unconfirmed') === s))
 		if (!state) return { badge: '', warn: false }
 		const left = (group.today_limit ?? 0) - group.today
@@ -920,7 +925,8 @@ function renderLive(report: DashboardReport, groups: GroupReport[]) {
 		}).join('')
 		return `<div><h3>${liveBadge(state)} ${matches.length}</h3><ul>${rows}</ul>${state === 'unconfirmed' ? '<p class="guidance">No recent update. Work may still be running.</p>' : ''}</div>`
 	}).join('')
-	const body = lanes ? `<div class="live-lanes">${lanes}</div>` : '<p class="guidance">No running projects reported.</p>'
+	const note = uncertain ? '<p class="guidance">Some activity has no project. Minimum warnings are paused until Cukup can confirm which groups stopped.</p>' : ''
+	const body = lanes ? `${note}<div class="live-lanes">${lanes}</div>` : '<p class="guidance">No running projects reported.</p>'
 	return { cards, section: `<section class="live-panel" aria-labelledby="live-title"><div class="section-heading"><h2 id="live-title">Live now</h2><span>As of ${formatClock(report.as_of, report.timezone)} WIB</span></div>${warnings.join('')}${body}</section>` }
 }
 

@@ -54,6 +54,16 @@ describe('token providers', () => {
 		}
 	})
 
+	test('a stalled mint cannot block later calls', async () => {
+		let attempts = 0
+		const provider = createOidcTokenProvider(async () => {
+			if (!attempts++) await Bun.sleep(100)
+			return { exitCode: 0, stdout: 'synthetic-token-abcdefghijklmnopqrstuvwxyz', stderr: '' }
+		}, 10)
+		await expect(provider.getToken()).rejects.toThrow('Amp workload identity minting failed.')
+		expect(await provider.getToken()).toStartWith('synthetic-token')
+	})
+
 	test('shares an in-flight mint and discards rejected and near-expiry tokens', async () => {
 		let calls = 0
 		const provider = createOidcTokenProvider(async () => {

@@ -514,12 +514,14 @@ function liveProjects(history: ReturnType<typeof presenceHistory>, store: Dashbo
 	const projects = new Map<string, LiveProject>()
 	for (const turn of history) {
 		const { startId, stopped, slug } = turn
-		if (track !== 'all' && track !== projectTrack(slug, rules)) continue
 		const signal = stopped ? undefined : store.liveSignal?.(startId)
 		const observed = signal?.observed_ms ?? turn.observed
 		if (observed > now) continue
 		const state = stopped ? 'stopped' : now - observed >= LIVE_TTL_MS ? 'unconfirmed'
 			: signal?.state ?? 'running'
+		// A fresh unattributed turn could belong to either track. Do not change its accounting.
+		const unknownTrack = !slug && (state === 'running' || state === 'awaiting-approval')
+		if (!unknownTrack && track !== 'all' && track !== projectTrack(slug, rules)) continue
 		const project = slug ?? 'Unassigned'
 		const previous = projects.get(project)
 		if (previous && (liveStates.indexOf(previous.state) < liveStates.indexOf(state) ||

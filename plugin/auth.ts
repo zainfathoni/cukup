@@ -48,15 +48,19 @@ type AmpShell = (
 	...values: unknown[]
 ) => Promise<{ exitCode: number; stdout: string; stderr: string }>
 
-export function createOidcTokenProvider(shell: AmpShell): TokenProvider {
+export function createOidcTokenProvider(shell: AmpShell, timeoutMs = 15_000): TokenProvider {
 	let cached: { token: string; until: number } | undefined
 	let pending: Promise<string> | undefined
 	async function mint() {
 		let result: Awaited<ReturnType<AmpShell>>
+		const deadline = Promise.withResolvers<never>()
+		const timer = setTimeout(() => deadline.reject(), timeoutMs)
 		try {
-			result = await shell`amp orb id-token --audience ${CUKUP_OIDC_AUDIENCE}`
+			result = await Promise.race([shell`amp orb id-token --audience ${CUKUP_OIDC_AUDIENCE}`, deadline.promise])
 		} catch {
 			throw new TokenProviderError('mint-failed')
+		} finally {
+			clearTimeout(timer)
 		}
 		if (result.exitCode !== 0) throw new TokenProviderError('mint-failed')
 		const token = validateToken(result.stdout.trim(), 'mint-failed')

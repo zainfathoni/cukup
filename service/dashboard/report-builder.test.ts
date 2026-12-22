@@ -115,6 +115,26 @@ function fixture(targetOverrides = new Map<string, number>()): {
 	}
 }
 
+test('fresh unassigned activity suspends minimum warnings on All and Work only until expiry', () => {
+	const { store, events } = fixture()
+	const groups = parseGroups([{ name: 'Studio', projects: ['studio'], track: 'work',
+		periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(90) }] }], '2026-08-31')
+	const source = { source: 'desk', executor: 'desk' }
+	events.splice(0, events.length, ...session({ ...source, index: 1, project: 'studio', start: now - 30 * minute, end: now - 25 * minute }),
+		...session({ ...source, index: 2, start: now - minute }))
+	for (const track of ['all', 'work'] as const) {
+		const selection = { projects: [], executors: [], track, range: { preset: 7 as const } }
+		for (const state of ['running', 'awaiting-approval'] as const) {
+			store.liveSignal = start_id => ({ start_id, observed_ms: now, state })
+			const report = buildDashboardReport(store, selection, now, groups)
+			expect(report.live?.find(p => p.project === 'Unassigned')?.state).toBe(state)
+			expect(renderDashboardContent(report, selection)).not.toContain('Studio is not running')
+			const expired = buildDashboardReport(store, selection, now + 150_000, groups)
+			expect(renderDashboardContent(expired, selection)).toContain('Studio is not running')
+		}
+	}
+})
+
 test('presence keeps confirmed stops and uncertain turns separate from counted time', () => {
 	const { store, events } = fixture()
 	store.liveSignal = () => undefined

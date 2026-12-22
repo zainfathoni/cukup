@@ -6,7 +6,9 @@ The single-owner dashboard is deployed at `cukup.dev`. Ingestion stays at `api.c
 
 The overview and the read-only phone report use the same [project status](../service/dashboard/report.ts). Live now helps you see if a project needs attention before you reach its daily minimum. A thread can run even if you exclude its time from the quota.
 
-**Unconfirmed** means the [service](../service/dashboard/report-builder.ts) cannot confirm a stop or recent activity. Check Amp if an orb suspended, a machine disconnected, or the service restarted. An upload can confirm only what a plugin reports. Contributors cannot read reports or send thread identities. If a contributor misses a stop, Cukup cannot link a later turn to that thread to clear the uncertainty.
+**Unconfirmed** means the [service](../service/dashboard/report-builder.ts) cannot confirm a stop or recent activity. Check Amp if an orb suspended, a machine disconnected, or the service restarted. Fresh activity without a project temporarily pauses minimum warnings across tracks.
+
+An upload can confirm only what a plugin reports. Contributors cannot read reports or send thread identities. A missed stop can suppress a project's warning indefinitely for a contributor, an unlinked owner turn, or an owner who resumes on another source. A new turn on the same linked owner thread and source can clear the uncertainty.
 
 Deploy the service before releasing the [plugins](../plugin/live.ts). Older plugins send starts and stops only, so long turns can show as unconfirmed until you update them. A service rollback disables live updates after the next [capability check](../plugin/sync.ts). Working Time does not depend on these updates.
 
