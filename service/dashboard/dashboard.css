@@ -38,6 +38,8 @@
 .color-rose { --group-color: var(--rose); }
 .color-peach { --group-color: var(--peach); }
 .color-lime { --group-color: #bfd65b; }
+.color-gold { --group-color: #f8d35a; }
+.color-orange { --group-color: #fb923c; }
 .color-neutral { --group-color: var(--ink-3); }
 
 .group-dot {
