@@ -153,8 +153,8 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 					}
 				})
 				.catch(() => {
-					// A live update supersedes the initial snapshot, even if the read failed.
-					if (!disposed && !emitted) sync.markTrackingIncomplete('thread-state-read')
+					// A later state cannot rule out a turn that ended before the first update.
+					if (!disposed) sync.markTrackingIncomplete('thread-state-read')
 				})
 		} catch {
 			failedSubscriptions.add(threadId)

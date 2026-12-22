@@ -26,15 +26,20 @@ export default function contributor(amp: PluginAPI) {
 		const action = await ctx.ui.select({ title: 'Cukup tracking status', message: status(),
 			options: gap ? ['Close', 'Acknowledge tracking gap'] : ['Close'] })
 		if (!sync || !gap || action !== 'Acknowledge tracking gap') return
+		let approvedBy: string | undefined
 		if (!await ctx.ui.confirm({ title: 'Acknowledge historical tracking gap?', requireHuman: true,
 			message: 'This only dismisses the warning. It cannot restore missing activity or change your totals.',
+			onAnswered: ({ responder }) => { approvedBy = responder?.userID },
 			confirmButtonText: 'Acknowledge gap' })) return
-		if (gap !== sync.trackingGap()) {
-			await ctx.ui.notify('The gap changed. Check tracking status again.')
+		if (!approvedBy || approvedBy !== user) {
+			await ctx.ui.notify('Only the signed-in Amp user can acknowledge this gap.')
 			return
 		}
 		try {
-			sync.acknowledgeTrackingGap()
+			if (gap !== sync.trackingGap() || !sync.acknowledgeTrackingGap()) {
+				await ctx.ui.notify('The gap changed. Check tracking status again.')
+				return
+			}
 		} catch {
 			await ctx.ui.notify('Cukup could not save the acknowledgment in this orb.')
 			return
@@ -68,8 +73,9 @@ export default function contributor(amp: PluginAPI) {
 		const lines = [`${alias} · ${tracking} in this orb`, `Last confirmed upload: ${last ? jakartaTime(last) : 'None yet'}`,
 			`${pending} pending, ${rejected} rejected, ${conflict} conflicts.` + (error ? ` Last error: ${error}.` : '')]
 		if (gap) {
-			lines.push(`Historical gap: ${gap.reasons.map(trackingGapReasonLabel).join(', ')}. Some activity may be missing.`,
-				`First observed: ${jakartaTime(gap.firstObservedAtMs)}`, `Last observed: ${jakartaTime(gap.lastObservedAtMs)}`)
+			lines.push(`Historical gap: ${gap.reasons.map(trackingGapReasonLabel).join(', ')}. Some activity may be missing.`)
+			if (gap.firstObservedAtMs === gap.lastObservedAtMs) lines.push(`Observed: ${jakartaTime(gap.firstObservedAtMs)}`)
+			else lines.push(`First observed: ${jakartaTime(gap.firstObservedAtMs)}`, `Last observed: ${jakartaTime(gap.lastObservedAtMs)}`)
 		}
 		return lines.join('\n')
 	}

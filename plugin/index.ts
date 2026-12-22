@@ -148,7 +148,10 @@ export default function (amp: PluginAPI) {
 		})
 		if (!confirmed) return
 		try {
-			sync.acknowledgeTrackingGap()
+			if (!sync.acknowledgeTrackingGap()) {
+				await ctx.ui.notify('The gap changed. Check tracking status again.')
+				return
+			}
 			await ctx.ui.notify('Historical tracking-gap warning acknowledged. Recorded evidence is unchanged.')
 		} catch {
 			await ctx.ui.notify('Cukup could not acknowledge the tracking gap because local state is unavailable.')

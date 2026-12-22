@@ -102,9 +102,11 @@ export class SyncEngine {
 		return this.#trackingGap
 	}
 
-	acknowledgeTrackingGap(): void {
-		this.#store.acknowledgeTrackingGap()
-		this.#trackingGap = undefined
+	acknowledgeTrackingGap(): boolean {
+		if (!this.#trackingGap) return false
+		const cleared = this.#store.acknowledgeTrackingGap(this.#trackingGap)
+		this.#trackingGap = cleared ? undefined : this.#store.trackingGap()
+		return cleared
 	}
 
 	get contributorAlias(): string | undefined {

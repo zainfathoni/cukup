@@ -30,13 +30,15 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 		let message = ''
 		let acknowledge = false
 		let approved = false
+		let responderID = 'teammate'
 		const ui = {
 			select: async (dialog: { message: string; options: string[] }) => {
 				message = dialog.message
 				return acknowledge ? dialog.options.find(option => option === 'Acknowledge tracking gap') : 'Close'
 			},
-			confirm: async (dialog: { requireHuman: boolean }) => {
+			confirm: async (dialog: { requireHuman: boolean; onAnswered: (answer: { responder: { userID: string } }) => void }) => {
 				expect(dialog.requireHuman).toBeTrue()
+				dialog.onAnswered?.({ responder: { userID: responderID } })
 				return approved
 			},
 			notify: async () => {},
@@ -67,10 +69,13 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 					return { exitCode: 0, stdout: token, stderr: '' }
 				},
 				threads: { get: (id: string) => ({ state: {
-					get: async () => { throw new Error('private-thread') },
+					get: async () => {
+						if (id === 'private-thread' && alias === 'studio') throw new Error('private-thread')
+						return 'idle'
+					},
 					subscribe: (emit: (value: string) => void) => {
 						if (failSubscription) throw new Error('private-subscription')
-						if (id !== 'private-thread' || alias === 'wrong') emit('idle')
+						emit('idle')
 						return { unsubscribe() {} }
 					},
 				} }) },
@@ -98,11 +103,14 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 				expect(message).not.toContain('Historical gap')
 			} else {
 				expect(message).toContain('Historical gap: initial thread state read')
-				expect(message).toMatch(/First observed: .* WIB\nLast observed: .* WIB/)
+				expect(message).toMatch(/Observed: .* WIB/)
 				acknowledge = true
 				await show()
 				expect(await status()).toContain('Historical gap')
 				approved = true
+				await show()
+				expect(await status()).toContain('Historical gap')
+				responderID = 'test-user'
 				await show()
 				expect(await status()).not.toContain('Historical gap')
 				const observe = () => hooks.get('session.start')!({ thread: { id: 'retry' } }, ctx)
@@ -111,7 +119,6 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 				expect(await status()).toContain('Thread observation interrupted')
 				failSubscription = false
 				await observe()
-				await Bun.sleep(0)
 				expect(await status()).not.toContain('Thread observation interrupted')
 				expect(await status()).toContain('Historical gap: thread state subscription.')
 				expect(await status()).not.toContain('private-')

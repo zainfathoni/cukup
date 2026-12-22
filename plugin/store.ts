@@ -449,12 +449,15 @@ export class WorkHoursStore {
 		write.immediate()
 	}
 
-	acknowledgeTrackingGap(): void {
+	acknowledgeTrackingGap(expected = this.trackingGap()): boolean {
 		const write = this.#database.transaction(() => {
+			const current = this.trackingGap()
+			if (current && JSON.stringify(current) !== JSON.stringify(expected)) return false
 			this.#setSetting(trackingIncompleteSetting, 'false')
 			this.#setSetting(trackingGapMetadataSetting, '')
+			return true
 		})
-		write.immediate()
+		return write.immediate()
 	}
 
 	weekdayTargetMinutes(): number {
