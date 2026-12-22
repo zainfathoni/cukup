@@ -699,6 +699,11 @@ describe('authentication and source ownership', () => {
 		expect(store.isStored(alice, event)).toBeTrue()
 		expect(store.isStored(bob, event)).toBeFalse()
 		expect(store.isStored(alice, { ...event, projectSlug: 'bob' })).toBeFalse()
+		const runner = { kind: 'runner' as const, machine: 'runner-a', contributor: { alias: 'alice', namespace: 'runner-alice' } }
+		const later = workEvent({ schemaVersion: 2, projectSlug: 'alice', eventId: '01990b2e-1c00-7000-8000-000000000009' })
+		expect(store.ingest(runner, later, now).outcome).toBe('accepted')
+		expect(store.isStored(runner, later)).toBeTrue()
+		expect(store.isStored(alice, later)).toBeFalse()
 		store.close()
 	})
 })

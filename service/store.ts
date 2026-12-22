@@ -95,7 +95,7 @@ type SourceOwnerRow = { ownerKind: 'bearer' | 'oidc'; ownerId: string | null }
 export class ServiceStore {
 	readonly #database: Database
 
-	constructor(path = defaultServiceDatabasePath()) {
+	constructor(path = defaultServiceDatabasePath(), private readonly runnerAliases: ReadonlyMap<string, string> = new Map()) {
 		const directory = dirname(path)
 		mkdirSync(directory, { recursive: true, mode: 0o700 })
 		chmodSync(directory, 0o700)
@@ -107,6 +107,15 @@ export class ServiceStore {
 		try {
 			this.#migrate()
 			this.#migrateThreadCounting()
+			// An older service must never find a runner token in the owner credential table.
+			this.#database.exec(`CREATE TABLE IF NOT EXISTS runner_credentials (
+				token_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, binding TEXT NOT NULL,
+				machine TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT
+			) STRICT;
+			CREATE UNIQUE INDEX IF NOT EXISTS active_runner ON runner_credentials(binding, machine) WHERE revoked_at IS NULL;
+			CREATE TABLE IF NOT EXISTS runner_sources (
+				source_instance TEXT PRIMARY KEY REFERENCES source_owners(source_instance), machine TEXT NOT NULL
+			) STRICT;`)
 			this.#database.exec(`CREATE TABLE IF NOT EXISTS project_groups (
 				singleton INTEGER PRIMARY KEY CHECK (singleton = 1), revision INTEGER NOT NULL, body TEXT NOT NULL
 			)`)
@@ -158,6 +167,40 @@ export class ServiceStore {
 
 	disconnectPhone(owner: string): void {
 		this.#database.query('DELETE FROM dashboard_phone WHERE owner = ?').run(owner)
+	}
+
+	issueRunner(binding: string, machine: string, replace?: string): IssuedToken {
+		const issued = generateBearerToken(binding)
+		const at = new Date().toISOString()
+		this.#database.transaction(() => {
+			if (replace && !this.#database.query(`UPDATE runner_credentials SET revoked_at = ?
+				WHERE token_id = ? AND binding = ? AND machine = ? AND revoked_at IS NULL`)
+				.run(at, replace, binding, machine).changes) throw new Error('Active runner credential not found')
+			this.#database.query(`INSERT INTO runner_credentials (token_id, token_hash, binding, machine, created_at)
+				VALUES (?, ?, ?, ?, ?)`).run(issued.tokenId, issued.tokenHash, binding, machine, at)
+		}).immediate()
+		return issued
+	}
+
+	revokeRunner(tokenId: string): boolean {
+		return this.#database.query('UPDATE runner_credentials SET revoked_at = ? WHERE token_id = ? AND revoked_at IS NULL')
+			.run(new Date().toISOString(), tokenId).changes === 1
+	}
+
+	listRunners() {
+		return this.#database.query<{ binding: string; token_id: string; machine: string; created_at: string; revoked_at: string | null }, []>(
+			'SELECT binding, token_id, machine, created_at, revoked_at FROM runner_credentials ORDER BY created_at',
+		).all().map(row => ({ ...row, alias: this.runnerAliases.get(row.binding) ?? null }))
+	}
+
+	authenticateRunner(token: string): Principal | undefined {
+		const row = this.#database.query<{ binding: string; machine: string }, [string]>(
+			'SELECT binding, machine FROM runner_credentials WHERE token_hash = ? AND revoked_at IS NULL',
+		).get(hashBearerToken(token))
+		if (!row) return undefined
+		const alias = this.runnerAliases.get(row.binding)
+		if (!alias) return undefined
+		return { kind: 'runner', machine: row.machine, contributor: { alias, namespace: `runner:${row.binding}:${row.machine}` } }
 	}
 
 	issueBearer(nowMs = Date.now(), issued = generateBearerToken()): IssuedToken {
@@ -407,9 +450,12 @@ export class ServiceStore {
 					)
 					.run(
 						event.sourceInstance,
-						principal.kind,
+						principal.kind === 'runner' ? 'oidc' : principal.kind,
 						principal.kind === 'bearer' ? principal.tokenId : null,
 					)
+				if (principal.kind === 'runner') {
+					this.#database.query('INSERT INTO runner_sources VALUES (?, ?)').run(event.sourceInstance, principal.machine)
+				}
 			}
 
 			const receivedAt = new Date(receivedAtMs).toISOString()
@@ -611,11 +657,12 @@ export class ServiceStore {
 				        e.monotonic_duration_ms AS monotonicDurationMs,
 				        e.received_at AS receivedAt, e.received_at_ms AS receivedAtMs,
 				        CASE source_owners.owner_kind
-				          WHEN 'oidc' THEN 'amp-orb'
+				          WHEN 'oidc' THEN COALESCE(runner_sources.machine, 'amp-orb')
 				          ELSE COALESCE(auth_tokens.executor_label, 'unassigned-executor')
 				        END AS executorLabel
 				 FROM events e
 				 JOIN source_owners ON source_owners.source_instance = e.source_instance
+				 LEFT JOIN runner_sources ON runner_sources.source_instance = e.source_instance
 				 LEFT JOIN auth_tokens ON auth_tokens.token_id = source_owners.owner_id
 				 ORDER BY e.source_instance, e.source_sequence`,
 			)
@@ -813,7 +860,7 @@ export class ServiceStore {
  * account identifier.
  */
 function scopedEvent(principal: Principal, event: WorkEvent): WorkEvent | undefined {
-	if (principal.kind !== 'oidc' || !principal.contributor) return event
+	if (!principal.contributor) return event
 	const { alias, namespace } = principal.contributor
 	if (event.schemaVersion !== 2 || event.projectSlug !== alias) return undefined
 	const scoped = (id: string) => createHash('sha256').update(`${namespace}:${id}`).digest('hex')

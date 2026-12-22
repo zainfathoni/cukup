@@ -387,6 +387,24 @@ describe('SyncEngine', () => {
 		reopened.close()
 	})
 
+	test('acknowledgment cannot clear a newer gap from a second connection', async () => {
+		const path = databasePath()
+		const store = new WorkHoursStore(path)
+		const other = new WorkHoursStore(path)
+		const sync = new SyncEngine({ store, now: () => nowMs })
+		try {
+			sync.markTrackingIncomplete('thread-state-read')
+			other.markTrackingIncomplete('event-recording', nowMs + 1)
+			sync.acknowledgeTrackingGap()
+			expect(other.trackingGap()?.reasons).toEqual(['thread-state-read', 'event-recording'])
+			expect(sync.trackingGap()).toEqual(other.trackingGap())
+		} finally {
+			await sync.dispose()
+			other.close()
+			store.close()
+		}
+	})
+
 	test('retains a historical tracking gap across restart and a healthy authoritative sync', async () => {
 		const path = databasePath()
 		const first = new WorkHoursStore(path)

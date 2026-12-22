@@ -1,5 +1,6 @@
 import { createApp } from './app.ts'
 import { OidcVerifier } from './auth.ts'
+import { runnerAliases } from './runner-binding.ts'
 import {
 	configuredOidcAccounts,
 	configuredApiHostname,
@@ -39,7 +40,7 @@ const dashboardConfiguration = configuredDashboard(process.env, dashboardHostnam
 const fleetHostnames = configuredFleetHostnames()
 const preferredNewEventSchemaVersion = configuredNewTurnEventSchemaVersion()
 const databasePath = defaultServiceDatabasePath()
-const store = new ServiceStore(databasePath)
+const store = new ServiceStore(databasePath, runnerAliases(accounts.contributors, apiHostname))
 const workProjects = store.groupSettings() ?? configuredProjectRules(databasePath, process.argv.includes('--groups') ? '/app/groups.json' : undefined)
 if ('groups' in workProjects) store.seedGroups(workProjects)
 const logger = new ServiceLogger()

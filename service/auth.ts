@@ -4,13 +4,14 @@ import { OIDC_AUDIENCE, OIDC_ISSUER } from './config.ts'
 import type { OrbPrincipal } from './types.ts'
 
 const TOKEN_PREFIX = 'cukup_v1_'
-const TOKEN_PATTERN = /^cukup_v1_[A-Za-z0-9_-]{43}$/
+const TOKEN_PATTERN = /^cukup_(?:runner_v1_[a-f0-9]{64}_|v1_)[A-Za-z0-9_-]{43}$/
 const OIDC_CACHE_MS = 5 * 60 * 1_000
 
 export type IssuedToken = { tokenId: string; token: string; tokenHash: string }
 
-export function generateBearerToken(): IssuedToken {
-	const token = `${TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
+export function generateBearerToken(binding?: string): IssuedToken {
+	const prefix = binding ? `cukup_runner_v1_${binding}_` : TOKEN_PREFIX
+	const token = `${prefix}${randomBytes(32).toString('base64url')}`
 	return { tokenId: randomUUID(), token, tokenHash: hashBearerToken(token) }
 }
 

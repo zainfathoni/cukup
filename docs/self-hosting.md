@@ -22,18 +22,43 @@ Keep `https://cukup.dev` as the Amp token **audience**. The plugin and service u
 
 ### Use more than one Amp account for the same owner
 
-Keep the original ID in `CUKUP_OIDC_ALLOWED_USER_ID`. The owner keeps the full plugin and GitHub dashboard login. For other accounts, use the upload-only contributor plugin on Amp orbs. It does nothing on local machines.
+Keep the original ID in `CUKUP_OIDC_ALLOWED_USER_ID`. The owner keeps the full plugin and GitHub dashboard login. Use the upload-only contributor plugin for other accounts. It supports orbs and [private runners](#private-runners). You can also get account IDs without an orb: `amp account list --json | jq '.accounts[] | {email, userID}'`. Keep this output private.
 
 Check workspace rules before you start. All turns in orbs the contributor owns share one alias. This includes turns that teammates start in the contributor's multiplayer threads. The plugin skips project lookup and thread links. The events contain timing, event type, opaque IDs, sequence numbers and the alias. Contributors cannot read personal reports or change settings.
 
-Each API request also sends a temporary [Amp identity token](https://ampcode.com/docs/orbs/handling-secrets#oidc) to the service. It can include the email address, user, workspace, project and thread IDs, visibility and multiplayer status. Cukup verifies the token but does not store the token or its raw claims. Multiplayer participants can access files and settings in the orb.
+Each orb API request also sends a temporary [Amp identity token](https://ampcode.com/docs/orbs/handling-secrets#oidc) to the service. It can include the email address, user, workspace, project and thread IDs, visibility and multiplayer status. Cukup verifies the token but does not store the token or its raw claims. Multiplayer participants can access files and settings in the orb.
 
 1. Get each contributor ID with the command above. Set `CUKUP_OIDC_CONTRIBUTORS=user_second:studio,user_third:lab` on the service. Replace the example IDs and aliases. Use commas without spaces. Keep the owner out of this list.
 2. Check each alias against existing project slugs. Matching names combine activity in reports. Add each alias to the intended group if necessary. Unlisted aliases count as Play.
 3. Build both plugins with `bun run build:plugin`. In each contributor's personal User Plugins repository, install only `dist/contributor.js` as `cukup-contributor.js`. Do not install the owner plugin or use a shared workspace plugin. Check for [project or system plugins](https://ampcode.com/docs/customize/plugins#plugin-locations-and-precedence) with the same name. They override the personal plugin. Set `CUKUP_SERVICE_URL` to the HTTPS API origin and `CUKUP_PROJECT_ALIAS` to the account's alias in its personal orb settings. No machine token or pairing code is necessary.
 4. Start a fresh orb and send a message. Open **cukup: Tracking status** in the command palette or ask for `work_hours_sync_status`. Both show the alias, the last confirmed upload in Jakarta time, pending uploads and errors for this orb only. Confirm the alias on the owner's dashboard. A missing or mismatched alias blocks upload. Before changing an alias, finish pending uploads. Each account, origin and alias has a separate local queue.
 
-To stop orb access, remove the pair and recreate the container. Remove the contributor plugin to stop local recording. Existing activity stays in the dashboard. Machine credentials are independent of orb permissions.
+**Historical gap** means that the plugin may have missed activity. The status shows the reason and the first and last observation times. These times do not measure lost time. A later upload cannot prove that earlier activity was complete. **Thread observation interrupted** means the plugin could not subscribe to thread updates. It tries again on the next session start, agent start or tool result. **Upload issue** indicates a delivery problem.
+
+To dismiss a historical warning, select **Acknowledge tracking gap** in the command and confirm. This does not change totals or restore missing activity. The status tool is read-only.
+
+To stop contributor access, revoke the runner tokens, remove the pair and recreate the container. Removing the pair blocks both access methods. Restoring the pair enables any tokens you did not revoke. Remove the plugin and reload existing threads to stop local recording. Existing activity stays in the dashboard.
+
+### Private runners
+
+Use a personal runner that executes only your threads. Do not enable this on a [shared runner](https://ampcode.com/docs/cli/runners#share-a-runner-with-your-workspace). Other members could read your files and credentials. The [adapter](../plugin/legacy-amp-adapter.ts) also checks whether Amp permits a label read before it observes a runner thread. Amp denies that operation for another member's thread. Cukup discards the labels. If the check fails, Cukup skips observation and can miss activity. Local CLI sessions with the same permissions also count.
+
+The [contributor plugin](../plugin/contributor.ts) needs no orb or OIDC token on a runner. A stolen runner token can submit false activity under its assigned alias. The [service](../service/app.ts) denies access to reports and settings.
+
+1. Configure the account ID and alias on the service as in steps 1 and 2 above. Install only the contributor bundle in that account's personal plugins. Skip the orb settings and orb test. On multi-account machines, first update the full owner plugin and set `CUKUP_OWNER_USER_ID` to the owner's Amp user ID in the owner's runner environment. If the contributor directory exists, local owner tracking stays off without this pin. Avoid system-wide and project copies.
+2. On the service host, use a private shell with the running service's environment and database. Set `umask 077`. Run `bun run service:token issue-runner USER_ID desk > /secure-transfer/runner.json` from source, or use `bun /app/token-admin.js` in the container. Replace `desk` with the canonical Fleet hostname. Use one credential per account and machine. The label appears in reports. Do not change credentials during deployment.
+3. Transfer the JSON through a secure channel. Never paste it into a thread, repository, orb or environment variable. On the runner, set `id` to the contributor's Amp user ID and install the file as follows. Remove the transfer copies after verification.
+
+```sh
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/cukup/contributors"
+name=$(printf '%s' "$id" | shasum -a 256 | cut -d' ' -f1)
+mkdir -p -m 700 "$dir"
+install -m 600 /secure-transfer/runner.json "$dir/$name.json"
+```
+
+4. Reload configuration or start a new private thread. Complete a turn. Check **cukup: Tracking status** for the alias, a confirmed upload and no pending events. Verify the machine label and group on the owner's dashboard. The plugin ignores the owner token and orb settings. A file for another account, origin or alias cannot upload. The plugin checks the account locally. The server authenticates possession of the issued credential, not the live Amp login.
+
+Use the [token administrator](../service/token-admin.ts) with `list-runners` to see IDs, labels and aliases. Use `rotate-runner USER_ID desk TOKEN_ID` and install its JSON in place of the old file. The plugin reads it on the next sync. Keep the same label for retries. Use `revoke-runner TOKEN_ID` to stop one credential. An older service rejects these credentials and can display past runner events as orb events until you upgrade again.
 
 ## 2. Build and start the service
 
