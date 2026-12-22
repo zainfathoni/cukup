@@ -196,10 +196,12 @@ function formatTrackingGap(gap: TrackingGap): string {
 	return `Tracking gap first observed ${firstObserved} · reason ${reasons} · use “Acknowledge tracking gap” to dismiss this warning; missing evidence will not be recovered.`
 }
 
-function trackingGapReasonLabel(reason: TrackingGap['reasons'][number]): string {
+export function trackingGapReasonLabel(reason: TrackingGap['reasons'][number]): string {
 	switch (reason) {
 		case 'event-recording': return 'event recording'
 		case 'thread-state-observation': return 'thread state observation'
+		case 'thread-state-read': return 'initial thread state read'
+		case 'thread-state-subscription': return 'thread state subscription'
 		case 'sync-local-state': return 'local synchronization state'
 		case 'sync-state-persistence': return 'sync state persistence'
 		case 'status-local-state': return 'status local state'

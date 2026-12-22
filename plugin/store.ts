@@ -29,6 +29,8 @@ const lastUploadSetting = 'last-upload-confirmed-at'
 export type TrackingGapReason =
 	| 'event-recording'
 	| 'thread-state-observation'
+	| 'thread-state-read'
+	| 'thread-state-subscription'
 	| 'sync-local-state'
 	| 'sync-state-persistence'
 	| 'status-local-state'
@@ -818,6 +820,8 @@ function isTrackingGapReason(value: unknown): value is TrackingGapReason {
 	return (
 		value === 'event-recording' ||
 		value === 'thread-state-observation' ||
+		value === 'thread-state-read' ||
+		value === 'thread-state-subscription' ||
 		value === 'sync-local-state' ||
 		value === 'sync-state-persistence' ||
 		value === 'status-local-state' ||
