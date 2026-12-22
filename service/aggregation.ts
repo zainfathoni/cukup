@@ -35,11 +35,7 @@ export function buildGlobalIntervals(
 	return unionIntervals(buildSessionIntervals(events, nowMs, config))
 }
 
-export function buildSessionIntervals<T extends StoredWorkEvent>(
-	events: readonly T[],
-	nowMs: number,
-	config: Pick<AggregationConfig, 'crashCapMs'> = defaultConfig,
-): SessionInterval<T>[] {
+export function* sessionPairs<T extends StoredWorkEvent>(events: readonly T[]) {
 	const sessions = new Map<string, T[]>()
 	for (const event of events) {
 		const key = `${event.sourceInstance}\u0000${event.sessionId}`
@@ -48,16 +44,26 @@ export function buildSessionIntervals<T extends StoredWorkEvent>(
 		sessions.set(key, session)
 	}
 
-	const intervals: SessionInterval<T>[] = []
 	for (const evidence of sessions.values()) {
 		evidence.sort((left, right) => left.sourceSequence - right.sourceSequence)
 		const start = evidence.find((event) => event.kind === 'agent.start')
 		if (!start) continue
-		if (start.countingMode === 'excluded') continue
 		let end: T | undefined
 		for (const event of evidence) {
 			if (event.kind === 'agent.end' && event.sourceSequence > start.sourceSequence) end = event
 		}
+		yield { start, end }
+	}
+}
+
+export function buildSessionIntervals<T extends StoredWorkEvent>(
+	events: readonly T[],
+	nowMs: number,
+	config: Pick<AggregationConfig, 'crashCapMs'> = defaultConfig,
+): SessionInterval<T>[] {
+	const intervals: SessionInterval<T>[] = []
+	for (const { start, end } of sessionPairs(events)) {
+		if (start.countingMode === 'excluded') continue
 		const completedAtMs = end
 			? end.monotonicDurationMs === undefined
 				? Math.max(start.occurredAtMs, end.occurredAtMs)

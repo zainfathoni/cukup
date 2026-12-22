@@ -115,6 +115,52 @@ function fixture(targetOverrides = new Map<string, number>()): {
 	}
 }
 
+test('fresh unassigned activity suspends minimum warnings on All and Work only until expiry', () => {
+	const { store, events } = fixture()
+	const groups = parseGroups([{ name: 'Studio', projects: ['studio'], track: 'work',
+		periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(90) }] }], '2026-08-31')
+	const source = { source: 'desk', executor: 'desk' }
+	events.splice(0, events.length, ...session({ ...source, index: 1, project: 'studio', start: now - 30 * minute, end: now - 25 * minute }),
+		...session({ ...source, index: 2, start: now - minute }))
+	for (const track of ['all', 'work'] as const) {
+		const selection = { projects: [], executors: [], track, range: { preset: 7 as const } }
+		for (const state of ['running', 'awaiting-approval'] as const) {
+			store.liveSignal = start_id => ({ start_id, observed_ms: now, state })
+			const report = buildDashboardReport(store, selection, now, groups)
+			expect(report.live?.find(p => p.project === 'Unassigned')?.state).toBe(state)
+			expect(renderDashboardContent(report, selection)).not.toContain('Studio is not running')
+			const expired = buildDashboardReport(store, selection, now + 150_000, groups)
+			expect(renderDashboardContent(expired, selection)).toContain('Studio is not running')
+		}
+	}
+})
+
+test('presence keeps confirmed stops and uncertain turns separate from counted time', () => {
+	const { store, events } = fixture()
+	store.liveSignal = () => undefined
+	const project = { project: 'studio', source: 'desk', executor: 'desk' }
+	const friday = now - 72 * 60 * minute
+	events.splice(0, events.length, ...session({ ...project, index: 1, start: friday - minute, end: friday }))
+	const report = () => buildDashboardReport(store, { projects: [], executors: [], range: { preset: 7 } }, now)
+	expect(report().live?.[0]?.state).toBe('stopped')
+	events.push(...session({ ...project, index: 2, start: now - 30 * minute, end: now - 25 * minute }))
+	const before = report().overall
+	events.push(...session({ ...project, index: 3, start: now - minute }).map(event => ({ ...event, countingMode: 'excluded' as const })))
+	expect(report().live?.[0]?.state).toBe('running')
+	expect(report().overall).toEqual(before)
+	events.pop()
+	events.push(...session({ ...project, index: 4, start: now + 5 * minute, receivedOffset: -5 * minute }))
+	expect(report().live).toEqual([{ project: 'studio', state: 'running', observed_at: new Date(now).toISOString() }])
+	events.pop()
+	events.push(...session({ ...project, index: 5, start: friday }))
+	expect(report().live?.[0]?.state).toBe('unconfirmed')
+	const threadKey = 'b'.repeat(64)
+	events.at(-1)!.threadKey = threadKey
+	events.push(...session({ ...project, index: 6, start: now - minute, end: now }).map(event => ({ ...event, threadKey })))
+	expect(report().live?.[0]?.state).toBe('stopped')
+	expect(JSON.stringify(report())).not.toContain(threadKey)
+})
+
 function readySeries(report: ReturnType<typeof buildDashboardReport>): TrendSeries[] {
 	if (report.trend.state === 'unavailable') throw new Error('Expected trend')
 	return report.trend.data.series

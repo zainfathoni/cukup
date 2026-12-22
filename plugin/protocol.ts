@@ -123,6 +123,7 @@ export type ServiceCapabilities = {
 	acceptedEventSchemaVersions: Array<1 | 2>
 	preferredNewEventSchemaVersion: 1 | 2
 	threadCounting?: boolean
+	live?: boolean
 	contributorAlias?: string
 }
 
@@ -211,6 +212,7 @@ export class CukupServiceClient {
 			preferredNewEventSchemaVersion: body.preferred_new_event_schema_version,
 			...(typeof body.contributor_alias === 'string' ? { contributorAlias: body.contributor_alias } : {}),
 			...(body.thread_counting === true ? { threadCounting: true } : {}),
+			...(body.live === true ? { live: true } : {}),
 		}
 	}
 
@@ -244,6 +246,10 @@ export class CukupServiceClient {
 		if (!isRecord(body) || body.executor_label !== hostname) {
 			throw new ServiceRequestError('protocol', false)
 		}
+	}
+
+	async uploadLive(token: string, signals: readonly import('../service/types.ts').LiveSignal[]): Promise<void> {
+		await this.#request('/v1/live', token, { method: 'POST', body: JSON.stringify({ signals }) })
 	}
 
 	async uploadBatch(token: string, events: readonly OutboxEvent[]): Promise<DeliveryResult[]> {

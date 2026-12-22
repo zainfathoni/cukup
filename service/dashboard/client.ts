@@ -53,7 +53,11 @@ class DomDashboardView implements DashboardView {
 			this.lastFocused = document.activeElement.dataset.focusKey
 		}
 		window.history.replaceState(null, '', dashboardUrl(this.navigation.page, selection, this.navigation.history))
+		const expanded = new Set([...this.root.querySelectorAll<HTMLElement>('.live-detail[open] summary')].map(el => el.dataset.focusKey))
 		this.root.innerHTML = renderDashboardContent(report, selection, refreshing, filtersDisabled, this.navigation)
+		for (const detail of this.root.querySelectorAll<HTMLDetailsElement>('.live-detail')) {
+			detail.open = expanded.has(detail.querySelector('summary')?.dataset.focusKey)
+		}
 		if (this.lastFocused && (!refreshing || this.lastFocused.startsWith('track:') || this.lastFocused === 'time-off')) {
 			for (const element of this.root.querySelectorAll<HTMLElement>('[data-focus-key]')) {
 				if (element.dataset.focusKey === this.lastFocused) {

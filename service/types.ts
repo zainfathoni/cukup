@@ -1,5 +1,13 @@
 export type EventKind = 'agent.start' | 'agent.end'
 
+export type LiveSignal = {
+	start_id: string
+	observed_ms: number
+	state: 'running' | 'awaiting-approval'
+}
+export const LIVE_TTL_MS = 150_000
+export const LIVE_HISTORY_MS = 86_400_000
+
 export type CountingMode = 'normal' | 'no-grace' | 'excluded'
 
 export type ThreadSession = {
@@ -34,6 +42,7 @@ export type ExecutorLabel = string | 'amp-orb' | 'unassigned-executor'
 
 export type AttributedStoredWorkEvent = StoredWorkEvent & {
 	executorLabel: ExecutorLabel
+	threadKey?: string
 }
 
 export type OrbPrincipal = { kind: 'oidc'; contributor?: { namespace: string; alias: string } }

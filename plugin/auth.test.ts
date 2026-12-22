@@ -54,7 +54,32 @@ describe('token providers', () => {
 		}
 	})
 
-	test('mints a new workload token per call without placing a token in argv or logs', async () => {
+	test('a stalled mint cannot block later calls', async () => {
+		let attempts = 0
+		const provider = createOidcTokenProvider(async () => {
+			if (!attempts++) await Bun.sleep(100)
+			return { exitCode: 0, stdout: 'synthetic-token-abcdefghijklmnopqrstuvwxyz', stderr: '' }
+		}, 10)
+		await expect(provider.getToken()).rejects.toThrow('Amp workload identity minting failed.')
+		expect(await provider.getToken()).toStartWith('synthetic-token')
+	})
+
+	test('shares an in-flight mint and discards rejected and near-expiry tokens', async () => {
+		let calls = 0
+		const provider = createOidcTokenProvider(async () => {
+			const exp = Math.floor(Date.now() / 1000) + (++calls === 2 ? 55 : 600)
+			return { exitCode: 0, stdout: `header.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.signature${calls}`, stderr: '' }
+		})
+		const [first, second] = await Promise.all([provider.getToken(), provider.getToken()])
+		expect(first).toBe(second)
+		expect(await provider.getToken()).toBe(first)
+		expect(calls).toBe(1)
+		provider.invalidate!(first)
+		expect(await provider.getToken()).toEndWith('signature2')
+		expect(await provider.getToken()).toEndWith('signature3')
+	})
+
+	test('mints a new opaque token per call without placing a token in argv or logs', async () => {
 		const calls: Array<{ strings: readonly string[]; values: unknown[] }> = []
 		let tokenNumber = 0
 		const provider = createOidcTokenProvider(async (strings, ...values) => {

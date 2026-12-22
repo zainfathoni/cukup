@@ -4,6 +4,7 @@ import {
 	buildSessionIntervals,
 	localDateAt,
 	periodStatus,
+	sessionPairs,
 	startOfZonedDay,
 	targetMinutesFor,
 	unionIntervals,
@@ -14,8 +15,8 @@ import { SERVICE_TIMEZONE } from '../config.ts'
 import { defaultGroupColor } from '../group-colors.ts'
 import { defaultPlayMinutes, policyOn, projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
 import { allocateDays } from './allocation.ts'
-import type { AttributedStoredWorkEvent, StoredWorkEvent } from '../types.ts'
-import { maxFilterValues, withPlayAllowance } from './report.ts'
+import { LIVE_TTL_MS, type AttributedStoredWorkEvent, type LiveSignal, type StoredWorkEvent } from '../types.ts'
+import { liveStates, type LiveProject, maxFilterValues, withPlayAllowance } from './report.ts'
 import type {
 	ActivityInterval,
 	ActivityPeriod,
@@ -35,6 +36,7 @@ import type {
 } from './report.ts'
 
 export type DashboardReportStore = {
+	liveSignal?(startId: string): LiveSignal | undefined
 	dashboardRevision?(): string
 	events(): StoredWorkEvent[]
 	attributedEvents(): AttributedStoredWorkEvent[]
@@ -52,6 +54,7 @@ type AttributedInterval = Interval & { project: string; executor: string }
 type DashboardSnapshot = {
 	labels: DashboardLabels
 	intervals: ReturnType<typeof sessionHistory>
+	presence?: ReturnType<typeof presenceHistory>
 	executors: ExecutorSummary[]
 }
 
@@ -67,6 +70,7 @@ export function dashboardSnapshotReader(store: DashboardReportStore) {
 		const snapshot = {
 			labels: dashboardLabels(events, credentials),
 			intervals: sessionHistory(events),
+			presence: store.liveSignal ? presenceHistory(events) : undefined,
 			executors: buildExecutors(events, credentials),
 		}
 		if (revision !== undefined && revision === store.dashboardRevision?.()) cached = { revision, snapshot }
@@ -164,7 +168,9 @@ export function buildDashboardReport(
 	let overrides: ReadonlyMap<string, number> | undefined
 	const groups = workProjects && 'groups' in workProjects ? workProjects : undefined
 	let history = snapshot?.intervals
-	const sessions = () => history ??= sessionHistory(store.attributedEvents())
+	let raw: AttributedStoredWorkEvent[] | undefined
+	const events = () => raw ??= store.attributedEvents()
+	const sessions = () => history ??= sessionHistory(events())
 	const targets = () => overrides ??= store.targetOverrides()
 	const intervals = () => computed ??= currentIntervals(
 		sessions(), nowMs, track, workProjects,
@@ -172,14 +178,17 @@ export function buildDashboardReport(
 	let rules: PeriodRules
 	const periods = () => rules ??= groups ? comparisonRules(groups, sessions(), nowMs) : targets()
 	let labels: DashboardLabels = { projects: [], executors: [] }
+	let live: DashboardReport['live'] = store.liveSignal ? null : undefined
 	try {
 		labels = availableDashboardLabelsForWeek(intervals(), selection, nowMs)
+		if (store.liveSignal) live = liveProjects(snapshot?.presence ?? presenceHistory(events()), store, nowMs, track, workProjects)
 	} catch {
 		// Label discovery is not allowed to make otherwise independent panels look healthy.
 	}
 	return {
 		schema_version: 1,
 		track,
+		...(live !== undefined && { live }),
 		as_of: asOf,
 		timezone: SERVICE_TIMEZONE,
 		timeline_date: selection.timeline_date ?? today,
@@ -484,6 +493,42 @@ function sessionHistory(events: readonly AttributedStoredWorkEvent[]) {
 	return buildSessionIntervals(events, Infinity).map(({ startMs, endMs, start }) => ({
 		startMs, endMs, slug: start.projectSlug, executor: start.executorLabel,
 	}))
+}
+
+// Count exclusions, grace and crash caps affect totals only. A later turn on the same
+// linked thread and source supersedes a missing stop. Contributors have no thread links.
+function presenceHistory(events: readonly AttributedStoredWorkEvent[]) {
+	const turns = new Map<string, { sequence: number; startId: string; slug?: string; observed: number; stopped: boolean }>()
+	for (const { start, end } of sessionPairs(events)) {
+		const key = start.threadKey ? `${start.sourceInstance}:${start.threadKey}` : start.eventId
+		if ((turns.get(key)?.sequence ?? -1) >= start.sourceSequence) continue
+		const latest = end ?? start
+		turns.set(key, { sequence: start.sourceSequence, startId: start.eventId, slug: start.projectSlug,
+			observed: Math.min(latest.occurredAtMs, latest.receivedAtMs), stopped: !!end })
+	}
+	return [...turns.values()]
+}
+
+function liveProjects(history: ReturnType<typeof presenceHistory>, store: DashboardReportStore,
+	now: number, track: Track, rules?: ProjectRules): LiveProject[] {
+	const projects = new Map<string, LiveProject>()
+	for (const turn of history) {
+		const { startId, stopped, slug } = turn
+		const signal = stopped ? undefined : store.liveSignal?.(startId)
+		const observed = signal?.observed_ms ?? turn.observed
+		if (observed > now) continue
+		const state = stopped ? 'stopped' : now - observed >= LIVE_TTL_MS ? 'unconfirmed'
+			: signal?.state ?? 'running'
+		// A fresh unattributed turn could belong to either track. Do not change its accounting.
+		const unknownTrack = !slug && (state === 'running' || state === 'awaiting-approval')
+		if (!unknownTrack && track !== 'all' && track !== projectTrack(slug, rules)) continue
+		const project = slug ?? 'Unassigned'
+		const previous = projects.get(project)
+		if (previous && (liveStates.indexOf(previous.state) < liveStates.indexOf(state) ||
+			(previous.state === state && Date.parse(previous.observed_at) >= observed))) continue
+		projects.set(project, { project, state, observed_at: new Date(observed).toISOString() })
+	}
+	return [...projects.values()].sort((a, b) => labelOrder(a.project, b.project))
 }
 
 function currentIntervals(

@@ -2019,6 +2019,43 @@ td {
 	white-space: nowrap;
 }
 
+/* Live project activity */
+.live-panel { container-type: inline-size; }
+.live-panel .section-heading, .live-heading, .live-warning, .live-lanes li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: .35rem .75rem;
+}
+.live-heading { margin-bottom: .6rem; }
+.live-heading h3, .live-panel h3 { margin: 0; }
+.live-detail { margin: 0; padding: 0; border: 0; }
+.live-detail summary { text-transform: none; letter-spacing: normal; padding-block: .35rem; }
+.live-detail[open] { flex-basis: 100%; }
+.live-detail ul { margin: 0; padding-left: 1rem; font-size: .85rem; }
+.live-state { font: 650 .88rem var(--font-body); color: var(--ink-2); }
+.live-state::before { content: ''; display: inline-block; width: .65rem; height: .65rem; border: 1.5px solid; border-radius: 50%; margin-right: .4rem; }
+.live-running { color: var(--complete); }
+.live-running::before { background: currentColor; }
+.live-awaiting-approval, .live-below .live-stopped, .live-below dl div:nth-child(2) dd:first-of-type { color: var(--under); font-weight: 700; }
+.live-awaiting-approval::before { border: 0; border-inline: 3px solid; border-radius: 0; }
+.live-unconfirmed::before { border-style: dashed; }
+.live-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1.2rem; margin-top: 1rem; }
+.live-lanes h3 { font: 600 .85rem var(--font-mono); border-bottom: 1px solid var(--ink); padding-bottom: .5rem; }
+.live-lanes ul { margin: 0; padding: 0; }
+.live-lanes li { font: .9rem var(--font-mono); padding-block: .5rem; overflow-wrap: anywhere; }
+.live-lanes li + li { border-top: 1px dashed var(--ink-3); }
+.live-lanes time, .live-panel .section-heading span { font: .8rem var(--font-mono); color: var(--ink-2); }
+.live-warning { justify-content: start; background: var(--warning-bg); color: var(--warning-ink); border-radius: var(--radius-sm); padding: .65rem .9rem; margin-top: .5rem; }
+.live-warning a { margin-left: auto; font-weight: 650; color: inherit; }
+.executor-card:target { outline: 3px solid var(--focus); outline-offset: 4px; scroll-margin: 1rem; }
+@container (max-width: 46rem) {
+	.live-lanes { grid-template-columns: 1fr; gap: .65rem; }
+	.live-warning { display: grid; }
+	.live-warning a { margin: 0; }
+}
+
 /* Executors */
 
 .group-meter {
