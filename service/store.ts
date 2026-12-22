@@ -7,6 +7,7 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { generateBearerToken, hashBearerToken, type IssuedToken } from './auth.ts'
 import { MAX_CLOCK_SKEW_MS, defaultServiceDatabasePath } from './config.ts'
+import { LIVE_HISTORY_MS, LIVE_TTL_MS, type LiveSignal } from './types.ts'
 import type {
 	AttributedStoredWorkEvent,
 	CountingMode,
@@ -90,11 +91,40 @@ type EventRow = {
 	receivedAtMs: number
 }
 
-type AttributedEventRow = EventRow & { executorLabel: string }
+type AttributedEventRow = EventRow & { executorLabel: string; threadKey: string | null }
 type SourceOwnerRow = { ownerKind: 'bearer' | 'oidc'; ownerId: string | null }
+
+function scopedId(namespace: string, id: string) {
+	return createHash('sha256').update(`${namespace}:${id}`).digest('hex')
+}
 
 export class ServiceStore {
 	readonly #database: Database
+	readonly #signals = new Map<string, LiveSignal>()
+
+	liveSignal(startId: string) {
+		return this.#signals.get(startId)
+	}
+
+	observe(principal: Principal, signals: LiveSignal[], now: number) {
+		for (const [id, signal] of this.#signals) {
+			if (now - signal.observed_ms >= LIVE_HISTORY_MS) this.#signals.delete(id)
+		}
+		for (const signal of signals) {
+			const { contributor } = principal
+			const id = contributor ? scopedId(contributor.namespace, signal.start_id) : signal.start_id
+			if (now - signal.observed_ms >= LIVE_TTL_MS || signal.observed_ms > now + 10_000 ||
+				(this.#signals.get(id)?.observed_ms ?? 0) >= signal.observed_ms) continue
+			const start = this.#eventById(id)
+			if (start?.kind !== 'agent.start' || (contributor && start.projectSlug !== contributor.alias)) continue
+			const owner = this.#database.query<SourceOwnerRow, [string]>(
+				'SELECT owner_kind AS ownerKind, owner_id AS ownerId FROM source_owners WHERE source_instance = ?',
+			).get(start.sourceInstance)
+			if (owner && principalOwns(owner, principal)) {
+				this.#signals.set(id, { ...signal, start_id: id, observed_ms: Math.min(now, signal.observed_ms) })
+			}
+		}
+	}
 
 	constructor(path = defaultServiceDatabasePath(), private readonly runnerAliases: ReadonlyMap<string, string> = new Map()) {
 		const directory = dirname(path)
@@ -376,8 +406,7 @@ export class ServiceStore {
 				return { outcome: 'rejected', reason: 'source_not_authorized' }
 			}
 			// Scope each random UUID separately so stored events do not share an account identifier.
-			const scoped = (id: string) => createHash('sha256').update(`${namespace}:${id}`).digest('hex')
-			event = { ...event, sourceInstance: scoped(event.sourceInstance), eventId: scoped(event.eventId) }
+			event = { ...event, sourceInstance: scopedId(namespace, event.sourceInstance), eventId: scopedId(namespace, event.eventId) }
 		}
 		const ingest = this.#database.transaction((): IngestOutcome => {
 			const owner = this.#database
@@ -672,19 +701,20 @@ export class ServiceStore {
 				        e.kind, e.occurred_at AS occurredAt,
 				        e.occurred_at_ms AS occurredAtMs,
 				        e.monotonic_duration_ms AS monotonicDurationMs,
-				        e.received_at AS receivedAt, e.received_at_ms AS receivedAtMs,
+				        e.received_at AS receivedAt, e.received_at_ms AS receivedAtMs, s.thread_key AS threadKey,
 				        CASE source_owners.owner_kind
 				          WHEN 'oidc' THEN COALESCE(runner_sources.machine, 'amp-orb')
 				          ELSE COALESCE(auth_tokens.executor_label, 'unassigned-executor')
 				        END AS executorLabel
 				 FROM events e
 				 JOIN source_owners ON source_owners.source_instance = e.source_instance
+				 LEFT JOIN session_threads s ON s.source_instance = e.source_instance AND s.session_id = e.session_id
 				 LEFT JOIN runner_sources ON runner_sources.source_instance = e.source_instance
 				 LEFT JOIN auth_tokens ON auth_tokens.token_id = source_owners.owner_id
 				 ORDER BY e.source_instance, e.source_sequence`,
 			)
 			.all()
-			.map((row) => ({ ...storedEvent(row), executorLabel: row.executorLabel })))
+			.map((row) => ({ ...storedEvent(row), executorLabel: row.executorLabel, ...(row.threadKey && { threadKey: row.threadKey }) })))
 	}
 
 	integrityCheck(): string {

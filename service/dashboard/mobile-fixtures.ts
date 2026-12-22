@@ -48,6 +48,7 @@ export function mobileFixtures() {
 	capture('limits', demo, DEMO_NOW, groups, tracks)
 	const events = [started('studio', 10), started('games', 7)]
 	capture('overlap', {
+		liveSignal: () => undefined,
 		events: () => events, attributedEvents: () => events, targetOverrides: () => new Map(),
 		listBearerMetadata: () => [{ executorLabel: null, revokedAt: null }],
 	}, noon, overlapGroups, tracks)

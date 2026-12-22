@@ -8,6 +8,7 @@ import {
 import type { WorkHoursStore } from './store.ts'
 import type { SyncEngine } from './sync.ts'
 import { turnKey } from './tracker.ts'
+import { liveTurns } from './live.ts'
 
 type StateObservation = { state: ThreadState; atMs: number; monotonicAt: number }
 
@@ -51,6 +52,8 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 	const latestStateTask = new Map<string, Promise<void>>()
 	let projectAttributionWarningShown = false
 	let disposed = false
+	const live = liveTurns(async id => amp.threads.get(id as ThreadID).state.get(), signals => sync.publishLive(signals), now)
+	sync.onStartDelivered = live.delivered
 
 	const recordStart = async (
 		threadId: string,
@@ -73,7 +76,10 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 			undefined,
 			sync.attributionForNewTurn(slug ?? null),
 		)
-		if (recorded) monotonicStarts.set(turnKey({ threadId, messageId }), monotonicStartedAt)
+		if (recorded) {
+			monotonicStarts.set(turnKey({ threadId, messageId }), monotonicStartedAt)
+			live.recorded(threadId, messageId, recorded.event_id)
+		}
 		sync.kick()
 		return slug !== undefined
 	}
@@ -100,6 +106,7 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 			)
 			if (recorded) sync.kick()
 		} finally {
+			live.end(threadId, messageId)
 			monotonicStarts.delete(eventKey)
 		}
 	}
@@ -110,10 +117,12 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 	): Promise<void> => {
 		if (disposed) return
 		const active = activeTurns.get(threadId)
+		live.observe(threadId, observation.state, observation.atMs)
 		if (observation.state === 'running' || observation.state === 'awaiting-approval') {
 			if (active) return
 			const messageId = `cukup-recovered-${randomUUID()}`
 			activeTurns.set(threadId, { messageId, recovered: true })
+			live.begin(threadId, messageId, observation.state, observation.atMs)
 			try {
 				await recordStart(threadId, messageId, observation.atMs, observation.monotonicAt)
 			} catch {
@@ -212,6 +221,7 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 			}
 		}
 		activeTurns.set(threadId, { messageId, recovered: false })
+		live.begin(threadId, messageId, 'running', startedAt)
 		observeThread(threadId)
 		try {
 			const attributed = await recordStart(threadId, messageId, startedAt, monotonicStartedAt)
@@ -271,6 +281,8 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 		observationInterrupted: () => failedSubscriptions.size > 0,
 		async dispose(): Promise<void> {
 			disposed = true
+			live.dispose()
+			sync.onStartDelivered = undefined
 			activeThreadSubscription?.unsubscribe()
 			for (const subscription of stateSubscriptions.values()) subscription.unsubscribe()
 			await Promise.all(stateTasks)

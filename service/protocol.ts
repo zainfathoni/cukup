@@ -1,5 +1,5 @@
 import { isCanonicalProjectSlug } from './config.ts'
-import type { CountingMode, IngestOutcome, ThreadSession, WorkEvent } from './types.ts'
+import type { CountingMode, IngestOutcome, LiveSignal, ThreadSession, WorkEvent } from './types.ts'
 
 export const MAX_REQUEST_BYTES = 1_048_576
 
@@ -30,6 +30,20 @@ export function parseCountingMode(value: unknown): CountingMode | undefined {
 	if (!isRecord(value) || Object.keys(value).length !== 1) return undefined
 	return value.mode === 'normal' || value.mode === 'no-grace' || value.mode === 'excluded'
 		? value.mode : undefined
+}
+
+export function parseSignals(value: unknown): LiveSignal[] | undefined {
+	if (!isRecord(value) || Object.keys(value).length !== 1 || !Array.isArray(value.signals) ||
+		value.signals.length < 1 || value.signals.length > 100) return undefined
+	const signals: LiveSignal[] = []
+	for (const signal of value.signals) {
+		if (!isRecord(signal) || Object.keys(signal).length !== 3 ||
+			typeof signal.start_id !== 'string' || !UUID_V5_OR_V7.test(signal.start_id) ||
+			typeof signal.observed_ms !== 'number' || !Number.isSafeInteger(signal.observed_ms) ||
+			(signal.state !== 'running' && signal.state !== 'awaiting-approval')) return undefined
+		signals.push({ start_id: signal.start_id, state: signal.state, observed_ms: signal.observed_ms })
+	}
+	return signals
 }
 
 export function parseThreadSessions(value: unknown): ThreadSession[] | undefined {

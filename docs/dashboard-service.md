@@ -2,6 +2,16 @@
 
 The single-owner dashboard is deployed at `cukup.dev`. Ingestion stays at `api.cukup.dev`. This document does not authorize configuration or production changes.
 
+## What does Live now show?
+
+The overview and the read-only phone report use the same [project status](../service/dashboard/report.ts). Live now helps you see if a project needs attention before you reach its daily minimum. A thread can run even if you exclude its time from the quota.
+
+**Unconfirmed** means the [service](../service/dashboard/report-builder.ts) cannot confirm a stop or recent activity. Check Amp if an orb suspended, a machine disconnected, or the service restarted. Fresh activity without a project temporarily pauses minimum warnings across tracks.
+
+An upload can confirm only what a plugin reports. Contributors cannot read reports or send thread identities. A missed stop can suppress a project's warning indefinitely for a contributor, an unlinked owner turn, or an owner who resumes on another source. A new turn on the same linked owner thread and source can clear the uncertainty.
+
+Deploy the service before releasing the [plugins](../plugin/live.ts). Older plugins send starts and stops only, so long turns can show as unconfirmed until you update them. A service rollback disables live updates after the next [capability check](../plugin/sync.ts). Working Time does not depend on these updates.
+
 ## How does the public demo stay separate?
 
 The public demo runs at [demo.cukup.dev](https://demo.cukup.dev/). It uses a separate Netlify site, `cukup-demo` (`e44deccb-c80b-48ef-b35f-93ad76174790`), in the `zainfathoni` team. The Netlify address, `cukup-demo.netlify.app`, also serves the demo.
