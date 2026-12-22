@@ -685,12 +685,16 @@ if (["populated", "groups-only", "empty-defaults"].includes(process.argv[2])) {
 }
 if (process.argv[2] !== "legacy") {
   db.exec(`
+    CREATE TABLE runner_credentials (token_id TEXT, token_hash TEXT, binding TEXT, machine TEXT, created_at TEXT, revoked_at TEXT);
+    CREATE TABLE runner_sources (source_instance TEXT, machine TEXT);
     CREATE TABLE thread_counting_schema (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL);
     INSERT INTO thread_counting_schema VALUES (1, 1);
     CREATE TABLE thread_counting (thread_key TEXT PRIMARY KEY, mode TEXT);
     CREATE TABLE session_threads (source_instance TEXT, session_id TEXT, thread_key TEXT, PRIMARY KEY (source_instance, session_id));
   `);
   if (process.argv[2] !== "empty") db.exec(`
+    INSERT INTO runner_credentials VALUES ("id", "hash", "binding", "desk", "today", NULL);
+    INSERT INTO runner_sources VALUES ("source", "desk");
     INSERT INTO thread_counting VALUES ("thread-a", "excluded"), ("thread-b", "no-grace");
     INSERT INTO session_threads VALUES ("source", "session-a", "thread-a"), ("source", "session-b", "thread-b");
   `);
@@ -759,6 +763,8 @@ TEST_SQLITE_DIRECTORY="$root/sqlite" run_operator "$root/counting-first-summary"
 grep -Fq 'success' "$root/counting-first-summary"
 
 for mutation in \
+	'DELETE FROM runner_credentials' \
+	'UPDATE runner_sources SET machine = "other"' \
 	'DELETE FROM thread_counting' \
 	'DROP TABLE play_defaults' \
 	'DELETE FROM play_defaults' \

@@ -4,10 +4,12 @@ import type {
 	PluginExecutorKind,
 	ThreadID,
 } from '@ampcode/plugin'
+import { existsSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { groupColors } from '../service/group-colors.ts'
 import {
+	contributorDirectory,
 	createFileTokenProvider,
 	createOidcTokenProvider,
 	TokenProviderError,
@@ -40,6 +42,13 @@ export const description =
 	'Tracks work inferred from Amp turns and reports authoritative daily and weekly Cukup status.'
 
 export default function (amp: PluginAPI) {
+	if (amp.system.executor.kind !== 'remote') {
+		const owner = process.env.CUKUP_OWNER_USER_ID?.trim()
+		if (owner ? owner !== amp.system.user?.id : existsSync(contributorDirectory())) {
+			amp.logger.log('Owner tracking inactive. Check CUKUP_OWNER_USER_ID on this machine.')
+			return
+		}
+	}
 	const store = new WorkHoursStore()
 	const now = Date.now
 	const serviceURL = process.env.CUKUP_SERVICE_URL?.trim()
