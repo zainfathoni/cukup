@@ -33,6 +33,10 @@ Each API request also sends a temporary [Amp identity token](https://ampcode.com
 3. Build both plugins with `bun run build:plugin`. In each contributor's personal User Plugins repository, install only `dist/contributor.js` as `cukup-contributor.js`. Do not install the owner plugin or use a shared workspace plugin. Check for [project or system plugins](https://ampcode.com/docs/customize/plugins#plugin-locations-and-precedence) with the same name. They override the personal plugin. Set `CUKUP_SERVICE_URL` to the HTTPS API origin and `CUKUP_PROJECT_ALIAS` to the account's alias in its personal orb settings. No machine token or pairing code is necessary.
 4. Start a fresh orb and send a message. Open **cukup: Tracking status** in the command palette or ask for `work_hours_sync_status`. Both show the alias, the last confirmed upload in Jakarta time, pending uploads and errors for this orb only. Confirm the alias on the owner's dashboard. A missing or mismatched alias blocks upload. Before changing an alias, finish pending uploads. Each account, origin and alias has a separate local queue.
 
+**Historical gap** means that the plugin may have missed activity. The status shows the reason and the first and last observation times. These times do not measure lost time. A later upload cannot prove that earlier activity was complete. **Thread observation interrupted** means the plugin could not subscribe to thread updates. It tries again on the next session start, agent start or tool result. **Upload issue** indicates a delivery problem.
+
+To dismiss a historical warning, select **Acknowledge tracking gap** in the command and confirm. This does not change totals or restore missing activity. The status tool is read-only.
+
 To stop orb access, remove the pair and recreate the container. Remove the contributor plugin to stop local recording. Existing activity stays in the dashboard. Machine credentials are independent of orb permissions.
 
 ## 2. Build and start the service

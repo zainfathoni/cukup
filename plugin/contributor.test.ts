@@ -28,7 +28,21 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 			return app.fetch(request)
 		}) as typeof fetch
 		let message = ''
-		const ui = { select: async (dialog: { message: string }) => { message = dialog.message } }
+		let acknowledge = false
+		let approved = false
+		let responderID = 'teammate'
+		const ui = {
+			select: async (dialog: { message: string; options: string[] }) => {
+				message = dialog.message
+				return acknowledge ? dialog.options.find(option => option === 'Acknowledge tracking gap') : 'Close'
+			},
+			confirm: async (dialog: { requireHuman: boolean; onAnswered: (answer: { responder: { userID: string } }) => void }) => {
+				expect(dialog.requireHuman).toBeTrue()
+				dialog.onAnswered?.({ responder: { userID: responderID } })
+				return approved
+			},
+			notify: async () => {},
+		}
 		let show = async () => {}
 		function registerCommand(id: string, options: { title: string; category: string }, run: (ctx: { ui: typeof ui }) => Promise<void>) {
 			expect(id).toBe('tracking-status')
@@ -45,6 +59,7 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 			process.env.CUKUP_PROJECT_ALIAS = alias
 			const hooks = new Map<string, (event: unknown, ctx: unknown) => Promise<void>>()
 			const tools = new Map<string, () => Promise<string>>()
+			let failSubscription = false
 			let dispose = async () => {}
 			contributor({
 				registerCommand,
@@ -53,7 +68,17 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 					commands.push(parts[0]!)
 					return { exitCode: 0, stdout: token, stderr: '' }
 				},
-				threads: { get: () => ({ state: { get: async () => 'idle', subscribe: () => ({ unsubscribe() {} }) } }) },
+				threads: { get: (id: string) => ({ state: {
+					get: async () => {
+						if (id === 'private-thread' && alias === 'studio') throw new Error('private-thread')
+						return 'idle'
+					},
+					subscribe: (emit: (value: string) => void) => {
+						if (failSubscription) throw new Error('private-subscription')
+						emit('idle')
+						return { unsubscribe() {} }
+					},
+				} }) },
 				on: hooks.set.bind(hooks), onDispose(callback: typeof dispose) { dispose = callback },
 				registerTool(tool: { name: string; execute: () => Promise<string> }) { tools.set(tool.name, tool.execute) },
 			} as never)
@@ -64,7 +89,8 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 			expect([...tools.keys()]).toEqual(['work_hours_sync_status'])
 			const status = tools.get('work_hours_sync_status')!
 			const expected = alias === 'wrong' ? '2 pending' : '0 pending'
-			for (let attempt = 0; attempt < 100 && !(await status()).includes(expected); attempt++) {
+			const ready = alias === 'wrong' ? 'Upload issue' : 'Tracking active'
+			for (let attempt = 0; attempt < 100 && !(await status()).includes(ready); attempt++) {
 				await Bun.sleep(5)
 			}
 			expect(await status()).toContain(`${expected}, 0 rejected, 0 conflicts`)
@@ -72,7 +98,31 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 			await show()
 			expect(message).toBe(await status())
 			expect(message).toContain(alias === 'wrong' ? 'Last confirmed upload: None yet' : ' WIB')
-			expect(message.includes('Tracking active')).toBe(alias === 'studio')
+			expect(message).toContain(ready)
+			if (alias === 'wrong') {
+				expect(message).not.toContain('Historical gap')
+			} else {
+				expect(message).toContain('Historical gap: initial thread state read')
+				expect(message).toMatch(/Observed: .* WIB/)
+				acknowledge = true
+				await show()
+				expect(await status()).toContain('Historical gap')
+				approved = true
+				await show()
+				expect(await status()).toContain('Historical gap')
+				responderID = 'test-user'
+				await show()
+				expect(await status()).not.toContain('Historical gap')
+				const observe = () => hooks.get('session.start')!({ thread: { id: 'retry' } }, ctx)
+				failSubscription = true
+				await observe()
+				expect(await status()).toContain('Thread observation interrupted')
+				failSubscription = false
+				await observe()
+				expect(await status()).not.toContain('Thread observation interrupted')
+				expect(await status()).toContain('Historical gap: thread state subscription.')
+				expect(await status()).not.toContain('private-')
+			}
 			expect(requests.length).toBe(count)
 			await dispose()
 			if (alias === 'wrong') expect(requests.every(r => r.endsWith('/capabilities '))).toBeTrue()

@@ -29,6 +29,8 @@ const lastUploadSetting = 'last-upload-confirmed-at'
 export type TrackingGapReason =
 	| 'event-recording'
 	| 'thread-state-observation'
+	| 'thread-state-read'
+	| 'thread-state-subscription'
 	| 'sync-local-state'
 	| 'sync-state-persistence'
 	| 'status-local-state'
@@ -447,12 +449,15 @@ export class WorkHoursStore {
 		write.immediate()
 	}
 
-	acknowledgeTrackingGap(): void {
+	acknowledgeTrackingGap(expected = this.trackingGap()): boolean {
 		const write = this.#database.transaction(() => {
+			const current = this.trackingGap()
+			if (current && JSON.stringify(current) !== JSON.stringify(expected)) return false
 			this.#setSetting(trackingIncompleteSetting, 'false')
 			this.#setSetting(trackingGapMetadataSetting, '')
+			return true
 		})
-		write.immediate()
+		return write.immediate()
 	}
 
 	weekdayTargetMinutes(): number {
@@ -818,6 +823,8 @@ function isTrackingGapReason(value: unknown): value is TrackingGapReason {
 	return (
 		value === 'event-recording' ||
 		value === 'thread-state-observation' ||
+		value === 'thread-state-read' ||
+		value === 'thread-state-subscription' ||
 		value === 'sync-local-state' ||
 		value === 'sync-state-persistence' ||
 		value === 'status-local-state' ||
