@@ -1,7 +1,8 @@
 import { Database } from 'bun:sqlite'
 import { createHash, randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { parseGroups, validPlayDefaults, type ProjectGroups } from './groups.ts'
+import { jakartaDate, parseGroups, validPlayDefaults, type ProjectGroups } from './groups.ts'
+import { planDaysOff } from './days-off.ts'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { generateBearerToken, hashBearerToken, type IssuedToken } from './auth.ts'
@@ -498,6 +499,30 @@ export class ServiceStore {
 		const settings = parseGroups(JSON.parse(row.body), undefined, 'load')
 		if (row.soft !== null && row.upper !== null) settings.play_defaults = { soft: row.soft, upper: row.upper }
 		return { revision: row.revision, ...settings }
+	}
+
+	groupDaysOff(input: unknown, apply: boolean, now: number) {
+		const current = this.groupSettings()
+		if (!current) return { status: 404, error: 'groups_not_enabled' }
+		if (!input || typeof input !== 'object' || !('group' in input) ||
+			Object.keys(input).some(k => k !== 'group' && k !== 'changes' && !(apply && k === 'revision')) ||
+			(apply && (!('changes' in input) || !('revision' in input) || !Number.isSafeInteger(input.revision)))) {
+			return { status: 400, error: 'Supply a group and changes. Include the preview revision when saving.' }
+		}
+		const conflict = { status: 409, error: 'Groups changed. Preview the days off again before saving.' }
+		if (apply && 'revision' in input && input.revision !== current.revision) return conflict
+		const group = current.groups.find(g => g.name === input.group)
+		if (!group) return { status: 400, error: 'Use the exact group name from work_hours_groups.' }
+		let plan
+		try {
+			plan = planDaysOff(group, 'changes' in input ? input.changes : undefined, jakartaDate.format(now))
+		} catch (error) {
+			return { status: 400, error: (error as Error).message }
+		}
+		if (!apply || !plan.changed) return { status: 200, revision: current.revision, ...plan }
+		if (!this.#database.query('UPDATE project_groups SET body = ?, revision = revision + 1 WHERE revision = ?')
+			.run(JSON.stringify(current.groups), current.revision).changes) return conflict
+		return { status: 200, revision: current.revision + 1, ...plan }
 	}
 
 	saveGroup(change: unknown, correctSchedule = false) {
