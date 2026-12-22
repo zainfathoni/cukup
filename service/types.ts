@@ -39,7 +39,8 @@ export type AttributedStoredWorkEvent = StoredWorkEvent & {
 export type OrbPrincipal = { kind: 'oidc'; contributor?: { namespace: string; alias: string } }
 
 export type Principal =
-	| { kind: 'bearer'; tokenId: string }
+	| { kind: 'bearer'; tokenId: string; contributor?: never }
+	| { kind: 'runner'; machine: string; contributor: { namespace: string; alias: string } }
 	| OrbPrincipal
 
 export type IngestOutcome =

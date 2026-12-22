@@ -28,6 +28,25 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 	const monotonicStarts = new Map<string, number>()
 	const activeTurns = new Map<string, { messageId: string; recovered: boolean }>()
 	const stateSubscriptions = new Map<string, Subscription>()
+	const failedSubscriptions = new Set<string>()
+	const checkOwner = sync.contributorAlias && amp.system.executor.kind === 'local'
+	const ownership = new Map<string, Promise<boolean>>()
+	// Amp denies label reads on another member's runner thread. Discard the labels.
+	function canObserve(threadId: string): Promise<boolean> {
+		const pending = ownership.get(threadId)
+		if (pending) return pending
+		const check = Promise.resolve().then(async () => {
+			const labels = await amp.threads.get(threadId as ThreadID).labels()
+			if (!Array.isArray(labels)) throw new Error('Unknown thread ownership')
+			return !disposed
+		}).catch(() => {
+			ownership.delete(threadId)
+			if (!disposed) failedSubscriptions.add(threadId)
+			return false
+		})
+		ownership.set(threadId, check)
+		return check
+	}
 	const stateTasks = new Set<Promise<void>>()
 	const latestStateTask = new Map<string, Promise<void>>()
 	let projectAttributionWarningShown = false
@@ -131,7 +150,8 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 		})
 	}
 
-	const observeThread = (threadId: string): void => {
+	const observeThread = async (threadId: string): Promise<void> => {
+		if (checkOwner && !await canObserve(threadId)) return
 		if (disposed || stateSubscriptions.has(threadId)) return
 		try {
 			const state = amp.threads.get(threadId as ThreadID).state
@@ -143,16 +163,21 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 					runStateTask(threadId, { state: value, atMs: now(), monotonicAt: monotonicNow() })
 				}),
 			)
+			failedSubscriptions.delete(threadId)
 			void Promise.resolve()
 				.then(() => state.get())
 				.then((value) => {
-					if (!emitted && (value === 'running' || value === 'awaiting-approval')) {
+					if (!disposed && !emitted && (value === 'running' || value === 'awaiting-approval')) {
 						runStateTask(threadId, { state: value, atMs: now(), monotonicAt: monotonicNow() })
 					}
 				})
-				.catch(() => sync.markTrackingIncomplete('thread-state-observation'))
+				.catch(() => {
+					// A later state cannot rule out a turn that ended before the first update.
+					if (!disposed) sync.markTrackingIncomplete('thread-state-read')
+				})
 		} catch {
-			sync.markTrackingIncomplete('thread-state-observation')
+			failedSubscriptions.add(threadId)
+			sync.markTrackingIncomplete('thread-state-subscription')
 		}
 	}
 
@@ -170,6 +195,7 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 		const messageId = String(event.id)
 		const startedAt = now()
 		const monotonicStartedAt = monotonicNow()
+		if (checkOwner && (!await canObserve(threadId) || disposed)) return {}
 		await latestStateTask.get(threadId)?.catch(() => {})
 		const active = activeTurns.get(threadId)
 		if (active?.recovered) {
@@ -210,6 +236,7 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 		const messageId = String(event.id)
 		const endedAt = now()
 		const monotonicEndedAt = monotonicNow()
+		if (checkOwner && (!await canObserve(threadId) || disposed)) return
 		await latestStateTask.get(threadId)?.catch(() => {})
 		const active = activeTurns.get(threadId)
 		try {
@@ -241,6 +268,7 @@ export function createLegacyAmpAdapter(options: LegacyAmpAdapterOptions) {
 
 	return {
 		resolveProjectAttribution,
+		observationInterrupted: () => failedSubscriptions.size > 0,
 		async dispose(): Promise<void> {
 			disposed = true
 			activeThreadSubscription?.unsubscribe()
