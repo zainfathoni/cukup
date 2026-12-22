@@ -217,7 +217,7 @@ function renderOverall({ overall: panel, groups: grouped, read_only }: Dashboard
 	</section>`
 }
 
-function renderTimeOffMonth(month: string, daysOff: ReadonlyMap<string, number>, today: string): string {
+function renderTimeOffMonth(month: string, calendar: NonNullable<GroupReport['calendar']>, today: string, group?: string): string {
 	const first = `${month}-01`
 	const monthEnd = new Date(`${first}T00:00:00Z`)
 	const label = formatterFor('UTC', { month: 'long', year: 'numeric' }).format(monthEnd)
@@ -225,6 +225,7 @@ function renderTimeOffMonth(month: string, daysOff: ReadonlyMap<string, number>,
 	const lastDay = monthEnd.getUTCDate()
 	const offset = weekdayIndex(first)!
 	const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
+	if (group) weekdays.push('Sat', 'Sun')
 	const headers = weekdays.map((weekday) => `<th scope="col">${weekday}</th>`).join('')
 	const rows = []
 	for (let week = 1 - offset; week <= lastDay; week += 7) {
@@ -236,33 +237,42 @@ function renderTimeOffMonth(month: string, daysOff: ReadonlyMap<string, number>,
 				continue
 			}
 			const date = `${month}-${String(day).padStart(2, '0')}`
-			const target = daysOff.get(date)
-			const kind = target === undefined ? '' : target === 0 ? 'Full' : 'Half'
+			const target = calendar[date]
+			const kind = typeof target === 'number' ? `${target}m` : target === undefined && group ? '–' : target ?? ''
 			const past = date < today
-			const cellClass = [past ? 'time-off-past' : '', kind ? `time-off-${kind.toLowerCase()}` : ''].filter(Boolean).join(' ')
-			cells.push(`<td${cellClass ? ` class="${cellClass}"` : ''}${date === today ? ' aria-current="date"' : ''}><time datetime="${escapeHtml(date)}">${day}</time>${past ? '<span class="sr-only"> (past)</span>' : ''}${kind ? `<small>${kind}</small>` : ''}</td>`)
+			const highlight = kind === 'Full' ? 'time-off-full' : kind === 'Half' || typeof target === 'number' ? 'time-off-half' : ''
+			const cellClass = [past ? 'time-off-past' : '', highlight].filter(Boolean).join(' ')
+			cells.push(`<td${cellClass ? ` class="${cellClass}"` : ''}${date === today ? ' aria-current="date"' : ''}><time datetime="${escapeHtml(date)}">${day}</time>${past ? '<span class="sr-only"> (past)</span>' : ''}${kind ? `<small>${escapeHtml(kind)}</small>` : ''}</td>`)
 		}
 		rows.push(`<tr>${cells.join('')}</tr>`)
 	}
-	const upcoming = [...daysOff].filter(([date]) => date >= today)
-	const full = upcoming.filter(([, target]) => target === 0).length
-	return `<table class="time-off-calendar" aria-describedby="time-off-key"><caption>${escapeHtml(label)} <span>${full} full · ${upcoming.length - full} half</span></caption><thead><tr>${headers}</tr></thead><tbody>${rows.join('')}</tbody></table>`
+	const upcoming = Object.entries(calendar).filter(([date]) => date.startsWith(month) && date >= today)
+	const full = upcoming.filter(([, value]) => value === 'Full').length
+	const half = upcoming.filter(([, value]) => value === 'Half').length
+	const custom = upcoming.filter(([, value]) => typeof value === 'number').length
+	return `<table class="time-off-calendar" aria-describedby="time-off-key"><caption>${group ? `<span class="sr-only">${escapeHtml(group)}: </span>` : ''}${escapeHtml(label)} <span>${full} full · ${half} half${custom ? ` · ${custom} custom` : ''}</span></caption><thead><tr>${headers}</tr></thead><tbody>${rows.join('')}</tbody></table>`
 }
 
-function renderTimeOff({ upcoming_time_off: panel, as_of, timezone }: DashboardReport): string {
+function renderTimeOff({ upcoming_time_off: panel, as_of, timezone, groups, track = 'all' }: DashboardReport): string {
+	const today = zonedCivilDate(as_of, timezone)
+	const monthStart = new Date(`${today.slice(0, 7)}-01T00:00:00Z`)
+	const months = Array.from({ length: 3 }, () => {
+		const month = monthStart.toISOString().slice(0, 7)
+		monthStart.setUTCMonth(monthStart.getUTCMonth() + 1)
+		return month
+	})
+	const key = `<strong>Today:</strong> <time datetime="${escapeHtml(today)}">${escapeHtml(formatCivilDay(today))}</time>. Past dates are shaded. Counts start today`
+	if (groups) {
+		if (groups.state === 'unavailable') return ''
+		const calendars = groups.data.filter(g => g.calendar && (track === 'all' || g.track === track)).map(g =>
+			`<h3>${escapeHtml(g.name)}</h3><div class="time-off-months">${months.map(month => renderTimeOffMonth(month, g.calendar!, today, g.name)).join('')}</div>`)
+		if (!calendars.length) return ''
+		return `<section id="time-off" class="time-off-panel" aria-labelledby="schedule-title"><h2 id="schedule-title">Days off</h2><p id="time-off-key" class="guidance">${key}. Full means a day off. Half means half the regular target. Other targets show minutes (m). Rest marks a regular day off. A dash means no schedule.</p>${calendars.join('')}</section>`
+	}
 	let calendars = ''
 	if (panel.state !== 'unavailable') {
-		const months = new Map<string, Map<string, number>>()
-		const today = zonedCivilDate(as_of, timezone)
-		const monthStart = new Date(`${today.slice(0, 7)}-01T00:00:00Z`)
-		for (let index = 0; index < 3; index += 1) {
-			months.set(monthStart.toISOString().slice(0, 7), new Map())
-			monthStart.setUTCMonth(monthStart.getUTCMonth() + 1)
-		}
-		for (const { date, target_minutes } of panel.data) {
-			months.get(date.slice(0, 7))?.set(date, target_minutes)
-		}
-		calendars = `<p id="time-off-key" class="guidance"><strong>Today:</strong> <time datetime="${escapeHtml(today)}">${escapeHtml(formatCivilDay(today))}</time>. Past dates are shaded. Counts start today and exclude weekends. <strong>Full:</strong> no Work goal. <strong>Half:</strong> 4-hour Work goal.</p><div class="time-off-months">${[...months].map(([month, dates]) => renderTimeOffMonth(month, dates, today)).join('')}</div>`
+		const calendar = Object.fromEntries(panel.data.map(day => [day.date, day.target_minutes === 0 ? 'Full' : 'Half'] as const))
+		calendars = `<p id="time-off-key" class="guidance">${key} and exclude weekends. <strong>Full:</strong> no Work goal. <strong>Half:</strong> 4-hour Work goal.</p><div class="time-off-months">${months.map(month => renderTimeOffMonth(month, calendar, today)).join('')}</div>`
 	}
 	return `<section id="time-off" class="time-off-panel" aria-labelledby="schedule-title"><div class="section-heading"><h2 id="schedule-title">Work schedule</h2></div><p class="guidance">Work normally has an 8-hour goal Monday–Friday and no goal on weekends. This calendar is read-only. It applies to Work, regardless of the selected track.</p>${panelNotice(panel)}${calendars}</section>`
 }
@@ -1044,7 +1054,7 @@ export function renderDashboardContent(
 	} else if (page === 'activity') {
 		content = `${renderActivityDate(report, selection, history)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report)}${renderExecutors(report.executors, report.timezone)}`
 	} else {
-		content = report.groups ? renderGroups(report, page) : renderTimeOff(report)
+		content = renderGroups(report, page) + renderTimeOff(report)
 	}
 	const links = (Object.keys(dashboardPages) as DashboardPage[]).map((key) => `<a href="${escapeHtml(dashboardUrl(key, selection, history))}" data-focus-key="page:${key}"${page === key ? ' aria-current="page"' : ''}>${dashboardPages[key].label}</a>`).join('')
 	return `<a class="skip-link" href="#main-content">Skip to content</a><header class="masthead"><div><p class="eyebrow">Personal dashboard</p><div class="wordmark"><span class="wordmark-name">Cukup</span><span class="wordmark-tag">${escapeHtml(report.timezone)}</span></div></div><div class="freshness ${partial ? 'freshness-partial' : ''}"><span class="freshness-mark" aria-hidden="true"></span><span>${partial ? '<strong>Partial report.</strong> ' : ''}Authoritative as of <time datetime="${escapeHtml(report.as_of)}">${formatTimestamp(report.as_of, report.timezone)}</time></span><span class="sr-only" role="status" aria-live="polite">${refreshing ? 'Refreshing dashboard' : partial ? 'Dashboard has stale or unavailable panels' : 'Dashboard up to date'}</span></div></header><div class="app-toolbar"><nav class="app-navigation" aria-label="Primary">${links}</nav>${renderTrackSelector(track)}</div><main id="main-content" tabindex="-1"><div class="page-intro"><h1>${dashboardPages[page].label}</h1><p class="guidance">${dashboardPages[page].description}</p></div>${content}</main><footer class="page-footer"><p>Cukup reports Working Time, never prompts or content. Work and Play can overlap; their totals must not be added.</p></footer>`

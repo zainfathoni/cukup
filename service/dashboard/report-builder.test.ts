@@ -15,6 +15,25 @@ import type { DashboardSelection, TimelineLane, TrendSeries } from './report.ts'
 const minute = 60_000
 const now = Date.parse('2026-08-31T05:00:00.000Z') // Monday noon in Jakarta
 
+test('Schedule keeps the weekly cards and shows three Jakarta months of group exceptions', () => {
+	const selection: DashboardSelection = { track: 'work', projects: [], executors: [], range: { preset: 7 } }
+	const rules = parseGroups([
+		{ name: 'Lab & Co', track: 'work', projects: [], periods: [{ start: '2026-12-01', limit: 'minimum',
+			minutes: [360,360,360,360,360,300,0], dates: { '2026-12-01': 0, '2027-01-02': 150, '2027-01-05': 240 } }] },
+		{ name: 'Game', track: 'play', projects: [], limit: 'soft', minutes: Array(7).fill(120) },
+	])
+	const report = buildDashboardReport(fixture().store, selection, Date.parse('2026-11-30T17:00Z'), rules)
+	const html = renderDashboardContent(report, selection, false, false, { page: 'schedule', history: { view: 'calendar' } })
+	expect(html).toContain('Group schedules')
+	expect(html.match(/class="time-off-calendar"/g)).toHaveLength(3)
+	expect(html).toContain('Lab &amp; Co: </span>February 2027')
+	expect(html).toContain('aria-current="date"><time datetime="2026-12-01">1</time><small>Full')
+	expect(html).toContain('datetime="2027-01-02">2</time><small>Half')
+	expect(html).toContain('datetime="2027-01-03">3</time><small>Rest')
+	expect(html).toContain('datetime="2027-01-05">5</time><small>240m')
+	expect(html).not.toContain('Game')
+})
+
 type Credential = ReturnType<DashboardReportStore['listBearerMetadata']>[number]
 
 function session(options: {
