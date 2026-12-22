@@ -896,10 +896,25 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 		const kind = group.archived ? 'Archived' : group.limit === 'minimum' ? 'Minimum' : group.limit === 'range' ? 'Target range' : group.limit === 'hard' ? 'Hard limit' : group.limit === 'soft' ? 'Soft limit' : 'No limit'
 		function usage(label: string, minutes: number, limit?: number): string {
 			if (limit === undefined) return row(label, formatMinutes(minutes))
-			if (group.limit === 'minimum' || group.limit === 'range') {
-				const upper = group.schedule.reduce((n, d) => n + (d.upper ?? d.minutes), 0)
-				const maximum = label === 'Today' ? group.schedule.find(d => d.date === zonedCivilDate(report.as_of, report.timezone))?.upper : upper
-				return row(label, `${formatMinutes(minutes)} · Target ${formatMinutes(limit)}${group.limit === 'range' ? ` to ${formatMinutes(maximum!)}` : ''}`)
+			if (group.limit === 'minimum') {
+				if (!limit) return row(label, `${formatMinutes(minutes)} · Off`)
+				const amount = `${formatMinutes(minutes)} of ${formatMinutes(limit)}`
+				const state = minutes >= limit ? '<strong><span aria-hidden="true">✓</span> Target met</strong>' : `${formatMinutes(limit - minutes)} to go`
+				const progress = `<progress class="goal color-${group.color ?? 'sky'}" aria-label="${escapeHtml(`${group.name} · ${label}: ${amount}`)}" value="${Math.min(minutes, limit)}" max="${limit}"></progress>`
+				return `<div><dt>${label}</dt><dd>${amount} · ${state}</dd><dd class="group-meter">${progress}</dd></div>`
+			}
+			if (group.limit === 'range') {
+				const maximum = label === 'Today'
+					? group.schedule.find(d => d.date === zonedCivilDate(report.as_of, report.timezone))?.upper
+					: group.schedule.reduce((n, d) => n + (d.upper ?? d.minutes), 0)
+				if (maximum === undefined) return row(label, formatMinutes(minutes))
+				if (!maximum) return row(label, `${formatMinutes(minutes)} · Off`)
+				const target = limit === maximum ? `Target ${formatMinutes(limit)}` : `Target ${formatMinutes(limit)} to ${formatMinutes(maximum)}`
+				const state = minutes < limit ? `${formatMinutes(limit - minutes)} to go`
+					: minutes > maximum ? `<strong class="group-warning">${formatMinutes(minutes - maximum)} above target</strong>`
+					: `<strong><span aria-hidden="true">✓</span> ${limit === maximum ? 'Target met' : 'In range'}</strong>`
+				const meter = timeMeter(minutes, limit, `${group.name} · ${label}`, target, maximum)
+				return `<div><dt>${label}</dt><dd>${formatMinutes(minutes)} · ${target}<span class="group-range">${state}</span></dd><dd class="group-meter target-range color-${group.color ?? 'sky'}">${meter}</dd></div>`
 			}
 			const allowance = limit === 0 ? 'Off' : `Limit ${formatMinutes(limit)}`
 			const text = `${formatMinutes(minutes)} · ${allowance}`

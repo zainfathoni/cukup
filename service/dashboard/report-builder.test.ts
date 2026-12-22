@@ -432,6 +432,40 @@ describe('project groups', () => {
 		}
 	})
 
+	test('minimum bars fill to the goal, retain extra time and omit days off', () => {
+		const { store } = fixture(new Map([['2026-08-31', 0]]))
+		const rules = parseGroups([{ name: 'Studio', track: 'work', projects: ['alpha'], periods: [
+			{ start: '2026-08-31', limit: 'minimum', minutes: [90, 90, 0, 0, 0, 0, 0] },
+		] }])
+		const overview = (date: number) => renderDashboardContent(buildDashboardReport(store, selection, date, rules), selection)
+		const monday = overview(now)
+		expect(monday).toContain('Studio · Today: 1h 45m of 1h 30m" value="90" max="90"')
+		expect(monday).toContain('Target met')
+		expect(monday).toContain('1h 45m of 3h 0m · 1h 15m to go')
+		expect(monday).toContain('value="105" max="180"')
+		const saturday = overview(now + 5 * 86_400_000)
+		expect(saturday).toContain('0m · Off')
+		expect(saturday.match(/<progress /g)).toHaveLength(1)
+	})
+
+	test.each([
+		[120, 150, '15m to go'], [105, 150, 'In range'], [90, 105, 'In range'],
+		[0, 120, 'In range'], [90, 100, '5m above target'], [105, 105, 'Target met'],
+	] as const)('compares 105 minutes against the inclusive range %i to %i', (lower, upper, state) => {
+		const { store } = fixture(new Map([['2026-08-31', 0]]))
+		const rules = parseGroups([{ name: 'Studio', track: 'work', projects: ['alpha'], periods: [
+			{ start: '2026-08-31', limit: 'range', minutes: [lower, 60, 0, 0, 0, 0, 0], upper: [upper, 90, 0, 0, 0, 0, 0] },
+		] }])
+		const overview = (date: number) => renderDashboardContent(buildDashboardReport(store, selection, date, rules), selection)
+		const monday = overview(now).split('id="groups-title"')[1]!
+		expect(monday.split('<dt>This week')[0]).toContain(state)
+		expect(monday.match(/class="meter-upper"/g)).toHaveLength(2)
+		expect(monday).toContain('Studio · This week: 1h 45m recorded; Target')
+		const saturday = overview(now + 5 * 86_400_000)
+		expect(saturday).toContain('0m · Off')
+		expect(saturday.match(/group-meter target-range/g)).toHaveLength(1)
+	})
+
 	test('compares independent unions and applies exact dates before the weekly pattern', () => {
 		const { store } = fixture(new Map([['2026-08-31', 0]]))
 		const rules = parseGroups([

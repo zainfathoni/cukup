@@ -2030,6 +2030,35 @@ td {
 	margin-block: 0.25rem;
 }
 
+.target-range .meter-fill {
+	fill: var(--group-color);
+}
+
+.target-range :is(.meter-target, .meter-upper) {
+	stroke: light-dark(black, white);
+	filter: drop-shadow(1px 0 0 black);
+}
+
+.goal {
+	display: block;
+	width: 100%;
+	height: 1.25rem;
+	margin-block: 0.25rem;
+}
+
+@media (forced-colors: none) {
+	.goal {
+		appearance: none;
+		border: var(--border);
+		border-radius: .5rem;
+		overflow: clip;
+		background: var(--empty);
+	}
+	.goal::-webkit-progress-bar { background: transparent; }
+	.goal::-webkit-progress-value { background: var(--group-color); box-shadow: inset -2px 0 var(--ink); }
+	.goal::-moz-progress-bar { background: var(--group-color); box-shadow: inset -2px 0 var(--ink); }
+}
+
 .group-warning,
 .group-reminder {
 	display: block;
@@ -2738,6 +2767,12 @@ dd {
 }
 
 @media (forced-colors: active) {
+	.target-range :is(.meter-target, .meter-upper) {
+		forced-color-adjust: none;
+		stroke: CanvasText;
+		filter: drop-shadow(2px 0 0 Canvas);
+	}
+
 	.status-mark,
 	.gantt-bar,
 	.trend-line,
