@@ -1,6 +1,7 @@
 name: Deploy public demo
 
-# Each production deploy costs 15 Netlify credits. Deploy the demo by hand, not on every push.
+# The first run moves demo.cukup.dev from Netlify to Cloudflare: Wrangler replaces the existing DNS record.
+# See "How does the public demo stay separate?" in docs/dashboard-service.md.
 on:
   workflow_dispatch:
 
@@ -11,20 +12,24 @@ concurrency:
   group: cukup-demo
   cancel-in-progress: false
 
+env:
+  WRANGLER: wrangler@4.176.0
+  WRANGLER_SEND_METRICS: 'false'
+
 jobs:
   deploy:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: demo
-    env:
-      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-      # The public `cukup-demo` site. See docs/dashboard-service.md.
-      NETLIFY_SITE_ID: e44deccb-c80b-48ef-b35f-93ad76174790
     steps:
-      - name: Require main and a token
+      - name: Require main and Cloudflare access
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
-          test -n "$NETLIFY_AUTH_TOKEN" || { echo 'NETLIFY_AUTH_TOKEN is missing from the demo environment' >&2; exit 1; }
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo 'CLOUDFLARE_API_TOKEN is missing from the demo environment' >&2; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo 'CLOUDFLARE_ACCOUNT_ID is missing from the demo environment' >&2; exit 1; }
 
       - name: Check out the main commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -42,30 +47,23 @@ jobs:
           bun run check
           bun run build:demo
 
-      - name: Deploy to production
-        id: deploy
-        working-directory: dist/demo
+      - name: Test the build in the local Cloudflare runtime
         run: |
-          npx --yes netlify-cli@27.31.0 deploy --prod --site "$NETLIFY_SITE_ID" \
-            --message "main ${GITHUB_SHA::12}" --json > "$RUNNER_TEMP/deploy.json"
-          jq -e '.deploy_id and .deploy_url' "$RUNNER_TEMP/deploy.json" >/dev/null
-          printf 'url=%s\n' "$(jq -r '.deploy_url' "$RUNNER_TEMP/deploy.json")" >> "$GITHUB_OUTPUT"
+          npx --yes "$WRANGLER" dev --config dist/demo/wrangler.json --ip 127.0.0.1 --port 8787 &
+          trap 'kill $!' EXIT
+          scripts/smoke-demo.sh http://127.0.0.1:8787
 
-      - name: Smoke-test the deploy
+      - name: Deploy to demo.cukup.dev
         env:
-          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes "$WRANGLER" deploy --config dist/demo/wrangler.json --message "main ${GITHUB_SHA::12}"
+
+      - name: Test the live demo
         run: |
-          set -euo pipefail
-          headers() { curl --silent --show-error --retry 3 --retry-all-errors --output /dev/null --dump-header - "$@"; }
-          robots_headers=$(headers "$DEPLOY_URL/robots.txt")
-          grep -qi '^HTTP/[0-9.]* 200' <<<"$robots_headers"
-          robots=$(curl --silent --show-error --fail --retry 3 "$DEPLOY_URL/robots.txt")
-          grep -qx 'User-agent: GPTBot' <<<"$robots"
-          # The CDN caches pages by URL, not user agent, so check GPTBot on a URL nobody has requested yet.
-          bot=$(headers --user-agent 'Mozilla/5.0 (compatible; GPTBot/1.4; +https://openai.com/gptbot)' \
-            "$DEPLOY_URL/app/schedule?smoke=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
-          grep -qi '^HTTP/[0-9.]* 403' <<<"$bot"
-          app=$(headers "$DEPLOY_URL/app")
-          grep -qi '^HTTP/[0-9.]* 200' <<<"$app"
-          grep -qi '^x-robots-tag: noindex, nofollow' <<<"$app"
-          printf 'Deployed the public demo: %s\n' "$DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
+          scripts/smoke-demo.sh https://demo.cukup.dev
+          printf 'Deployed the public demo: https://demo.cukup.dev\n' >> "$GITHUB_STEP_SUMMARY"
+          # A Cloudflare setting blocks AI crawlers. Static files cost nothing, so a change here is only a warning.
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --user-agent 'Mozilla/5.0 (compatible; GPTBot/1.4; +https://openai.com/gptbot)' https://demo.cukup.dev/app)
+          test "$status" = 403 || echo "::warning::GPTBot got $status, not 403. Check the AI crawler block for cukup.dev in Cloudflare."

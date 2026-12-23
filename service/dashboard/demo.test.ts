@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { createDemoStore, DEMO_DATE, DEMO_HISTORY_START, DEMO_NOW, demoGroups, demoInitialSelection } from './demo-data.ts'
-import { createDemoHandler, DEMO_CDN_CACHE } from './demo.ts'
+import { buildDemoFiles } from './build-demo.ts'
+import { createDemoReports } from './demo-report.ts'
+import { createDemoHandler, demoLinks } from './demo.ts'
+import { linksFrom } from './filter-links.ts'
+import { renderDashboardContent } from './render.ts'
 import { buildDashboardReport } from './report-builder.ts'
 import type { DashboardReport, DashboardSelection, Panel } from './report.ts'
 
@@ -57,7 +61,7 @@ describe('public synthetic history', () => {
 	})
 })
 
-describe('public demo handler', () => {
+describe('demo handler for the local preview', () => {
 	test('shows archived project overlap without applying the new limit to earlier dates', async () => {
 		const html = await (await request('/app')).text()
 		expect(html).not.toContain('/app/groups')
@@ -88,27 +92,6 @@ describe('public demo handler', () => {
 		expect(day('2026-08-17').period.target_minutes).toBe(360)
 		expect(day('2026-08-14').allocation![0]!.projectOverlap).toBe(90 * 60000)
 	})
-	test('keeps crawlers out cheaply and lets the CDN reuse frozen pages', async () => {
-		const robots = await request('/robots.txt')
-		expect(robots.status).toBe(200)
-		expect(robots.headers.get('content-type')).toBe('text/plain; charset=utf-8')
-		expect(await robots.text()).toContain('User-agent: GPTBot\nDisallow: /')
-		const page = await request('/app/history?track=work&range=90')
-		expect(page.headers.get('x-robots-tag')).toBe('noindex, nofollow')
-		expect(page.headers.get('netlify-cdn-cache-control')).toBe(DEMO_CDN_CACHE)
-		expect(page.headers.get('cache-control')).toBe('no-store')
-		expect((await request('/')).headers.get('netlify-cdn-cache-control')).toBe(DEMO_CDN_CACHE)
-		for (const response of [await request('/app?track=secret'), await request('/missing'), await report(demoInitialSelection())]) {
-			expect(response.headers.get('netlify-cdn-cache-control')).toBeNull()
-			expect(response.headers.get('x-robots-tag')).toBe('noindex, nofollow')
-		}
-		const bot = await request('/app/history', { headers: { 'user-agent': 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.3; +https://openai.com/gptbot' } })
-		expect(bot.status).toBe(403)
-		expect(bot.headers.get('netlify-cdn-cache-control')).toBeNull()
-		const preview = createDemoHandler({ css: '', javascript: '' }, () => demoGroups(createDemoStore()))
-		expect((await preview(new Request('https://demo.example/app'))).headers.get('netlify-cdn-cache-control')).toBeNull()
-	})
-
 	test('redirects the root and serves all four direct pages without authentication', async () => {
 		const root = await request('/')
 		expect(root.status).toBe(303)
@@ -236,5 +219,45 @@ describe('public demo handler', () => {
 			expect((await request(path, { method: 'POST' })).status).toBe(405)
 		}
 		expect((await request('/', { method: 'POST' })).status).toBe(405)
+	})
+})
+
+describe('static public demo', () => {
+	test('publishes only files, hides them from search, and needs no server', async () => {
+		const files = await buildDemoFiles()
+		expect(Object.keys(files).sort()).toEqual(['404.html', '_headers', '_redirects', 'app.html', 'app/activity.html', 'app/history.html', 'app/schedule.html', 'assets/dashboard.css', 'assets/dashboard.js', 'assets/demo-pending.js', 'assets/favicon.svg', 'robots.txt'])
+		expect(files._headers).toStartWith('/*\n')
+		expect(files._headers).toContain('\n  x-robots-tag: noindex, nofollow\n')
+		expect(files._headers).toContain("script-src 'self';")
+		expect(files._headers).not.toContain('nonce')
+		expect(files['robots.txt']).toContain('User-agent: GPTBot\nDisallow: /\n')
+		expect(files._redirects).toBe('/ /app 303\n')
+		for (const [path, title] of [['app', 'Overview'], ['app/history', 'History'], ['app/activity', 'Activity'], ['app/schedule', 'Schedule']]) {
+			const html = files[`${path}.html`]!
+			expect(html).toContain(`<title>${title} · Cukup public demo — dummy data</title>`)
+			expect(html).toContain('Public demo · Dummy data only.')
+			expect(html).toContain('<script src="/assets/demo-pending.js"></script></head>')
+			expect(html).toContain('<script type="module" src="/assets/dashboard.js"></script>')
+			expect(html).not.toMatch(/dashboard-data|nonce=|action="\/logout"/)
+		}
+		// The browser must not need Node, and must not carry the private service.
+		expect(files['assets/dashboard.js']).not.toMatch(/node:|createHmac|\/auth\/github|fictional-demo/)
+		expect(files['assets/dashboard.js']).toContain(demoLinks.reference('project', 'atlas-notes'))
+	})
+
+	test('opens the same report in the browser as the server rendered for that URL', async () => {
+		const server = createDemoReports(demoLinks)
+		const refs = Object.fromEntries((['project', 'executor'] as const).map((kind) =>
+			[kind, Object.fromEntries(server.labels[`${kind}s`].map((label) => [label, demoLinks.reference(kind, label)]))]))
+		const browser = createDemoReports(linksFrom((kind, label) => refs[kind]![label]!))
+		const filtered = `/app/activity?date=2026-08-14&project_ref=${demoLinks.reference('project', 'atlas-notes')}`
+		for (const path of ['/app', '/app/history?track=play&range=90', '/app/history?group=Atlas&step=week', filtered]) {
+			const view = browser.open(new URL(path, 'https://demo.example'))!
+			expect(await (await request(path)).text()).toContain(renderDashboardContent(view.report, view.selection, false, false, view.navigation))
+		}
+		expect(browser.open(new URL(filtered, 'https://demo.example'))!.selection.projects).toEqual(['atlas-notes'])
+		for (const path of ['/app?track=secret', '/app/activity?project_ref=invalid', '/app/unknown']) {
+			expect(browser.open(new URL(path, 'https://demo.example'))).toBeUndefined()
+		}
 	})
 })
