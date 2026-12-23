@@ -13,7 +13,7 @@ import {
 } from '../aggregation.ts'
 import { SERVICE_TIMEZONE } from '../config.ts'
 import { defaultGroupColor } from '../group-colors.ts'
-import { defaultPlayMinutes, policyOn, projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
+import { defaultPlayMinutes, policyOn, projectTrack, scheduleOn, type ProjectGroup, type ProjectGroups, type ProjectRules } from '../groups.ts'
 import { allocateDays } from './allocation.ts'
 import { LIVE_EXPIRY_MS, LIVE_TTL_MS, type AttributedStoredWorkEvent, type LiveSignal, type StoredWorkEvent } from '../types.ts'
 import { liveStates, type LiveProject, maxFilterValues, withPlayAllowance } from './report.ts'
@@ -203,7 +203,8 @@ export function buildDashboardReport(
 		),
 		...(groups && {
 			groups: buildPanel('Group totals are unavailable.', () =>
-				buildGroupReports(currentIntervals(sessions(), nowMs, 'all', groups), groups, selection, nowMs)),
+				buildGroupReports(currentIntervals(sessions(), nowMs, 'all', groups), groups, selection, nowMs)
+					.map((row, i) => ({ ...row, calendar: groupCalendar(groups.groups[i]!, serviceDate) }))),
 		}),
 		next_work_day_off: buildPanel('Work schedule is unavailable.', () =>
 			nextWorkDayOff(serviceDate, groups ?? targets())),
@@ -229,6 +230,26 @@ export function buildDashboardReport(
 			snapshot?.executors ?? buildExecutors(store.attributedEvents(), store.listBearerMetadata()),
 		),
 	}
+}
+
+function groupCalendar(group: ProjectGroup, today: CivilDate) {
+	const first = { ...today, day: 1 }
+	const days = civilDayNumber({ ...first, month: first.month + 3 }) - civilDayNumber(first)
+	const calendar: NonNullable<GroupReport['calendar']> = {}
+	let active = false
+	for (let i = 0; i < days; i++) {
+		const date = civilDateString(addDays(first, i))
+		const regular = policyOn(group, date, true)
+		if (!regular) continue
+		if (i >= today.day - 1) active = true
+		const exception = scheduleOn(group, date)?.dates?.[date]
+		const { limit, minutes, upper } = exception === undefined ? regular : policyOn(group, date)!
+		const mark = exception === undefined ? (regular.state === 'Rest day' ? 'Rest' : undefined)
+			: exception === 0 ? 'Full'
+			: exception * 2 === regular.minutes && (regular.upper ?? regular.minutes) === regular.minutes ? 'Half' : 'Custom'
+		calendar[date] = { limit, minutes, upper, mark }
+	}
+	return active ? calendar : undefined
 }
 
 function nextWorkDayOff(today: CivilDate, schedule: ProjectGroups | ReadonlyMap<string, number>) {

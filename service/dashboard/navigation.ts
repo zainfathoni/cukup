@@ -17,7 +17,8 @@ export type HistorySelection = {
 	percent?: boolean
 	scheduled?: boolean
 }
-export type DashboardNavigation = { page: DashboardPage; history: HistorySelection }
+export type CalendarSelection = { date?: string; group?: string }
+export type DashboardNavigation = { page: DashboardPage; history: HistorySelection; calendar?: CalendarSelection }
 
 export function navigationFromUrl(url: URL): DashboardNavigation | undefined {
 	const page = (Object.keys(dashboardPages) as DashboardPage[]).find((page) => dashboardPages[page].path === url.pathname)
