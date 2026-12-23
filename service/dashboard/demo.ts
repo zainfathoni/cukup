@@ -1,67 +1,57 @@
 import { randomBytes } from 'node:crypto'
-import { filterLinks } from './filter-links.ts'
 import type { ProjectGroups } from '../groups.ts'
-import { createDemoStore, DEMO_DATE, DEMO_HISTORY_START, DEMO_NOW, demoGroups, demoInitialSelection } from './demo-data.ts'
-import { availableDashboardLabels, buildDashboardReport, parseDashboardSelection } from './report-builder.ts'
+import { DEMO_DATE, DEMO_HISTORY_START } from './demo-data.ts'
+import { createDemoReports, type DemoView } from './demo-report.ts'
+import { filterLinks } from './filter-links.ts'
+import { navigationFromUrl } from './navigation.ts'
 import { renderDashboardDocument } from './render.ts'
-import { navigationFromUrl, selectionFromUrl } from './navigation.ts'
 
 export type DemoAssets = { css: string; javascript: string }
 const MAX_BODY_BYTES = 32 * 1024
-/** Crawlers that ignored robots.txt and requested every filter combination. */
-const BLOCKED_CRAWLERS = /GPTBot/i
-/**
- * The demo data and clock are frozen, so a GET response depends only on its URL until the next deploy.
- * A deploy invalidates the Netlify CDN cache, so a long TTL is safe. `durable` lets other edge nodes
- * reuse a stored response instead of invoking the function again.
- */
-export const DEMO_CDN_CACHE = 'public, durable, s-maxage=31536000, stale-while-revalidate=86400'
 export const DEMO_FAVICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#26201a"/><circle cx="16" cy="16" r="9" fill="#ffd84d"/></svg>'
-export const DEMO_ROBOTS_TAG = 'noindex, nofollow'
-export const DEMO_ROBOTS_TXT = 'User-agent: GPTBot\nDisallow: /\n\nUser-agent: *\nDisallow: /app\nDisallow: /dashboard/\n'
+export const demoLinks = filterLinks('fictional-demo')
 
-/** A deliberately separate public surface: no backend/auth/DB imports or configuration. */
-export function createDemoHandler(assets: DemoAssets, previewGroups?: () => ProjectGroups): (request: Request) => Promise<Response> {
-	const store = createDemoStore()
-	const labels = availableDashboardLabels(store)
-	const groups = demoGroups(store)
-	const links = filterLinks('fictional-demo')
-	const reportFor = (selection: Parameters<typeof buildDashboardReport>[1]) => {
-		const report = buildDashboardReport(store, selection, DEMO_NOW, previewGroups?.() ?? groups)
-		links.attach(report, selection)
-		return { ...report, read_only: !previewGroups }
+export function demoHeaders(nonce?: string): Record<string, string> {
+	return {
+		'content-security-policy': `default-src 'none'; script-src 'self'${nonce ? ` 'nonce-${nonce}'; connect-src 'self'` : ''}; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'`,
+		'x-content-type-options': 'nosniff',
+		'x-frame-options': 'DENY',
+		'referrer-policy': 'no-referrer',
+		'cross-origin-resource-policy': 'same-origin',
+		'cross-origin-opener-policy': 'same-origin',
+		'permissions-policy': 'camera=(), geolocation=(), microphone=(), payment=(), usb=()',
+		'x-robots-tag': 'noindex, nofollow',
 	}
+}
+
+/** With a nonce, a server renders each URL. Without one, this is a static page and demo-client.ts reads the URL. */
+export function renderDemoPage({ report, selection, navigation }: DemoView, nonce?: string, editable = false): string {
+	const help = editable
+		? '<a href="/app/groups">Edit sample groups</a>. Changes last until the preview restarts.'
+		: 'Controls change only this read-only report.'
+	const page = renderDashboardDocument(report, selection, nonce, navigation)
+		.replace(/<title>([^<]+) · Cukup<\/title>/, '<title>$1 · Cukup public demo — dummy data</title>')
+		.replace(/<form class="session-actions"[^>]*>[\s\S]*?<\/form>/, '')
+		.replace('<body>', `<body><aside class="demo-notice" aria-label="Public demo notice"><p><strong>Public demo · Dummy data only.</strong> All projects, executors, sessions, and time off are invented. No sign-in, live account, or production database is connected.</p><p>Frozen demo date: <time datetime="${DEMO_DATE}">${DEMO_DATE}</time>, 23:00 Asia/Jakarta. Explore 90 days of history (${DEMO_HISTORY_START}–${DEMO_DATE}). ${help}</p>${nonce ? '' : '<noscript><p>Turn on JavaScript to change dates and filters. Without it, each page shows 30 days of Work.</p></noscript>'}<a href="/app/history?track=work&amp;range=custom&amp;start=${DEMO_HISTORY_START}&amp;end=2026-08-16&amp;group=0&amp;step=week">See how Atlas counted overlapping projects</a></aside>`)
+	return nonce ? page : page
+		.replace(/<script id="dashboard-data"[^>]*>[\s\S]*?<\/script>/, '')
+		// Hides the default report until the browser has built the one that the URL asks for.
+		.replace('</head>', '<script src="/assets/demo-pending.js"></script></head>')
+}
+
+/** The local preview server. The public demo is static: see build-demo.ts. */
+export function createDemoHandler(assets: DemoAssets, previewGroups?: () => ProjectGroups): (request: Request) => Promise<Response> {
+	const demo = createDemoReports(demoLinks, previewGroups)
 
 	return async (request) => {
 		const url = new URL(request.url)
-		// Keep previously shared fictional Atlas links working.
-		if (url.searchParams.get('group') === 'Atlas') url.searchParams.set('group', '0')
 		const path = url.pathname
 		const nonce = randomBytes(18).toString('base64url')
 		function response(body: string, status = 200, type = 'application/json; charset=utf-8', extra: Record<string, string> = {}): Response {
-			return new Response(body, { status, headers: {
-				'content-type': type,
-				'cache-control': 'no-store',
-				'content-security-policy': `default-src 'none'; script-src 'self' 'nonce-${nonce}'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'`,
-				'x-content-type-options': 'nosniff',
-				'x-frame-options': 'DENY',
-				'referrer-policy': 'no-referrer',
-				'cross-origin-resource-policy': 'same-origin',
-				'cross-origin-opener-policy': 'same-origin',
-				'permissions-policy': 'camera=(), geolocation=(), microphone=(), payment=(), usb=()',
-				'x-robots-tag': DEMO_ROBOTS_TAG,
-				// The local preview has editable groups, so only the public demo is cached.
-				...(!previewGroups && request.method === 'GET' && status < 400 && { 'netlify-cdn-cache-control': DEMO_CDN_CACHE }),
-				...extra,
-			} })
+			return new Response(body, { status, headers: { 'content-type': type, 'cache-control': 'no-store', ...demoHeaders(nonce), ...extra } })
 		}
 		const error = (message: string, status: number, extra = {}) => response(JSON.stringify({ error: message }), status, undefined, extra)
 		const methodNotAllowed = (allow: string) => error('method_not_allowed', 405, { allow })
-		if (BLOCKED_CRAWLERS.test(request.headers.get('user-agent') ?? '')) return error('crawler_blocked', 403)
-		if (path === '/robots.txt') {
-			if (request.method !== 'GET') return methodNotAllowed('GET')
-			return response(DEMO_ROBOTS_TXT, 200, 'text/plain; charset=utf-8')
-		}
 		if (path === '/dashboard/report') {
 			if (request.method !== 'POST') return methodNotAllowed('POST')
 			if (request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
@@ -84,9 +74,9 @@ export function createDemoHandler(assets: DemoAssets, previewGroups?: () => Proj
 					}
 					chunks.push(value)
 				}
-				const selection = parseDashboardSelection(JSON.parse(Buffer.concat(chunks).toString('utf8')), labels)
+				const selection = demo.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
 				if (!selection) return error('invalid_request', 400)
-				return response(JSON.stringify(reportFor(selection)))
+				return response(JSON.stringify(demo.report(selection)))
 			} catch {
 				return error('invalid_request', 400)
 			} finally {
@@ -100,20 +90,11 @@ export function createDemoHandler(assets: DemoAssets, previewGroups?: () => Proj
 			if (path === '/assets/favicon.svg') return response(DEMO_FAVICON, 200, 'image/svg+xml')
 			return response('', 303, 'text/plain; charset=utf-8', { location: '/app' })
 		}
-		const navigation = navigationFromUrl(url)
-		if (navigation) {
+		if (navigationFromUrl(url)) {
 			if (request.method !== 'GET') return methodNotAllowed('GET')
-			if (!links.resolve(url, labels)) return error('invalid_request', 400)
-			const selection = parseDashboardSelection(selectionFromUrl(url, demoInitialSelection()), labels)
-			if (!selection) return error('invalid_request', 400)
-			const help = previewGroups
-				? '<a href="/app/groups">Edit sample groups</a>. Changes last until the preview restarts.'
-				: 'Controls change only this read-only report.'
-			const document = renderDashboardDocument(reportFor(selection), selection, nonce, navigation)
-				.replace(/<title>([^<]+) · Cukup<\/title>/, '<title>$1 · Cukup public demo — dummy data</title>')
-				.replace(/<form class="session-actions"[^>]*>[\s\S]*?<\/form>/, '')
-				.replace('<body>', `<body><aside class="demo-notice" aria-label="Public demo notice"><p><strong>Public demo · Dummy data only.</strong> All projects, executors, sessions, and time off are invented. No sign-in, live account, or production database is connected.</p><p>Frozen demo date: <time datetime="${DEMO_DATE}">${DEMO_DATE}</time>, 23:00 Asia/Jakarta. Explore 90 days of history (${DEMO_HISTORY_START}–${DEMO_DATE}). ${help}</p><a href="/app/history?track=work&amp;range=custom&amp;start=${DEMO_HISTORY_START}&amp;end=2026-08-16&amp;group=0&amp;step=week">See how Atlas counted overlapping projects</a></aside>`)
-			return response(document, 200, 'text/html; charset=utf-8')
+			const view = demo.open(url)
+			if (!view) return error('invalid_request', 400)
+			return response(renderDemoPage(view, nonce, !!previewGroups), 200, 'text/html; charset=utf-8')
 		}
 		return error('not_found', 404)
 	}
