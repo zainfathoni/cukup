@@ -70,6 +70,21 @@ test('Agenda combines only consecutive matching exceptions and the grid puts exc
 	expect(render(undefined, '2026-10-01')).toContain('No more exceptions this month.')
 })
 
+test('All off starts today because the calendar omits groups that ended earlier this month', () => {
+	const selection: DashboardSelection = { track: 'work', projects: [], executors: [], range: { preset: 7 } }
+	const rules = parseGroups([
+		...['Studio', 'Field'].map(name => ({ name, track: 'work', projects: [], limit: 'hard', minutes: [60, 60, 60, 60, 60, 0, 0] })),
+		{ name: 'Ended', track: 'work', projects: [], periods: [
+			{ start: '2026-08-01', end: '2026-08-20', limit: 'hard', minutes: Array(7).fill(300) },
+		] },
+	])
+	const report = buildDashboardReport(fixture().store, selection, Date.parse('2026-08-30T05:00Z'), rules)
+	const html = renderDashboardContent(report, selection, false, false, { page: 'schedule', history: { view: 'calendar' } })
+	const cell = (date: string) => html.split(`data-focus-key="time-off:${date}"`)[1]!.split('</button>')[0]!
+	expect(cell('2026-08-15')).not.toContain('All off')
+	expect(cell('2026-08-30')).toContain('All off')
+})
+
 test('Calendar uses the policy for the selected date, including leap day and stale reports', () => {
 	const rules = parseGroups([{ name: 'Field', track: 'work', projects: [], periods: [
 		{ start: '2028-02-29', end: '2028-02-29', limit: 'range', minutes: Array(7).fill(75), upper: Array(7).fill(180) },

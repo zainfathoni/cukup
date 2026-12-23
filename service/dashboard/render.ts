@@ -304,7 +304,8 @@ function combinedCalendar(groups: GroupReport[], months: string[], today: string
 		const scheduled = entries.flatMap(({ target }) => target ? [target] : [])
 		const marked = entries.flatMap(({ group, target }) => target?.mark ? [{ group, mark: target.mark }] : [])
 			.sort((a, b) => priority[a.mark] - priority[b.mark])
-		const allOff = visible.length > 1 && scheduled.length > 0 && scheduled.every(({ mark }) => mark === 'Full' || mark === 'Rest')
+		const allOff = date >= today && visible.length > 1 && scheduled.length > 0 &&
+			scheduled.every(({ mark }) => mark === 'Full' || mark === 'Rest')
 		const marks = marked.slice(0, 2).map(({ group, mark }) => badge(group, mark)).join('')
 		const overflow = marked.length > 2 ? `+${marked.length - 2}` : ''
 		const gap = scheduled.length < visible.length ? '–' : ''

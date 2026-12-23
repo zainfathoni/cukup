@@ -635,6 +635,7 @@ section {
 }
 .calendar-agenda li span { display: block; }
 .calendar-agenda button {
+	min-height: 2.75rem;
 	background: var(--paper);
 	box-shadow: none;
 	border: 1px solid var(--empty);
@@ -665,8 +666,8 @@ section {
 .calendar-month td button:focus-visible { outline-offset: -3px; }
 .calendar-month td button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--ink); }
 .calendar-month [aria-current=date] time, .combined-calendar #time-off-key b:not(.calendar-badge) {
-	box-shadow: inset 0 0 0 1.5px currentColor;
-	color: var(--accent);
+	box-shadow: inset 0 0 0 1.5px var(--accent);
+	color: var(--ink);
 	padding-inline: .25rem;
 	border-radius: .25rem;
 }
