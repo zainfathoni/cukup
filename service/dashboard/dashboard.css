@@ -604,6 +604,86 @@ section {
 	line-height: 1.1;
 }
 
+.combined-calendar { container: schedule / inline-size; }
+.combined-calendar .time-off-months { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.calendar-filters, .calendar-tabs, .combined-calendar #time-off-key, .calendar-detail div {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .5rem 1rem;
+	font-size: .875rem;
+	margin-block: .75rem;
+}
+.calendar-filters button, .calendar-tabs button {
+	border: 1px solid var(--ink-3);
+	border-radius: 2rem;
+	padding: .4rem .75rem;
+	box-shadow: none;
+	overflow-wrap: anywhere;
+}
+:is(.calendar-tabs, .calendar-filters) button[aria-pressed=true] { background: var(--ink); color: var(--card); }
+.calendar-tabs { display: none; }
+.calendar-tabs button { flex: 1; }
+.calendar-month td { padding: 0; }
+.calendar-month td button {
+	display: grid;
+	justify-items: center;
+	width: 100%;
+	min-height: 2.75rem;
+	padding: .2rem 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: inherit;
+	box-shadow: none;
+	transform: none;
+	line-height: 1.25;
+}
+.calendar-month td button:hover { background: var(--empty); }
+.calendar-month td button:focus-visible { outline-offset: -3px; }
+.calendar-month td button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--ink); }
+.calendar-month [aria-current=date] time, .combined-calendar #time-off-key b:not(.calendar-badge) {
+	background: var(--sun);
+	color: var(--on-sun);
+	padding-inline: .25rem;
+	border-radius: .25rem;
+}
+.calendar-marks {
+	display: flex;
+	justify-content: center;
+	flex-wrap: wrap;
+	gap: 2px;
+	min-height: .875rem;
+	font-size: .65rem;
+}
+.calendar-badge {
+	display: inline-block;
+	vertical-align: middle;
+	background: var(--group-color);
+	color: var(--on-sun);
+	min-width: 1.4em;
+	min-height: 1.35em;
+	padding-inline: .15em;
+	border-radius: 1em;
+	text-align: center;
+	font-weight: 800;
+	line-height: 1.35;
+}
+.calendar-marks .calendar-badge, #time-off-key .calendar-badge { border-radius: .2rem; }
+.calendar-badge.rest {
+	background: transparent;
+	color: var(--ink);
+	box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--group-color) 70%, var(--ink));
+}
+.calendar-detail { border-top: 1px solid var(--empty); padding-top: .75rem; overflow-wrap: anywhere; }
+.calendar-detail div { margin-bottom: 0; }
+@container schedule (max-width: 58rem) {
+	.combined-calendar .time-off-months { display: block; }
+	.calendar-month:not(.active) { display: none; }
+	.calendar-tabs { display: flex; }
+	.calendar-filters, .calendar-tabs { gap: .4rem; }
+}
+
 /* Hero status */
 
 .hero {

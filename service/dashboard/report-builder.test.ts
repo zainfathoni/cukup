@@ -20,18 +20,42 @@ test('Schedule keeps the weekly cards and shows three Jakarta months of group ex
 	const rules = parseGroups([
 		{ name: 'Lab & Co', track: 'work', projects: [], periods: [{ start: '2026-12-01', limit: 'minimum',
 			minutes: [360,360,360,360,360,300,0], dates: { '2026-12-01': 0, '2027-01-02': 150, '2027-01-05': 240 } }] },
+		{ name: 'Library', track: 'work', projects: [], color: 'teal', periods: [{ start: '2027-01-01', limit: 'hard',
+			minutes: Array(7).fill(120), dates: { '2027-01-02': 0 } }] },
 		{ name: 'Game', track: 'play', projects: [], limit: 'soft', minutes: Array(7).fill(120) },
 	])
 	const report = buildDashboardReport(fixture().store, selection, Date.parse('2026-11-30T17:00Z'), rules)
-	const html = renderDashboardContent(report, selection, false, false, { page: 'schedule', history: { view: 'calendar' } })
+	const render = (date?: string, group?: string) => renderDashboardContent(report, selection, false, false,
+		{ page: 'schedule', history: { view: 'calendar' } }, { date, group })
+	const html = render()
 	expect(html).toContain('Group schedules')
 	expect(html.match(/class="time-off-calendar"/g)).toHaveLength(3)
-	expect(html).toContain('Lab &amp; Co: </span>February 2027')
-	expect(html).toContain('aria-current="date"><time datetime="2026-12-01">1</time><small>Full')
-	expect(html).toContain('datetime="2027-01-02">2</time><small>Half')
-	expect(html).toContain('datetime="2027-01-03">3</time><small>Rest')
-	expect(html).toContain('datetime="2027-01-05">5</time><small>240m')
+	expect(html).toContain('<caption>February 2027')
+	expect(html).toContain('aria-current="date"><time datetime="2026-12-01">1</time>')
+	expect(html).toContain('Library</strong>: No schedule')
+	expect(html).toContain('Lab &amp; Co: Half · Minimum 2h 30m. Library: Full day off')
+	expect(html).toContain('Lab &amp; Co: Rest day')
+	expect(html).toContain('Lab &amp; Co: Custom · Minimum 4h')
+	expect(html).toContain('color-teal">2</span>')
 	expect(html).not.toContain('Game')
+	const filtered = render('2027-01-02', 'Library').split('class="calendar-detail"')[1]!
+	expect(filtered).toContain('Library</strong>: Full day off')
+	expect(filtered).not.toContain('Lab &amp; Co')
+	expect(render('2026-11-30', 'Missing')).toBe(html)
+})
+
+test('Calendar uses the policy for the selected date, including leap day and stale reports', () => {
+	const rules = parseGroups([{ name: 'Field', track: 'work', projects: [], periods: [
+		{ start: '2028-02-29', end: '2028-02-29', limit: 'range', minutes: Array(7).fill(75), upper: Array(7).fill(180) },
+		{ start: '2028-03-02', limit: 'soft', minutes: Array(7).fill(60) },
+	] }])
+	const selection: DashboardSelection = { track: 'all', projects: [], executors: [], range: { preset: 7 } }
+	const report = buildDashboardReport(fixture().store, selection, Date.parse('2028-01-31T17:00Z'), rules)
+	const detail = (date: string) => renderDashboardContent(preserveReportAsStale(report), selection, false, false,
+		{ page: 'schedule', history: { view: 'calendar' } }, { date }).split('class="calendar-detail"')[1]
+	expect(detail('2028-02-29')).toContain('Target range 1h 15m to 3h')
+	expect(detail('2028-03-01')).toContain('No schedule')
+	expect(detail('2028-03-02')).toContain('Soft limit 1h')
 })
 
 type Credential = ReturnType<DashboardReportStore['listBearerMetadata']>[number]

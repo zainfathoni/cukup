@@ -242,10 +242,12 @@ function groupCalendar(group: ProjectGroup, today: CivilDate) {
 		const regular = policyOn(group, date, true)
 		if (!regular) continue
 		if (i >= today.day - 1) active = true
-		const minutes = scheduleOn(group, date)?.dates?.[date]
-		if (minutes === undefined) calendar[date] = regular.state === 'Rest day' ? 'Rest' : null
-		else if (minutes === 0) calendar[date] = 'Full'
-		else calendar[date] = minutes * 2 === regular.minutes && (regular.upper ?? regular.minutes) === regular.minutes ? 'Half' : minutes
+		const exception = scheduleOn(group, date)?.dates?.[date]
+		const { limit, minutes, upper } = exception === undefined ? regular : policyOn(group, date)!
+		const mark = exception === undefined ? (regular.state === 'Rest day' ? 'Rest' : undefined)
+			: exception === 0 ? 'Full'
+			: exception * 2 === regular.minutes && (regular.upper ?? regular.minutes) === regular.minutes ? 'Half' : 'Custom'
+		calendar[date] = { limit, minutes, upper, mark }
 	}
 	return active ? calendar : undefined
 }

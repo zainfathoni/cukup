@@ -140,7 +140,12 @@ export type ExecutorSummary = {
 }
 
 export type GroupReport = {
-	calendar?: Record<string, 'Rest' | 'Half' | 'Full' | number | null>
+	calendar?: Record<string, {
+		limit: Commitment['limit']
+		minutes: number
+		upper?: number
+		mark?: 'Rest' | 'Half' | 'Full' | 'Custom'
+	}>
 	periods?: Pick<Commitment, 'start' | 'end'>[]
 	name: string
 	color?: GroupColor
