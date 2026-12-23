@@ -26,7 +26,7 @@ test('Schedule keeps the weekly cards and shows three Jakarta months of group ex
 	])
 	const report = buildDashboardReport(fixture().store, selection, Date.parse('2026-11-30T17:00Z'), rules)
 	const render = (date?: string, group?: string) => renderDashboardContent(report, selection, false, false,
-		{ page: 'schedule', history: { view: 'calendar' } }, { date, group })
+		{ page: 'schedule', history: { view: 'calendar' }, calendar: { date, group } })
 	const html = render()
 	expect(html).toContain('Group schedules')
 	expect(html.match(/class="time-off-calendar"/g)).toHaveLength(3)
@@ -52,7 +52,7 @@ test('Calendar uses the policy for the selected date, including leap day and sta
 	const selection: DashboardSelection = { track: 'all', projects: [], executors: [], range: { preset: 7 } }
 	const report = buildDashboardReport(fixture().store, selection, Date.parse('2028-01-31T17:00Z'), rules)
 	const detail = (date: string) => renderDashboardContent(preserveReportAsStale(report), selection, false, false,
-		{ page: 'schedule', history: { view: 'calendar' } }, { date }).split('class="calendar-detail"')[1]
+		{ page: 'schedule', history: { view: 'calendar' }, calendar: { date } }).split('class="calendar-detail"')[1]
 	expect(detail('2028-02-29')).toContain('Target range 1h 15m to 3h')
 	expect(detail('2028-03-01')).toContain('No schedule')
 	expect(detail('2028-03-02')).toContain('Soft limit 1h')

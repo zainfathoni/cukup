@@ -28,7 +28,6 @@ class DomDashboardView implements DashboardView {
 	private readonly announcements: HTMLElement
 	private lastFocused: string | undefined
 	private navigation: DashboardNavigation
-	private calendar: { date?: string; group?: string } = {}
 	private lastRender: Parameters<DashboardView['render']>
 
 	constructor(private readonly root: HTMLElement, initial: InitialData) {
@@ -48,7 +47,7 @@ class DomDashboardView implements DashboardView {
 		refreshing: boolean,
 		filtersDisabled: boolean,
 	): void {
-		if (report.track !== this.lastRender[0].track) this.calendar = {}
+		if (report.track !== this.lastRender[0].track) delete this.navigation.calendar
 		this.lastRender = [report, selection, refreshing, filtersDisabled]
 		this.navigation.history.refs = report.filter_refs
 		if (document.activeElement instanceof HTMLElement && this.root.contains(document.activeElement)) {
@@ -56,11 +55,11 @@ class DomDashboardView implements DashboardView {
 		}
 		window.history.replaceState(null, '', dashboardUrl(this.navigation.page, selection, this.navigation.history))
 		const expanded = new Set([...this.root.querySelectorAll<HTMLElement>('.live-detail[open] summary')].map(el => el.dataset.focusKey))
-		this.root.innerHTML = renderDashboardContent(report, selection, refreshing, filtersDisabled, this.navigation, this.calendar)
+		this.root.innerHTML = renderDashboardContent(report, selection, refreshing, filtersDisabled, this.navigation)
 		for (const detail of this.root.querySelectorAll<HTMLDetailsElement>('.live-detail')) {
 			detail.open = expanded.has(detail.querySelector('summary')?.dataset.focusKey)
 		}
-		if (this.lastFocused && (!refreshing || this.lastFocused.startsWith('track:') || this.lastFocused.startsWith('time-off:'))) {
+		if (this.lastFocused && (!refreshing || this.lastFocused.startsWith('track:') || this.lastFocused === 'time-off')) {
 			for (const element of this.root.querySelectorAll<HTMLElement>('[data-focus-key]')) {
 				if (element.dataset.focusKey === this.lastFocused) {
 					element.focus()
@@ -84,18 +83,20 @@ class DomDashboardView implements DashboardView {
 			history.replaceState(null, '', dashboardUrl(this.navigation.page, selection, this.navigation.history))
 			history.pushState(null, '', target)
 		}
+		next.calendar = this.navigation.calendar
 		this.navigation = next
 		document.title = document.title.replace(/^[^·]+/, `${dashboardPages[next.page].label} `)
 		this.lastFocused = undefined
-		this.root.innerHTML = renderDashboardContent(...this.lastRender, next, this.calendar)
+		this.root.innerHTML = renderDashboardContent(...this.lastRender, next)
 		this.root.querySelector<HTMLElement>('main')?.focus({ preventScroll: true })
 		if (push) window.scrollTo(0, 0)
 		return true
 	}
 
 	showCalendar({ calendarGroup, calendarDate }: DOMStringMap): void {
-		if (calendarGroup !== undefined) this.calendar.group = calendarGroup
-		if (calendarDate) this.calendar.date = calendarDate
+		const calendar = this.navigation.calendar ??= {}
+		if (calendarGroup !== undefined) calendar.group = calendarGroup
+		if (calendarDate) calendar.date = calendarDate
 		this.render(...this.lastRender)
 		this.announce(this.root.querySelector('.calendar-detail')?.textContent ?? '')
 	}

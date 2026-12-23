@@ -259,7 +259,7 @@ function renderTimeOffMonth(month: string, today: string, calendar: Record<strin
 	return `<table class="time-off-calendar" aria-describedby="time-off-key"><caption>${escapeHtml(label)}${counts}</caption><thead><tr>${headers}</tr></thead><tbody>${rows.join('')}</tbody></table>`
 }
 
-type CalendarSelection = { date?: string; group?: string }
+type CalendarSelection = NonNullable<DashboardNavigation['calendar']>
 type CalendarDay = NonNullable<GroupReport['calendar']>[string]
 
 function calendarTarget(day?: CalendarDay): string {
@@ -1072,7 +1072,6 @@ export function renderDashboardContent(
 	refreshing = false,
 	filtersDisabled = false,
 	navigation: DashboardNavigation = { page: 'overview', history: { view: 'calendar' } },
-	calendar: CalendarSelection = {},
 ): string {
 	const { page } = navigation
 	const history = { ...navigation.history, refs: report.filter_refs }
@@ -1108,7 +1107,7 @@ export function renderDashboardContent(
 	} else if (page === 'activity') {
 		content = `${renderActivityDate(report, selection, history)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report)}${renderExecutors(report.executors, report.timezone)}`
 	} else {
-		content = renderGroups(report, page) + renderTimeOff(report, calendar)
+		content = renderGroups(report, page) + renderTimeOff(report, navigation.calendar ?? {})
 	}
 	const links = (Object.keys(dashboardPages) as DashboardPage[]).map((key) => `<a href="${escapeHtml(dashboardUrl(key, selection, history))}" data-focus-key="page:${key}"${page === key ? ' aria-current="page"' : ''}>${dashboardPages[key].label}</a>`).join('')
 	return `<a class="skip-link" href="#main-content">Skip to content</a><header class="masthead"><div><p class="eyebrow">Personal dashboard</p><div class="wordmark"><span class="wordmark-name">Cukup</span><span class="wordmark-tag">${escapeHtml(report.timezone)}</span></div></div><div class="freshness ${partial ? 'freshness-partial' : ''}"><span class="freshness-mark" aria-hidden="true"></span><span>${partial ? '<strong>Partial report.</strong> ' : ''}Authoritative as of <time datetime="${escapeHtml(report.as_of)}">${formatTimestamp(report.as_of, report.timezone)}</time></span><span class="sr-only" role="status" aria-live="polite">${refreshing ? 'Refreshing dashboard' : partial ? 'Dashboard has stale or unavailable panels' : 'Dashboard up to date'}</span></div></header><div class="app-toolbar"><nav class="app-navigation" aria-label="Primary">${links}</nav>${renderTrackSelector(track)}</div><main id="main-content" tabindex="-1"><div class="page-intro"><h1>${dashboardPages[page].label}</h1><p class="guidance">${dashboardPages[page].description}</p></div>${content}</main><footer class="page-footer"><p>Cukup reports Working Time, never prompts or content. Work and Play can overlap; their totals must not be added.</p></footer>`
