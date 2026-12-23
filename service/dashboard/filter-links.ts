@@ -5,9 +5,15 @@ import type { DashboardReport, DashboardSelection } from './report.ts'
 /** Stable across label additions. The browser receives references, never the key. */
 export function filterLinks(key: Uint8Array | string) {
 	const linkKey = createHmac('sha256', key).update('cukup/dashboard/filter-links/v1').digest()
-	const reference = (kind: string, label: string) => createHmac('sha256', linkKey)
+	const reference = (kind: 'project' | 'executor', label: string) => createHmac('sha256', linkKey)
 		.update(`${kind}:${label}`).digest('base64url').slice(0, 22)
+	return linksFrom(reference)
+}
+
+/** Browser-safe. The static demo passes references that its build computed. */
+export function linksFrom(reference: (kind: 'project' | 'executor', label: string) => string) {
 	return {
+		reference,
 		resolve(url: URL, labels: DashboardLabels) {
 			for (const kind of ['project', 'executor'] as const) {
 				const param = `${kind}_ref`
