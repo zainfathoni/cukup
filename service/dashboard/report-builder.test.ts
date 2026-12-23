@@ -135,6 +135,27 @@ test('fresh unassigned activity suspends minimum warnings on All and Work only u
 	}
 })
 
+test('a missing stop blocks the minimum warning for only 15 minutes after the last observation', () => {
+	const { store, events } = fixture()
+	const groups = parseGroups([{ name: 'Studio', projects: ['studio'], track: 'work',
+		periods: [{ start: '2026-08-01', limit: 'minimum', minutes: Array(7).fill(90) }] }], '2026-08-31')
+	const selection = { projects: [], executors: [], range: { preset: 7 as const } }
+	const project = { project: 'studio', source: 'desk', executor: 'desk' }
+	events.splice(0, events.length, ...session({ ...project, index: 1, start: now - 15 * minute }),
+		...session({ ...project, index: 2, start: now - 2 * minute, end: now - minute }))
+	store.liveSignal = () => undefined
+	const report = (at: number) => buildDashboardReport(store, selection, at, groups)
+	const pending = report(now - 1)
+	expect(pending.live?.[0]?.state).toBe('unconfirmed')
+	expect(renderDashboardContent(pending, selection)).not.toContain('Studio is not running')
+	const expired = report(now)
+	expect(expired.live).toEqual([{ project: 'studio', state: 'stopped', observed_at: new Date(now - minute).toISOString() }])
+	expect(renderDashboardContent(expired, selection)).toContain('Studio is not running')
+	store.liveSignal = start_id => ({ start_id, observed_ms: now, state: 'running' })
+	expect(report(now).live?.[0]?.state).toBe('running')
+	expect(report(now).overall).toEqual(expired.overall)
+})
+
 test('presence keeps confirmed stops and uncertain turns separate from counted time', () => {
 	const { store, events } = fixture()
 	store.liveSignal = () => undefined
@@ -152,7 +173,7 @@ test('presence keeps confirmed stops and uncertain turns separate from counted t
 	events.push(...session({ ...project, index: 4, start: now + 5 * minute, receivedOffset: -5 * minute }))
 	expect(report().live).toEqual([{ project: 'studio', state: 'running', observed_at: new Date(now).toISOString() }])
 	events.pop()
-	events.push(...session({ ...project, index: 5, start: friday }))
+	events.push(...session({ ...project, index: 5, start: now - 5 * minute }))
 	expect(report().live?.[0]?.state).toBe('unconfirmed')
 	const threadKey = 'b'.repeat(64)
 	events.at(-1)!.threadKey = threadKey

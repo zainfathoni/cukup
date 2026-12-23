@@ -11,7 +11,7 @@ import {
 	type CivilDate,
 	type Interval,
 } from '../aggregation.ts'
-import { SERVICE_TIMEZONE } from '../config.ts'
+import { CRASH_CAP_MS, SERVICE_TIMEZONE } from '../config.ts'
 import { defaultGroupColor } from '../group-colors.ts'
 import { defaultPlayMinutes, policyOn, projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
 import { allocateDays } from './allocation.ts'
@@ -517,7 +517,9 @@ function liveProjects(history: ReturnType<typeof presenceHistory>, store: Dashbo
 		const signal = stopped ? undefined : store.liveSignal?.(startId)
 		const observed = signal?.observed_ms ?? turn.observed
 		if (observed > now) continue
-		const state = stopped ? 'stopped' : now - observed >= LIVE_TTL_MS ? 'unconfirmed'
+		const age = now - observed
+		const state = stopped || age >= CRASH_CAP_MS ? 'stopped'
+			: age >= LIVE_TTL_MS ? 'unconfirmed'
 			: signal?.state ?? 'running'
 		// A fresh unattributed turn could belong to either track. Do not change its accounting.
 		const unknownTrack = !slug && (state === 'running' || state === 'awaiting-approval')

@@ -101,6 +101,8 @@ test('live uploads are scoped, expire without rebuilding history, and cannot reo
 		expect((await post('live', 'lab', beat)).status).toBe(204)
 		expect(report(now + 149999).live?.[0].state).toBe('running')
 		expect(report(now + 150000).live?.[0].state).toBe('unconfirmed')
+		expect(report(now + 899999).live?.[0].state).toBe('unconfirmed')
+		expect(report(now + 900000).live).toEqual([{ project: 'lab', state: 'stopped', observed_at: new Date(now).toISOString() }])
 		expect(store.events()).toHaveLength(1)
 		expect((await app.fetch(request('/v1/live', { token: 'lab' }))).status).toBe(403)
 		expect((await post('live', 'lab', { signals: [{ ...beat.signals[0], thread_id: 'private' }] })).status).toBe(400)
