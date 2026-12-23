@@ -100,6 +100,7 @@ function scopedId(namespace: string, id: string) {
 
 export class ServiceStore {
 	readonly #database: Database
+	readonly liveHistorySince = Date.now()
 	readonly #signals = new Map<string, LiveSignal>()
 
 	liveSignal(startId: string) {
