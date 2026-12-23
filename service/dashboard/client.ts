@@ -59,7 +59,7 @@ class DomDashboardView implements DashboardView {
 		for (const detail of this.root.querySelectorAll<HTMLDetailsElement>('.live-detail')) {
 			detail.open = expanded.has(detail.querySelector('summary')?.dataset.focusKey)
 		}
-		if (this.lastFocused && (!refreshing || this.lastFocused.startsWith('track:') || this.lastFocused === 'time-off')) {
+		if (this.lastFocused && (!refreshing || this.lastFocused.startsWith('track:') || this.lastFocused.startsWith('time-off:'))) {
 			for (const element of this.root.querySelectorAll<HTMLElement>('[data-focus-key]')) {
 				if (element.dataset.focusKey === this.lastFocused) {
 					element.focus()

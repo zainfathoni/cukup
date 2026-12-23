@@ -280,8 +280,9 @@ function combinedCalendar(groups: GroupReport[], months: string[], today: string
 	function badge(group: GroupReport, mark?: CalendarDay['mark']) {
 		const index = groups.indexOf(group)
 		const initial = initials[index]!
-		const code = /\p{L}/u.test(initial) && initials.indexOf(initial) === initials.lastIndexOf(initial) ? initial : String(index + 1)
-		const suffix = mark === 'Half' ? '½' : mark === 'Custom' ? '*' : ''
+		const uniqueLetter = /\p{L}/u.test(initial) && initials.indexOf(initial) === initials.lastIndexOf(initial)
+		const code = uniqueLetter ? initial : String(index + 1)
+		const suffix = mark === 'Half' ? (uniqueLetter ? '½' : '·½') : mark === 'Custom' ? '*' : ''
 		return `<span aria-hidden="true" class="calendar-badge color-${group.color ?? 'sky'}${mark === 'Rest' ? ' rest' : ''}">${escapeHtml(code)}${suffix}</span>`
 	}
 	const filters = [undefined, ...groups].map(group => {
@@ -303,7 +304,7 @@ function combinedCalendar(groups: GroupReport[], months: string[], today: string
 		<div class="calendar-filters" role="group" aria-label="Calendar group">${filters}</div>
 		<div class="calendar-tabs" role="group" aria-label="Month">${tabs}</div>
 		<div class="time-off-months">${tables}</div>
-		<p id="time-off-key"><span><b class="calendar-badge color-gold"></b> Full day off</span><span><b class="calendar-badge color-gold rest"></b> Rest day</span><span>½ Half target</span><span>* Custom target</span><span><b>Today</b> ${formatCivilDay(today)}</span></p>
+		<p id="time-off-key"><span><b class="calendar-badge color-gold"></b> Filled, no symbol: full day off</span><span><b class="calendar-badge color-gold rest"></b> Rest day</span><span>½ Half target</span><span>* Custom target</span><span><b>Today</b> ${formatCivilDay(today)}</span></p>
 		<div class="calendar-detail"><strong>${formatCivilDay(selected)}</strong> <div>${details}</div></div>
 	</section>`
 }

@@ -34,7 +34,7 @@ For a local preview with the same data and handler, run `bun run service/dashboa
 
 ## How are the app pages split?
 
-With [project groups](self-hosting.md#project-groups), the owner can open **Edit groups** at `/app/groups`. Overview shows current policies. History includes archived commitments for the selected dates. Schedule shows commitments for the current week. The public demo has no editor.
+With [project groups](self-hosting.md#project-groups), the owner can open **Edit groups** at `/app/groups`. Overview shows current policies. History includes archived commitments for the selected dates. Schedule shows the current week and a calendar for this month in Jakarta and the next two months. Select a date to compare group targets or select a group to see only its schedule. The public demo has no editor.
 
 History links use a group number instead of its name. Select one group to compare its recorded time with its dated commitments. Each shared minute counts once. The chart for all groups splits shared minutes equally for display only. If the total includes work outside its schedule or combines separate minimum targets, Cukup shows the recorded time without a combined verdict.
 

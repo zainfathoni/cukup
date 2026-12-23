@@ -36,6 +36,7 @@ test('Schedule keeps the weekly cards and shows three Jakarta months of group ex
 	expect(html).toContain('Lab &amp; Co: Half · Minimum 2h 30m. Library: Full day off')
 	expect(html).toContain('Lab &amp; Co: Rest day')
 	expect(html).toContain('Lab &amp; Co: Custom · Minimum 4h')
+	expect(html).toContain('>1·½</span>')
 	expect(html).toContain('color-teal">2</span>')
 	expect(html).not.toContain('Game')
 	const filtered = render('2027-01-02', 'Library').split('class="calendar-detail"')[1]!
