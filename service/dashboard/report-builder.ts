@@ -496,6 +496,7 @@ function sessionHistory(events: readonly AttributedStoredWorkEvent[]) {
 	}))
 }
 
+// Counting exclusions and grace periods do not affect presence.
 // A later turn on the same linked thread and source supersedes a missing stop.
 // Contributors have no thread links.
 function presenceHistory(events: readonly AttributedStoredWorkEvent[]) {

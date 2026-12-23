@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { hashBearerToken } from './auth.ts'
 import { MAX_CLOCK_SKEW_MS } from './config.ts'
+import { buildDashboardReport } from './dashboard/report-builder.ts'
 import { ServiceStore } from './store.ts'
 import type { Principal, WorkEvent } from './types.ts'
 
@@ -377,6 +378,25 @@ describe('append-only ingestion', () => {
 			expect.objectContaining({ eventId: original.eventId, sessionId: original.sessionId }),
 		])
 		store.close()
+	})
+
+	test('reopening the store protects a running turn whose heartbeat was in memory', () => {
+		const path = databasePath()
+		const store = new ServiceStore(path)
+		const at = Date.now()
+		const start = workEvent({ occurredAtMs: at - 20 * 60_000 })
+		const principal = { kind: 'oidc' } as const
+		try {
+			store.ingest(principal, start, start.occurredAtMs)
+			store.observe(principal, [{ start_id: start.eventId, state: 'running', observed_ms: at }], at)
+			expect(store.liveSignal(start.eventId)?.state).toBe('running')
+		} finally { store.close() }
+
+		const reopened = new ServiceStore(path)
+		try {
+			const report = buildDashboardReport(reopened, { projects: [], executors: [], range: { preset: 7 } }, Date.now())
+			expect(report.live?.[0]?.state).toBe('unconfirmed')
+		} finally { reopened.close() }
 	})
 
 	test('preserves mixed v1/v2 rows and includes schema and slug in exact replay', () => {
