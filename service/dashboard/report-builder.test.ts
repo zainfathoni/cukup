@@ -36,13 +36,38 @@ test('Schedule keeps the weekly cards and shows three Jakarta months of group ex
 	expect(html).toContain('Lab &amp; Co: Half · Minimum 2h 30m. Library: Full day off')
 	expect(html).toContain('Lab &amp; Co: Rest day')
 	expect(html).toContain('Lab &amp; Co: Custom · Minimum 4h')
-	expect(html).toContain('>1·½</span>')
-	expect(html).toContain('color-teal">2</span>')
+	expect(html).toContain('>La½</span>')
+	expect(html).toContain('color-teal">Li</span>')
 	expect(html).not.toContain('Game')
 	const filtered = render('2027-01-02', 'Library').split('class="calendar-detail"')[1]!
 	expect(filtered).toContain('Library</strong>: Full day off')
 	expect(filtered).not.toContain('Lab &amp; Co')
 	expect(render('2026-11-30', 'Missing')).toBe(html)
+})
+
+test('Agenda combines only consecutive matching exceptions and the grid puts exceptions before rest days', () => {
+	const selection: DashboardSelection = { track: 'work', projects: [], executors: [], range: { preset: 7 } }
+	const rules = parseGroups(['Studio', 'Station', 'Field'].map((name, i) => ({
+		name, track: 'work', projects: [], limit: 'hard', minutes: [120, 120, 120, 120, 120, i === 2 ? 90 : 0, 0],
+		dates: i === 2 ? { '2026-09-03': 0, '2026-09-05': 0, '2026-09-07': 0, '2026-09-08': 0, '2026-09-10': 0 } : { '2026-09-04': 60 },
+	})))
+	const report = buildDashboardReport(fixture().store, selection, Date.parse('2026-09-03T17:00Z'), rules)
+	const render = (group?: string, date?: string) => renderDashboardContent(report, selection, false, false,
+		{ page: 'schedule', history: { view: 'calendar' }, calendar: { date, group } })
+	const html = render()
+	const agenda = html.split('class="calendar-agenda"')[1]!.split('class="time-off-months"')[0]!
+	expect(agenda).not.toContain('2026-09-03')
+	expect(agenda).not.toContain('2026-09-06')
+	expect(agenda).toContain('Sep 7–8')
+	expect(agenda).toContain('Studio: 5, 6, 12, 13, 19, 20, 26, 27')
+	expect(agenda).toContain('time-off:agenda:2026-09-10')
+	expect(agenda.match(/<li>/g)).toHaveLength(4)
+	expect(html).toContain('>1·½</span>')
+	const saturday = html.split('datetime="2026-09-05">5</time>')[1]!.split('</button>')[0]!
+	expect(saturday).toMatch(/>F<.*rest">1<.*\+1.*All off/)
+	expect(render('Studio')).not.toContain('All off')
+	expect(render('Studio')).not.toContain('time-off:agenda:2026-09-05')
+	expect(render(undefined, '2026-10-01')).toContain('No more exceptions this month.')
 })
 
 test('Calendar uses the policy for the selected date, including leap day and stale reports', () => {

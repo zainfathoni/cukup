@@ -36,6 +36,8 @@ For a local preview with the same data and handler, run `bun run service/dashboa
 
 With [project groups](self-hosting.md#project-groups), the owner can open **Edit groups** at `/app/groups`. Overview shows current policies. History includes archived commitments for the selected dates. Schedule shows the current week and a calendar for this month in Jakarta and the next two months. Select a date to compare group targets or select a group to see only its schedule. The public demo has no editor.
 
+On narrow screens, select a month to see upcoming exceptions above the calendar. Consecutive dates with the same group targets and exceptions share one entry. Select a range to see its first date. **All off** means that every group with a schedule on that date has a day off or a regular rest day. A dash indicates that at least one group has no schedule on that date.
+
 History links use a group number instead of its name. Select one group to compare its recorded time with its dated commitments. Each shared minute counts once. The chart for all groups splits shared minutes equally for display only. If the total includes work outside its schedule or combines separate minimum targets, Cukup shows the recorded time without a combined verdict.
 
 Without groups, the private app and public demo use the same four pages:

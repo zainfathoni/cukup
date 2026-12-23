@@ -276,35 +276,59 @@ function combinedCalendar(groups: GroupReport[], months: string[], today: string
 	const selected = selection.date && months.includes(selection.date.slice(0, 7)) ? selection.date : today
 	const active = groups.find(g => g.name === selection.group)
 	const visible = active ? [active] : groups
-	const initials = groups.map(g => Array.from(g.name.toUpperCase())[0]!)
+	const letters = groups.map(g => Array.from(g.name).filter(c => /\p{L}/u.test(c)).slice(0, 2).join('').toLowerCase())
+	const codes = groups.map((_, i) => {
+		const pair = letters[i]!
+		const first = Array.from(pair)[0]
+		if (!first || letters.indexOf(pair) !== letters.lastIndexOf(pair)) return String(i + 1)
+		return first.toUpperCase() + (letters.some((other, j) => i !== j && other.startsWith(first)) ? pair.slice(first.length) : '')
+	})
 	function badge(group: GroupReport, mark?: CalendarDay['mark']) {
-		const index = groups.indexOf(group)
-		const initial = initials[index]!
-		const uniqueLetter = /\p{L}/u.test(initial) && initials.indexOf(initial) === initials.lastIndexOf(initial)
-		const code = uniqueLetter ? initial : String(index + 1)
-		const suffix = mark === 'Half' ? (uniqueLetter ? '½' : '·½') : mark === 'Custom' ? '*' : ''
+		const code = codes[groups.indexOf(group)]!
+		const suffix = mark === 'Half' ? (/^\d/.test(code) ? '·½' : '½') : mark === 'Custom' ? '*' : ''
 		return `<span aria-hidden="true" class="calendar-badge color-${group.color ?? 'sky'}${mark === 'Rest' ? ' rest' : ''}">${escapeHtml(code)}${suffix}</span>`
 	}
 	const filters = [undefined, ...groups].map(group => {
 		const name = escapeHtml(group?.name ?? '')
 		return `<button type="button" data-calendar-group="${name}" data-focus-key="time-off:group:${name}" aria-pressed="${active === group}">${group ? `${badge(group)} ${name}` : 'All groups'}</button>`
 	}).join('')
+	const agenda: { start: string; end: string; summary: string }[] = []
+	const month = selected.slice(0, 7)
+	const rest = visible.flatMap(group => {
+		const dates = Object.entries(group.calendar!).filter(([date, target]) => date >= today && date.startsWith(month) && target.mark === 'Rest')
+		return dates.length ? [`${escapeHtml(group.name)}: ${dates.map(([date]) => Number(date.slice(-2))).join(', ')}`] : []
+	})
+	const priority = { Full: 0, Half: 1, Custom: 2, Rest: 3 }
 	function renderDay(date: string, day: number) {
-		const marked = visible.filter(g => g.calendar![date]?.mark)
-		const marks = marked.slice(0, 2).map(g => badge(g, g.calendar![date]!.mark)).join('')
+		const entries = visible.map(group => ({ group, target: group.calendar![date] }))
+		const scheduled = entries.flatMap(({ target }) => target ? [target] : [])
+		const marked = entries.flatMap(({ group, target }) => target?.mark ? [{ group, mark: target.mark }] : [])
+			.sort((a, b) => priority[a.mark] - priority[b.mark])
+		const allOff = visible.length > 1 && scheduled.length > 0 && scheduled.every(({ mark }) => mark === 'Full' || mark === 'Rest')
+		const marks = marked.slice(0, 2).map(({ group, mark }) => badge(group, mark)).join('')
 		const overflow = marked.length > 2 ? `+${marked.length - 2}` : ''
-		const label = [formatCivilDay(date), ...marked.map(g => `${g.name}: ${calendarTarget(g.calendar![date])}`)].join('. ')
-		return `<button type="button" data-calendar-date="${date}" data-focus-key="time-off:${date}" aria-label="${escapeHtml(label)}" aria-pressed="${date === selected}"${date === today ? ' aria-current="date"' : ''}><time datetime="${date}">${day}</time><span class="calendar-marks">${marks}${overflow}</span></button>`
+		const gap = scheduled.length < visible.length ? '–' : ''
+		const labels = entries.map(({ group, target }) => `${group.name}: ${calendarTarget(target)}`)
+		const label = [formatCivilDay(date), ...labels].join('. ')
+		if (date >= today && date.startsWith(month) && marked.some(({ mark }) => mark !== 'Rest')) {
+			const summary = (allOff ? '<strong>All off</strong>' : '') + labels.map(text => `<span>${escapeHtml(text)}</span>`).join(' ')
+			const previous = agenda.at(-1)
+			if (previous?.summary === summary && Number(previous.end.slice(-2)) + 1 === day) previous.end = date
+			else agenda.push({ start: date, end: date, summary })
+		}
+		return `<button type="button" data-calendar-date="${date}" data-focus-key="time-off:${date}" aria-label="${escapeHtml(label)}" aria-pressed="${date === selected}"${date === today ? ' aria-current="date"' : ''}><time datetime="${date}">${day}</time><span class="calendar-marks">${marks}${overflow}${gap}</span>${allOff ? '<span class="all-off">All off</span>' : ''}</button>`
 	}
 	const tabs = months.map(month => `<button type="button" data-calendar-date="${month === today.slice(0, 7) ? today : `${month}-01`}" data-focus-key="time-off:month:${month}" aria-pressed="${selected.startsWith(month)}">${formatCivilMonth(`${month}-01`)}</button>`).join('')
 	const tables = months.map(month => `<div class="calendar-month${selected.startsWith(month) ? ' active' : ''}">${renderTimeOffMonth(month, today, renderDay)}</div>`).join('')
+	const upcoming = agenda.map(({ start, end, summary }) => `<li><button type="button" data-calendar-date="${start}" data-focus-key="time-off:agenda:${start}" aria-pressed="${start <= selected && selected <= end}">${formatCivilDate(start)}${start === end ? '' : `–${Number(end.slice(-2))}`}</button><div>${summary}</div></li>`).join('')
 	const details = visible.map(g => `<span>${badge(g)} <strong>${escapeHtml(g.name)}</strong>: ${calendarTarget(g.calendar![selected])}</span>`).join(' ')
 	return `<section id="time-off" class="time-off-panel combined-calendar" aria-labelledby="schedule-title">
 		<div class="section-heading"><h2 id="schedule-title">Days off</h2><span class="muted">${escapeHtml(timezone)}</span></div>
-		<div class="calendar-filters" role="group" aria-label="Calendar group">${filters}</div>
 		<div class="calendar-tabs" role="group" aria-label="Month">${tabs}</div>
+		<div class="calendar-filters" role="group" aria-label="Calendar group">${filters}</div>
+		<div class="calendar-agenda"><h3>Upcoming exceptions · ${formatCivilMonth(selected)}</h3>${upcoming ? `<ul>${upcoming}</ul>` : '<p>No more exceptions this month.</p>'}${rest.length ? `<p class="muted"><strong>Upcoming rest days</strong><br>${rest.join('<br>')}</p>` : ''}</div>
 		<div class="time-off-months">${tables}</div>
-		<p id="time-off-key"><span><b class="calendar-badge color-gold"></b> Filled, no symbol: full day off</span><span><b class="calendar-badge color-gold rest"></b> Rest day</span><span>½ Half target</span><span>* Custom target</span><span><b>Today</b> ${formatCivilDay(today)}</span></p>
+		<p id="time-off-key"><span><b class="calendar-badge color-neutral"></b> Filled, no symbol: full day off</span><span><b class="calendar-badge color-neutral rest"></b> Rest day</span><span>½ Half target</span><span>* Custom target</span><span>– Missing schedule</span><span><b>Today</b> ${formatCivilDay(today)}</span></p>
 		<div class="calendar-detail"><strong>${formatCivilDay(selected)}</strong> <div>${details}</div></div>
 	</section>`
 }
@@ -1108,7 +1132,9 @@ export function renderDashboardContent(
 	} else if (page === 'activity') {
 		content = `${renderActivityDate(report, selection, history)}${renderFilters(report, selection, refreshing, filtersDisabled)}${renderTimeline(report)}${renderExecutors(report.executors, report.timezone)}`
 	} else {
-		content = renderGroups(report, page) + renderTimeOff(report, navigation.calendar ?? {})
+		const calendar = renderTimeOff(report, navigation.calendar ?? {})
+		const shortcut = report.groups && calendar ? '<a href="#time-off">Jump to days off</a>' : ''
+		content = shortcut + renderGroups(report, page) + calendar
 	}
 	const links = (Object.keys(dashboardPages) as DashboardPage[]).map((key) => `<a href="${escapeHtml(dashboardUrl(key, selection, history))}" data-focus-key="page:${key}"${page === key ? ' aria-current="page"' : ''}>${dashboardPages[key].label}</a>`).join('')
 	return `<a class="skip-link" href="#main-content">Skip to content</a><header class="masthead"><div><p class="eyebrow">Personal dashboard</p><div class="wordmark"><span class="wordmark-name">Cukup</span><span class="wordmark-tag">${escapeHtml(report.timezone)}</span></div></div><div class="freshness ${partial ? 'freshness-partial' : ''}"><span class="freshness-mark" aria-hidden="true"></span><span>${partial ? '<strong>Partial report.</strong> ' : ''}Authoritative as of <time datetime="${escapeHtml(report.as_of)}">${formatTimestamp(report.as_of, report.timezone)}</time></span><span class="sr-only" role="status" aria-live="polite">${refreshing ? 'Refreshing dashboard' : partial ? 'Dashboard has stale or unavailable panels' : 'Dashboard up to date'}</span></div></header><div class="app-toolbar"><nav class="app-navigation" aria-label="Primary">${links}</nav>${renderTrackSelector(track)}</div><main id="main-content" tabindex="-1"><div class="page-intro"><h1>${dashboardPages[page].label}</h1><p class="guidance">${dashboardPages[page].description}</p></div>${content}</main><footer class="page-footer"><p>Cukup reports Working Time, never prompts or content. Work and Play can overlap; their totals must not be added.</p></footer>`

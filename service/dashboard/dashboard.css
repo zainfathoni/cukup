@@ -622,7 +622,29 @@ section {
 	overflow-wrap: anywhere;
 }
 :is(.calendar-tabs, .calendar-filters) button[aria-pressed=true] { background: var(--ink); color: var(--card); }
-.calendar-tabs { display: none; }
+.calendar-tabs, .calendar-agenda { display: none; }
+.calendar-agenda { font-size: .875rem; overflow-wrap: anywhere; }
+.calendar-agenda ul { padding: 0; margin-bottom: .5rem; }
+.calendar-agenda li {
+	display: grid;
+	grid-template-columns: 5rem 1fr;
+	gap: .6rem;
+	align-items: baseline;
+	padding-block: .35rem;
+	border-top: 1px solid var(--empty);
+}
+.calendar-agenda li span { display: block; }
+.calendar-agenda button {
+	background: var(--paper);
+	box-shadow: none;
+	border: 1px solid var(--empty);
+	padding: .35rem .1rem;
+	font-size: .8rem;
+}
+.calendar-agenda button[aria-pressed=true] { background: var(--ink); color: var(--card); }
+.calendar-agenda button:hover { border-color: var(--ink); }
+.calendar-agenda .muted { font-size: .8rem; }
+.all-off { font-size: .65rem; color: var(--ink); }
 .calendar-tabs button { flex: 1; }
 .calendar-month td { padding: 0; }
 .calendar-month td button {
@@ -643,8 +665,8 @@ section {
 .calendar-month td button:focus-visible { outline-offset: -3px; }
 .calendar-month td button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--ink); }
 .calendar-month [aria-current=date] time, .combined-calendar #time-off-key b:not(.calendar-badge) {
-	background: var(--sun);
-	color: var(--on-sun);
+	box-shadow: inset 0 0 0 1.5px currentColor;
+	color: var(--accent);
 	padding-inline: .25rem;
 	border-radius: .25rem;
 }
@@ -678,7 +700,7 @@ section {
 .calendar-detail { border-top: 1px solid var(--empty); padding-top: .75rem; overflow-wrap: anywhere; }
 .calendar-detail div { margin-bottom: 0; }
 @container schedule (max-width: 58rem) {
-	.combined-calendar .time-off-months { display: block; }
+	.combined-calendar .time-off-months, .calendar-agenda { display: block; }
 	.calendar-month:not(.active) { display: none; }
 	.calendar-tabs { display: flex; }
 	.calendar-filters, .calendar-tabs { gap: .4rem; }
