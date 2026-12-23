@@ -17,3 +17,8 @@
 	color: inherit;
 	font-weight: 600;
 }
+
+/* Set by demo-pending.js only when the URL has a query, and removed by demo-client.ts. */
+.demo-pending #dashboard-app {
+	visibility: hidden;
+}

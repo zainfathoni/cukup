@@ -14,23 +14,34 @@ Deploy the service before releasing the [plugins](../plugin/live.ts). Older plug
 
 ## How does the public demo stay separate?
 
-The public demo runs at [demo.cukup.dev](https://demo.cukup.dev/). It uses a separate Netlify site, `cukup-demo` (`e44deccb-c80b-48ef-b35f-93ad76174790`), in the `zainfathoni` team. The Netlify address, `cukup-demo.netlify.app`, also serves the demo.
-
-Cloudflare hosts the DNS records. The DNS-only CNAME `demo.cukup.dev` points to `cukup-demo.netlify.app`; the TXT record at `subdomain-owner-verification.cukup.dev` verifies ownership for Netlify. Netlify serves a Let's Encrypt certificate for `demo.cukup.dev` and redirects HTTP to HTTPS. These records do not change the private dashboard or API routing.
+The public demo runs at [demo.cukup.dev](https://demo.cukup.dev/). It is a static site: Cloudflare serves files, and no server code runs. The Cloudflare Worker `cukup-demo` holds only static assets. The demo does not change the private dashboard or API routing.
 
 The demo uses the real dashboard renderer, report builder, and controls with invented data. It starts on Work with 30 days selected. Its frozen date is August 31, 2026, at 23:00 Asia/Jakarta. The notice links to Atlas, which had an eight-hour weekday target through August 16, with half-days and days off. Stripes show when both Atlas projects were active. Each minute counts once. Studio's six-hour weekday limit starts on August 17 and does not affect Atlas.
 
-The demo has no database, account credentials, OAuth routes, or ingestion routes. Its read-only report endpoint accepts selections, not event writes. No environment variables are required. Do not give this site production secrets or connect it to the private service.
+The browser builds each report. The build writes one page for each path in [How are the app pages split?](#how-are-the-app-pages-split), with 30 days of Work. If the URL has a query, [demo-client.ts](../service/dashboard/demo-client.ts) builds the requested report from the same data. It sends no requests for reports. A link with an invalid query shows an error instead of default data. The demo has no database, account credentials, OAuth routes, report endpoint, or ingestion routes. Do not connect it to the private service.
 
-The demo keeps crawler traffic cheap. Its data and clock are frozen, so each GET page depends only on its URL. The function marks successful GET responses as cacheable in the Netlify durable cache until the next deploy. Repeated requests then skip the function. `robots.txt`, the stylesheet, the script, and the favicon are static files. Every response has `X-Robots-Tag: noindex, nofollow`. `robots.txt` blocks GPTBot from the whole site and other crawlers from `/app` and `/dashboard/`. The function returns `403` to GPTBot, which once requested about 143,000 filter combinations a day.
+Static files keep crawler traffic free. Cloudflare does not charge for or limit [requests to static assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/). Do not add a Worker script or turn on Workers Cache: both make requests count toward the plan limits. In December 2026, GPTBot requested about 143,000 filter combinations a day, which is more than the 100,000 daily requests of the free Workers plan.
 
-Run `bun run build:demo` to generate `dist/demo/`. Deploy only that directory to the existing Netlify site, with `public/` as the publish directory and `functions/` as the functions directory. The generated `netlify.toml` contains these settings. The site has no Netlify Git connection. The [demo workflow](../.github/workflows/deploy-demo.yml) deploys it instead.
+Every response has `X-Robots-Tag: noindex, nofollow`. `robots.txt` blocks GPTBot from the whole site and other crawlers from `/app`. The AI crawler block for `cukup.dev` in Cloudflare returns `403` to GPTBot. That block is a Cloudflare setting, not part of this repository.
 
-Run the demo workflow manually from `main` to update the demo. A push to `main` does not deploy the demo. Each production deploy uses 15 Netlify credits, and the `zainfathoni` team has 300 credits each month. The workflow runs the checks, builds `dist/demo/`, deploys it to production with a pinned Netlify CLI, and tests the new deploy. It checks `robots.txt`, the `/app` noindex header, and the GPTBot `403`.
+Run `bun run build:demo` to generate `dist/demo/`. It contains the public files and `wrangler.json`. To test the build in the local Cloudflare runtime, run `npx wrangler dev --config dist/demo/wrangler.json`. Then run `scripts/smoke-demo.sh http://localhost:8787`.
 
-The workflow needs one secret. Create a Netlify personal access token, then add it as `NETLIFY_AUTH_TOKEN` in a GitHub environment named `demo`. Restrict that environment to the `main` branch. Do not give the demo environment production service secrets, and do not use the private-service deployment workflow for the demo.
+Run the [demo workflow](../.github/workflows/deploy-demo.yml) manually from `main` to update the demo. A push to `main` does not deploy the demo. The workflow runs the checks, tests the build locally, deploys it with a pinned Wrangler version, and tests the live demo.
 
-For a local preview with the same data and handler, run `bun run service/dashboard/preview.ts`. The local preview also serves the signed-out page and explainer assets; the public demo does not.
+The workflow needs two secrets in the GitHub environment named `demo`. Restrict that environment to the `main` branch.
+
+- `CLOUDFLARE_API_TOKEN`: a token from the **Edit Cloudflare Workers** template, limited to the account and the `cukup.dev` zone.
+- `CLOUDFLARE_ACCOUNT_ID`: the ID of that account.
+
+Do not give the demo environment production service secrets, and do not use the private-service deployment workflow for the demo.
+
+### How does the demo move from Netlify?
+
+The first workflow run moves the live demo. Wrangler makes `demo.cukup.dev` a custom domain of the Worker and replaces the existing DNS record.
+
+To go back, remove the custom domain from the Worker in Cloudflare. Then add the CNAME record `demo` with the target `cukup-demo.netlify.app`. Keep the Netlify site `cukup-demo` until you accept the new demo. Then disable the site, and delete the `NETLIFY_AUTH_TOKEN` secret and the TXT record at `subdomain-owner-verification.cukup.dev`.
+
+For a local preview with the same data and editable sample groups, run `bun run service/dashboard/preview.ts`. The local preview renders reports on a local server. It also serves the signed-out page and explainer assets; the public demo does not.
 
 ## How are the app pages split?
 
