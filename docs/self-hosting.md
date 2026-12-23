@@ -192,4 +192,4 @@ Use **New period** for a new schedule. To correct an existing schedule or its ex
 
 Enter one limit in whole minutes (0 to 1440) for each day, Monday through Sunday. Zero means a day off. An entry in `dates` replaces that day's limit in Jakarta time. Omit `limit`, `minutes`, and `dates` together for a group without a limit.
 
-Overview and Amp status compare each group's time with its daily limit and the sum of this week's limits. A hard limit gives a firm warning. A soft limit gives a reminder. Neither stops the count. Schedule shows the current week. Tracks have no targets. Use group exceptions for days off. The service rejects changes to the old shared schedule.
+Overview and Amp status compare each group's time with its daily limit and the sum of this week's limits. A hard limit gives a firm warning. A soft limit gives a reminder. Neither stops the count. Schedule shows the current week and a three-month calendar for groups in the selected track. Tracks have no targets. Use group exceptions for days off. The service rejects changes to the old shared schedule.

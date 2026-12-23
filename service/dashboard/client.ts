@@ -47,6 +47,7 @@ class DomDashboardView implements DashboardView {
 		refreshing: boolean,
 		filtersDisabled: boolean,
 	): void {
+		if (report.track !== this.lastRender[0].track) delete this.navigation.calendar
 		this.lastRender = [report, selection, refreshing, filtersDisabled]
 		this.navigation.history.refs = report.filter_refs
 		if (document.activeElement instanceof HTMLElement && this.root.contains(document.activeElement)) {
@@ -58,7 +59,7 @@ class DomDashboardView implements DashboardView {
 		for (const detail of this.root.querySelectorAll<HTMLDetailsElement>('.live-detail')) {
 			detail.open = expanded.has(detail.querySelector('summary')?.dataset.focusKey)
 		}
-		if (this.lastFocused && (!refreshing || this.lastFocused.startsWith('track:') || this.lastFocused === 'time-off')) {
+		if (this.lastFocused && (!refreshing || this.lastFocused.startsWith('track:') || this.lastFocused.startsWith('time-off:'))) {
 			for (const element of this.root.querySelectorAll<HTMLElement>('[data-focus-key]')) {
 				if (element.dataset.focusKey === this.lastFocused) {
 					element.focus()
@@ -82,6 +83,7 @@ class DomDashboardView implements DashboardView {
 			history.replaceState(null, '', dashboardUrl(this.navigation.page, selection, this.navigation.history))
 			history.pushState(null, '', target)
 		}
+		next.calendar = this.navigation.calendar
 		this.navigation = next
 		document.title = document.title.replace(/^[^·]+/, `${dashboardPages[next.page].label} `)
 		this.lastFocused = undefined
@@ -89,6 +91,14 @@ class DomDashboardView implements DashboardView {
 		this.root.querySelector<HTMLElement>('main')?.focus({ preventScroll: true })
 		if (push) window.scrollTo(0, 0)
 		return true
+	}
+
+	showCalendar({ calendarGroup, calendarDate }: DOMStringMap): void {
+		const calendar = this.navigation.calendar ??= {}
+		if (calendarGroup !== undefined) calendar.group = calendarGroup
+		if (calendarDate) calendar.date = calendarDate
+		this.render(...this.lastRender)
+		this.announce(this.root.querySelector('.calendar-detail')?.textContent ?? '')
 	}
 
 	showHistory(view: HistorySelection['view'], week = this.navigation.history.week): void {
@@ -181,6 +191,7 @@ export function startDashboard(
 		}
 		const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null
 		if (!button) return
+		if (button.dataset.calendarDate || button.dataset.calendarGroup !== undefined) view.showCalendar(button.dataset)
 		if (button.dataset.groupProjects) {
 			void controller.setFilter('projects', JSON.parse(button.dataset.groupProjects), button.ariaPressed !== 'true')
 		}
