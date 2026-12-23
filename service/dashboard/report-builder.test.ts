@@ -156,6 +156,22 @@ test('a missing stop blocks the minimum warning for only 15 minutes after the la
 	expect(report(now).overall).toEqual(expired.overall)
 })
 
+test('a restart delays inferred stops without refreshing old observations or hiding active turns', () => {
+	const { store, events } = fixture()
+	const project = { project: 'studio', source: 'desk', executor: 'desk' }
+	const start = now - 60 * minute
+	events.splice(0, events.length, ...session({ ...project, index: 1, start }))
+	const restarted = { ...store, liveHistorySince: now, liveSignal: () => undefined }
+	const status = (at: number) => buildDashboardReport(restarted,
+		{ projects: [], executors: [], range: { preset: 7 } }, at).live?.[0]
+	expect(status(now + 15 * minute - 1)).toEqual({ project: 'studio', state: 'unconfirmed', observed_at: new Date(start).toISOString() })
+	expect(status(now + 15 * minute)?.state).toBe('stopped')
+	events.push(...session({ ...project, index: 2, start: now + 14 * minute }))
+	expect(status(now + 15 * minute)?.state).toBe('running')
+	expect(status(now + 28 * minute)?.state).toBe('unconfirmed')
+	expect(status(now + 29 * minute)?.state).toBe('stopped')
+})
+
 test('presence keeps confirmed stops and uncertain turns separate from counted time', () => {
 	const { store, events } = fixture()
 	store.liveSignal = () => undefined

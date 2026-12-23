@@ -6,11 +6,11 @@ The single-owner dashboard is deployed at `cukup.dev`. Ingestion stays at `api.c
 
 The overview and the read-only phone report use the same [project status](../service/dashboard/report.ts). Live now helps you see if a project needs attention before you reach its daily minimum. A thread can run even if you exclude its time from the quota.
 
-If a turn has no stop event, the [service](../service/dashboard/report-builder.ts) shows **Unconfirmed** 2 minutes and 30 seconds after the last start or heartbeat. At 15 minutes, it treats the turn as **Not running**. A new heartbeat can show that the turn is active again. A stop event ends the turn immediately.
+**Unconfirmed** means Cukup has no recent update and received no stop. The [service](../service/dashboard/report-builder.ts) can infer **Not running** after a [timeout](../service/types.ts). A restart clears heartbeat history, so old turns can temporarily return to **Unconfirmed**. The time shown is the last observation, not the restart time.
 
-The timeout is an estimate. Check Amp if a machine disconnected or the service restarted. Once all projects in a group show **Not running**, the dashboard can warn you if the group is below its daily minimum. Fresh activity without a project temporarily pauses minimum warnings across tracks. Contributors cannot read reports or send thread identities.
+Check Amp before you act on a minimum warning. A disconnected machine or a thread waiting for approval can stop sending updates. Fresh activity without a project temporarily pauses minimum warnings across tracks. Contributors cannot read reports or send thread identities.
 
-Deploy the service before releasing the [plugins](../plugin/live.ts). Older plugins send starts and stops only, so long turns can show as unconfirmed until you update them. A service rollback disables live updates after the next [capability check](../plugin/sync.ts). Working Time does not depend on these updates.
+Deploy the service before releasing the [plugins](../plugin/live.ts). Older plugins send starts and stops only. Long turns can show **Not running** and trigger a minimum warning while work continues. Update the plugins to receive heartbeats. A service rollback disables live updates after the next [capability check](../plugin/sync.ts). Working Time does not depend on these updates.
 
 ## How does the public demo stay separate?
 

@@ -6,6 +6,7 @@ export type LiveSignal = {
 	state: 'running' | 'awaiting-approval'
 }
 export const LIVE_TTL_MS = 150_000
+export const LIVE_EXPIRY_MS = 15 * 60_000
 export const LIVE_HISTORY_MS = 86_400_000
 
 export type CountingMode = 'normal' | 'no-grace' | 'excluded'
