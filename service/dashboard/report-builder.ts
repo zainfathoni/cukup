@@ -15,7 +15,7 @@ import { SERVICE_TIMEZONE } from '../config.ts'
 import { defaultGroupColor } from '../group-colors.ts'
 import { defaultPlayMinutes, policyOn, projectTrack, type ProjectGroups, type ProjectRules } from '../groups.ts'
 import { allocateDays } from './allocation.ts'
-import { LIVE_TTL_MS, type AttributedStoredWorkEvent, type LiveSignal, type StoredWorkEvent } from '../types.ts'
+import { LIVE_EXPIRY_MS, LIVE_TTL_MS, type AttributedStoredWorkEvent, type LiveSignal, type StoredWorkEvent } from '../types.ts'
 import { liveStates, type LiveProject, maxFilterValues, withPlayAllowance } from './report.ts'
 import type {
 	ActivityInterval,
@@ -36,6 +36,7 @@ import type {
 } from './report.ts'
 
 export type DashboardReportStore = {
+	readonly liveHistorySince?: number
 	liveSignal?(startId: string): LiveSignal | undefined
 	dashboardRevision?(): string
 	events(): StoredWorkEvent[]
@@ -495,8 +496,9 @@ function sessionHistory(events: readonly AttributedStoredWorkEvent[]) {
 	}))
 }
 
-// Count exclusions, grace and crash caps affect totals only. A later turn on the same
-// linked thread and source supersedes a missing stop. Contributors have no thread links.
+// Counting exclusions and grace periods do not affect presence.
+// A later turn on the same linked thread and source supersedes a missing stop.
+// Contributors have no thread links.
 function presenceHistory(events: readonly AttributedStoredWorkEvent[]) {
 	const turns = new Map<string, { sequence: number; startId: string; slug?: string; observed: number; stopped: boolean }>()
 	for (const { start, end } of sessionPairs(events)) {
@@ -517,7 +519,11 @@ function liveProjects(history: ReturnType<typeof presenceHistory>, store: Dashbo
 		const signal = stopped ? undefined : store.liveSignal?.(startId)
 		const observed = signal?.observed_ms ?? turn.observed
 		if (observed > now) continue
-		const state = stopped ? 'stopped' : now - observed >= LIVE_TTL_MS ? 'unconfirmed'
+		const age = now - observed
+		// A restart loses heartbeats. Require a full window of silence before inferring a stop.
+		const silentSince = signal ? observed : Math.max(observed, store.liveHistorySince ?? observed)
+		const state = stopped || now - silentSince >= LIVE_EXPIRY_MS ? 'stopped'
+			: age >= LIVE_TTL_MS ? 'unconfirmed'
 			: signal?.state ?? 'running'
 		// A fresh unattributed turn could belong to either track. Do not change its accounting.
 		const unknownTrack = !slug && (state === 'running' || state === 'awaiting-approval')
