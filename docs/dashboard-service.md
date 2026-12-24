@@ -98,7 +98,9 @@ Use `POST /mobile/live-activity` with the same headers as `/mobile/report`. Both
 - Register with `{"action":"register","activity_id":"A","token":"abcd","track":"work","environment":"production"}`. Send the complete lowercase hex token. Use `work`, `play`, or `all`. Send new tokens in order with the same ID. Rotation does not extend the eight-hour limit.
 - End locally and send `{"action":"end","activity_id":"A"}`. Use a new ID for the next activity. Disconnecting the phone removes its registrations.
 
-The service sends only `running`, `waiting`, `unconfirmed`, and `updated` (Unix seconds) in `content-state`. It uses the same project states as Live now. After 150 seconds without a signal, the project becomes unconfirmed. After 15 minutes of silence, it stops. When all projects stop, the service sends an `end` event with zero counts.
+The service sends `running`, `waiting`, `unconfirmed`, and `updated` (Unix seconds) in `content-state`. It uses the same project states as Live now. After 150 seconds without a signal, the project becomes unconfirmed. After 15 minutes of silence, it stops. When all projects stop, the service sends an `end` event with zero counts.
+
+Optional `progress` contains up to two entries like `{"minutes":75,"target":480,"kind":"goal","shared":false}`. Only running projects and projects that await approval qualify. Each needs recorded time today and a positive daily target. Work minimums come first, then projects with more minutes. The target is the group minimum (`goal`), hard or soft limit (`limit`), or upper end of a `range`. `shared` means several projects use the same target. Pushes contain no names, IDs, or track.
 
 ## How do I test the Swift report decoder?
 

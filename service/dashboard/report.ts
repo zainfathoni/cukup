@@ -171,6 +171,7 @@ export type LiveProject = {
 }
 
 export type DashboardReport = {
+	today_projects?: DayBreakdown[]
 	live?: LiveProject[] | null
 	read_only?: boolean
 	groups?: Panel<GroupReport[]>
