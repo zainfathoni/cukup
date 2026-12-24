@@ -35,11 +35,7 @@ The workflow needs two secrets in the GitHub environment named `demo`. Restrict 
 
 Do not give the demo environment production service secrets, and do not use the private-service deployment workflow for the demo.
 
-### How does the demo move from Netlify?
-
-The first workflow run moves the live demo. Wrangler makes `demo.cukup.dev` a custom domain of the Worker and replaces the existing DNS record.
-
-To go back, remove the custom domain from the Worker in Cloudflare. Then add the CNAME record `demo` with the target `cukup-demo.netlify.app`. Keep the Netlify site `cukup-demo` until you accept the new demo. Then disable the site, and delete the `NETLIFY_AUTH_TOKEN` secret and the TXT record at `subdomain-owner-verification.cukup.dev`.
+`demo.cukup.dev` is a custom domain of the Worker, and Cloudflare manages its DNS record. If you create a `demo` record yourself, the deploy fails with error `100117`, because Wrangler does not replace it. Delete that record, then run the workflow again. The demo is offline until that run finishes.
 
 For a local preview with the same data and editable sample groups, run `bun run service/dashboard/preview.ts`. The local preview renders reports on a local server. It also serves the signed-out page and explainer assets; the public demo does not.
 
