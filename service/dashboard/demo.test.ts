@@ -189,6 +189,8 @@ describe('demo handler for the local preview', () => {
 		expect(ready(filtered.trend).days).toHaveLength(5)
 		expect(ready(filtered.trend).series.map((series) => series.kind)).toEqual(['overall', 'project', 'executor', 'combined'])
 		expect(ready(filtered.timeline).minutes).toBeLessThan(ready(unfiltered.timeline).minutes)
+		expect(filtered.today_projects).toEqual(unfiltered.today_projects)
+		expect(filtered.today_projects).toContainEqual({ label: 'lantern-garden', minutes: 240 })
 		expect(filtered.overall).toEqual(unfiltered.overall)
 		expect(ready(filtered.trend).days).toEqual(ready(unfiltered.trend).days)
 	})
