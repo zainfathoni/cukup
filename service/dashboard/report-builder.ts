@@ -532,7 +532,7 @@ function presenceHistory(events: readonly AttributedStoredWorkEvent[]) {
 	return [...turns.values()]
 }
 
-function liveProjects(history: ReturnType<typeof presenceHistory>, store: DashboardReportStore,
+export function liveProjects(history: ReturnType<typeof presenceHistory>, store: DashboardReportStore,
 	now: number, track: Track, rules?: ProjectRules): LiveProject[] {
 	const projects = new Map<string, LiveProject>()
 	for (const turn of history) {

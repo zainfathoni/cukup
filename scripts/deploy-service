@@ -557,7 +557,9 @@ rollback_if_needed() {
 		else
 			# Kamal recreates the prior release using the supplied environment.
 			(
-				export CUKUP_OIDC_CONTRIBUTORS="${prior_ids_entry#CUKUP_OIDC_CONTRIBUTORS=}"
+				for name in "${optional_settings[@]}"; do
+					export "$name=${prior_settings[$name]#*=}"
+				done
 				if [[ -n "$prior_work_projects_entry" ]]; then
 					export CUKUP_WORK_PROJECTS="${prior_work_projects_entry#CUKUP_WORK_PROJECTS=}"
 				else
@@ -680,10 +682,16 @@ phase="runtime-configuration"
 verify_runtime_configuration "$prior_container" \
 	CUKUP_API_HOSTNAME CUKUP_DASHBOARD_HOSTNAME CUKUP_OIDC_ALLOWED_USER_ID CUKUP_FLEET_HOSTNAMES \
 	CUKUP_GITHUB_OAUTH_CLIENT_ID CUKUP_GITHUB_OAUTH_CLIENT_SECRET CUKUP_GITHUB_ALLOWED_USER_ID CUKUP_DASHBOARD_SESSION_KEYS
-prior_ids_entry="$(optional_runtime_entry "$prior_container" CUKUP_OIDC_CONTRIBUTORS)"
-expected_ids_entry="${CUKUP_OIDC_CONTRIBUTORS:+CUKUP_OIDC_CONTRIBUTORS=$CUKUP_OIDC_CONTRIBUTORS}"
+optional_settings=(CUKUP_OIDC_CONTRIBUTORS CUKUP_APNS_PRODUCTION CUKUP_APNS_SANDBOX)
+declare -A prior_settings expected_settings
+for name in "${optional_settings[@]}"; do
+	prior_settings[$name]="$(optional_runtime_entry "$prior_container" "$name")"
+	expected_settings[$name]="${!name:+$name=${!name}}"
+	if [[ "$prior_version" == "$candidate" ]]; then
+		[[ "${prior_settings[$name]}" == "${expected_settings[$name]}" ]]
+	fi
+done
 if [[ "$prior_version" == "$candidate" ]]; then
-	[[ "$prior_ids_entry" == "$expected_ids_entry" ]]
 	verify_runtime_configuration "$prior_container" CUKUP_WORK_PROJECTS
 fi
 remote "set -o pipefail; docker inspect '$prior_container' | jq -e --arg source '$CUKUP_DATA_DIRECTORY' '.[0].Mounts | map(select(.Destination == \"/var/lib/cukup\")) | length == 1 and .[0].Type == \"bind\" and .[0].Source == \$source'" >/dev/null
@@ -710,7 +718,7 @@ fi
 
 phase="predeploy-backup"
 # Ignore settings removed from this release only when hashing the prior runtime.
-prior_preserved_runtime_hash="$(runtime_hash "$prior_container" CUKUP_WORK_PROJECTS CUKUP_OIDC_CONTRIBUTORS CUKUP_SIDEVIEW_WEBHOOK)"
+prior_preserved_runtime_hash="$(runtime_hash "$prior_container" CUKUP_WORK_PROJECTS "${optional_settings[@]}" CUKUP_SIDEVIEW_WEBHOOK)"
 [[ "$prior_preserved_runtime_hash" =~ ^[0-9a-f]{64}$ ]]
 prior_work_projects_entry="$(optional_runtime_entry "$prior_container" CUKUP_WORK_PROJECTS)"
 prior_webhook_entry="$(optional_runtime_entry "$prior_container" CUKUP_SIDEVIEW_WEBHOOK)"
@@ -742,9 +750,11 @@ IFS=$'\t' read -r post_container post_name post_image <<< "$post_info"
 [[ "${post_name#/}" == "cukup-service-web-$candidate" ]]
 [[ "$post_image" == "$expected_image:$candidate" ]]
 [[ "$(remote "docker inspect '$post_container' --format '{{.Image}}'")" == "$staged_image_id" ]]
-[[ "$(runtime_hash "$post_container" CUKUP_WORK_PROJECTS CUKUP_OIDC_CONTRIBUTORS)" == "$prior_preserved_runtime_hash" ]]
-post_ids_entry="$(optional_runtime_entry "$post_container" CUKUP_OIDC_CONTRIBUTORS)"
-[[ "$post_ids_entry" == "$expected_ids_entry" ]]
+[[ "$(runtime_hash "$post_container" CUKUP_WORK_PROJECTS "${optional_settings[@]}")" == "$prior_preserved_runtime_hash" ]]
+for name in "${optional_settings[@]}"; do
+	post_entry="$(optional_runtime_entry "$post_container" "$name")"
+	[[ "$post_entry" == "${expected_settings[$name]}" ]]
+done
 verify_runtime_configuration "$post_container" CUKUP_WORK_PROJECTS
 remote "docker container inspect '$prior_container'" >/dev/null
 remote "docker image inspect '$prior_image'" >/dev/null
