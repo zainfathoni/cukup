@@ -2149,6 +2149,13 @@ td {
 .live-lanes ul { margin: 0; padding: 0; }
 .live-lanes li { font: .9rem var(--font-mono); padding-block: .5rem; overflow-wrap: anywhere; }
 .live-lanes li + li { border-top: 1px dashed var(--ink-3); }
+.project-row, .project-progress { display: block; width: 100%; overflow-wrap: anywhere; }
+.project-row + .project-row { margin-top: .75rem; }
+.project-progress { font: .8rem/1.5 var(--font-mono); color: var(--ink-2); }
+.project-progress .goal { height: .75rem; }
+.project-goal { --group-color: var(--complete-fill); }
+.project-limit { --group-color: var(--sun); }
+.status-complete .group-meter .meter-fill { fill: var(--sun); }
 .live-lanes time, .live-panel .section-heading span { font: .8rem var(--font-mono); color: var(--ink-2); }
 .live-warning { justify-content: start; background: var(--warning-bg); color: var(--warning-ink); border-radius: var(--radius-sm); padding: .65rem .9rem; margin-top: .5rem; }
 .live-warning a { margin-left: auto; font-weight: 650; color: inherit; }

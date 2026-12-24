@@ -179,16 +179,23 @@ export function buildDashboardReport(
 	let rules: PeriodRules
 	const periods = () => rules ??= groups ? comparisonRules(groups, sessions(), nowMs) : targets()
 	let labels: DashboardLabels = { projects: [], executors: [] }
+	let todayProjects: DayBreakdown[] | undefined
 	let live: DashboardReport['live'] = store.liveSignal ? null : undefined
 	try {
 		labels = availableDashboardLabelsForWeek(intervals(), selection, nowMs)
 		if (store.liveSignal) live = liveProjects(snapshot?.presence ?? presenceHistory(events()), store, nowMs, track, workProjects)
+		// Overview retains the History filters. A custom range can omit today's project totals.
+		const range = selection.range
+		if (groups && range.preset === 'custom' && (today < range.start_date || today > range.end_date)) {
+			todayProjects = todayProjectMinutes(sessions(), nowMs, track, groups)
+		}
 	} catch {
 		// Label discovery is not allowed to make otherwise independent panels look healthy.
 	}
 	return {
 		schema_version: 1,
 		track,
+		...(todayProjects && { today_projects: todayProjects }),
 		...(live !== undefined && { live }),
 		as_of: asOf,
 		timezone: SERVICE_TIMEZONE,
@@ -556,6 +563,13 @@ export function liveProjects(history: ReturnType<typeof presenceHistory>, store:
 		projects.set(project, { project, state, observed_at: new Date(observed).toISOString() })
 	}
 	return [...projects.values()].sort((a, b) => labelOrder(a.project, b.project))
+}
+
+export function todayProjectMinutes(history: DashboardSnapshot['intervals'], now: number, track: Track = 'all', rules?: ProjectRules) {
+	const start = startOfZonedDay(localDateAt(now, SERVICE_TIMEZONE), SERVICE_TIMEZONE)
+	const today = currentIntervals(clipAttributedIntervals(history, start, now), now, track, rules)
+	const totals = breakdownByDay(today, [{ startMs: start, endMs: now }], i => i.project)
+	return [...totals].map(([label, days]) => ({ label, minutes: days[0]!.minutes }))
 }
 
 function currentIntervals(

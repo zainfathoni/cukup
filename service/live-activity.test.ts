@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { exportPKCS8, generateKeyPair, jwtVerify } from 'jose'
 import { configureApns } from './apns.ts'
+import { parseGroups } from './groups.ts'
 import { activityDispatcher, type SendPush } from './live-activity.ts'
 import { ServiceLogger } from './logger.ts'
 import { ServiceStore } from './store.ts'
@@ -15,22 +16,49 @@ const rules = new Set(['studio'])
 const directory = mkdtempSync(join(tmpdir(), 'cukup-live-'))
 afterEach(() => rmSync(directory, { recursive: true, force: true }))
 
-function fixture() {
+function fixture(now = Math.ceil(Date.now() / 1000) * 1000) {
 	const store = new ServiceStore(join(directory, 'db'))
-	const now = Math.ceil(Date.now() / 1000) * 1000
 	const phone = store.connectPhone(owner, store.issuePhoneCode(owner, now)!, now)!
 	store.changeActivity(owner, phone, registration, now)
-	function start(projectSlug: string) {
+	function start(projectSlug: string, at = now) {
 		const eventId = crypto.randomUUID()
 		store.ingest({ kind: 'oidc' }, {
 			schemaVersion: 2, projectSlug, eventId, sourceInstance: crypto.randomUUID(),
 			sourceSequence: 1, sessionId: crypto.randomUUID(), kind: 'agent.start',
-			occurredAt: new Date(now).toISOString(), occurredAtMs: now,
-		}, now)
+			occurredAt: new Date(at).toISOString(), occurredAtMs: at,
+		}, at)
 		return eventId
 	}
 	return { store, now, phone, start }
 }
+
+test('sends only two anonymous project totals and refreshes them without a count change', async () => {
+	const { store, now, start } = fixture(Date.parse('2026-12-24T00:00:00+07:00'))
+	try {
+		const groups = parseGroups([
+			{ name: 'Shared', track: 'work', projects: ['alpha', 'beta'], limit: 'hard', minutes: Array(7).fill(90) },
+			{ name: 'Studio', track: 'work', projects: ['studio'], periods: [{ start: '2026-12-01', limit: 'minimum', minutes: Array(7).fill(480) }] },
+			{ name: 'Rest', track: 'work', projects: ['rest'], limit: 'soft', minutes: Array(7).fill(60), dates: { '2026-12-24': 0 } },
+		])
+		start('rest')
+		start('beta')
+		start('beta', now + 5000)
+		start('alpha', now + 40_000)
+		const id = start('studio', now + 50_000)
+		store.observe({ kind: 'oidc' }, [{ start_id: id, state: 'awaiting-approval', observed_ms: now + 60_000 }], now + 60_000)
+		const sent: Parameters<SendPush>[1][] = []
+		const tick = activityDispatcher(store, owner, groups, async (_, body) => { sent.push(body); return 'sent' })
+		await tick(now + 90_000)
+		await tick(now + 91_000)
+		await tick(now + 120_000)
+		expect(sent).toHaveLength(2)
+		expect(sent[0]!.aps['content-state']).toEqual({ running: 3, waiting: 1, unconfirmed: 0, updated: now / 1000 + 90,
+			progress: [{ minutes: 0, target: 480, kind: 'goal', shared: false }, { minutes: 1, target: 90, kind: 'limit', shared: true }] })
+		expect(sent[1]!.aps['content-state'].progress?.map(p => p.minutes)).toEqual([1, 2])
+		await tick(now + 220_000)
+		expect(sent.at(-1)!.aps['content-state']).not.toHaveProperty('progress')
+	} finally { store.close() }
+})
 
 test('pushes project counts, follows silent signals and retries a final end without restarting', async () => {
 	const { store, now, start } = fixture()
