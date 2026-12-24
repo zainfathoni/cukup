@@ -982,7 +982,34 @@ function liveBadge(state: LiveProject['state']) {
 	return `<span class="live-state live-${state}">${liveLabels[state]}</span>`
 }
 
-function renderLive(report: DashboardReport, groups: GroupReport[]) {
+function hasWorkMinimum(group: GroupReport) {
+	return group.track === 'work' && group.limit === 'minimum'
+}
+
+function projectBars(report: DashboardReport, groups: GroupReport[]) {
+	const today = zonedCivilDate(report.as_of, report.timezone)
+	const projects = report.today_projects ?? (report.trend.state === 'ready' ? report.trend.data.days.find(day => day.date === today)?.projects : undefined)
+	const minutes = new Map(projects?.map(p => [p.label, p.minutes]))
+	const bars = new Map<string, string>()
+	for (const group of groups) {
+		const goal = group.limit === 'minimum'
+		const range = group.limit === 'range'
+		const target = range ? group.schedule.find(day => day.date === today)?.upper : group.today_limit
+		if (!target || group.archived || (group.projects.length > 1 && !projects)) continue
+		const kind = goal ? 'goal' : range ? 'range' : group.limit === 'soft' ? 'soft limit' : 'hard limit'
+		const label = `${group.projects.length > 1 ? 'shared ' : ''}${kind}`
+		const amount = range ? `${formatMinutes(group.today_limit!)}–${formatMinutes(target)}` : formatMinutes(target)
+		for (const name of group.projects) {
+			const worked = group.projects.length === 1 ? group.today : minutes.get(name) ?? 0
+			const text = `${formatMinutes(worked)} / ${amount} · ${label}`
+			const html = `<span class="project-progress">${text}<progress class="goal ${goal ? 'project-goal' : 'project-limit'}" aria-label="${escapeHtml(name)} today: ${text}" value="${Math.min(worked, target)}" max="${target}"></progress></span>`
+			bars.set(name, html)
+		}
+	}
+	return bars
+}
+
+function renderLive(report: DashboardReport, groups: GroupReport[], bars = projectBars(report, groups)) {
 	const live = report.live!
 	const byProject = new Map(live.map(p => [p.project, p]))
 	const unassigned = byProject.get('Unassigned')?.state
@@ -1001,8 +1028,12 @@ function renderLive(report: DashboardReport, groups: GroupReport[]) {
 		const rows = projects.map((p, i) => `<li>${escapeHtml(group.projects[i]!)} · ${p ? `${liveLabels[p.state]} · ${formatTimestamp(p.observed_at, report.timezone)}` : 'No recent update'}</li>`).join('')
 		return { warn, badge: `<details class="live-detail"><summary data-focus-key="live:${escapeHtml(group.name)}" aria-label="${escapeHtml(group.name)}: ${liveLabels[state]}">${liveBadge(state)}</summary><ul>${rows}</ul></details>` }
 	})
-	const lanes = liveStates.filter(s => s !== 'stopped').map(state => {
+	const priority = new Set(groups.filter(hasWorkMinimum).flatMap(group => group.projects))
+	const first = live.find(p => p.state !== 'stopped' && priority.has(p.project))?.state
+	const states = liveStates.filter(s => s !== 'stopped').sort((a, b) => Number(b === first) - Number(a === first))
+	const lanes = states.map(state => {
 		const matches = live.filter(p => p.state === state)
+			.sort((a, b) => Number(priority.has(b.project)) - Number(priority.has(a.project)))
 		if (!matches.length) return ''
 		const rows = matches.map(p => {
 			const index = groups.findIndex(group => group.projects.includes(p.project))
@@ -1010,7 +1041,7 @@ function renderLive(report: DashboardReport, groups: GroupReport[]) {
 			const project = index < 0 ? name : `<a href="#live-group-${index}">${name}</a>`
 			const seconds = Math.floor((Date.parse(report.as_of) - Date.parse(p.observed_at)) / 1000)
 			const age = seconds < 60 ? `${seconds}s` : formatMinutes(Math.floor(seconds / 60))
-			return `<li><strong>${project}</strong><time datetime="${escapeHtml(p.observed_at)}">${state === 'awaiting-approval' ? 'Asked' : 'Seen'} ${age} ago</time></li>`
+			return `<li><strong>${project}</strong><time datetime="${escapeHtml(p.observed_at)}">${state === 'awaiting-approval' ? 'Asked' : 'Seen'} ${age} ago</time>${bars.get(p.project) ?? ''}</li>`
 		}).join('')
 		return `<div><h3>${liveBadge(state)} ${matches.length}</h3><ul>${rows}</ul>${state === 'unconfirmed' ? '<p class="guidance">No recent update. Work may still be running.</p>' : ''}</div>`
 	}).join('')
@@ -1031,8 +1062,10 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 		if (page === 'history') return group.range || group.periods.some(p => p.start <= group.end_date && (!p.end || p.end >= group.start_date))
 		return page === 'schedule' ? group.schedule.length : group.today_limit !== undefined
 	})
+	if (page === 'overview') groups.sort((a, b) => Number(hasWorkMinimum(b)) - Number(hasWorkMinimum(a)))
+	const bars = page === 'overview' && panel.state === 'ready' ? projectBars(report, groups) : undefined
 	const heading = page === 'schedule' ? 'Group schedules' : 'Project groups'
-	const live = page === 'overview' && panel.state === 'ready' && report.live ? renderLive(report, groups) : undefined
+	const live = page === 'overview' && panel.state === 'ready' && report.live ? renderLive(report, groups, bars) : undefined
 	const row = (label: string, value: string) => `<div><dt>${label}</dt><dd>${value}</dd></div>`
 	const cards = groups.map((group, index) => {
 		const kind = group.archived ? 'Archived' : group.limit === 'minimum' ? 'Minimum' : group.limit === 'range' ? 'Target range' : group.limit === 'hard' ? 'Hard limit' : group.limit === 'soft' ? 'Soft limit' : 'No limit'
@@ -1042,7 +1075,7 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 				if (!limit) return row(label, `${formatMinutes(minutes)} · Off`)
 				const amount = `${formatMinutes(minutes)} of ${formatMinutes(limit)}`
 				const state = minutes >= limit ? '<strong><span aria-hidden="true">✓</span> Target met</strong>' : `${formatMinutes(limit - minutes)} to go`
-				const progress = `<progress class="goal color-${group.color ?? 'sky'}" aria-label="${escapeHtml(`${group.name} · ${label}: ${amount}`)}" value="${Math.min(minutes, limit)}" max="${limit}"></progress>`
+				const progress = `<progress class="goal project-goal" aria-label="${escapeHtml(`${group.name} · ${label}: ${amount}`)}" value="${Math.min(minutes, limit)}" max="${limit}"></progress>`
 				return `<div><dt>${label}</dt><dd>${amount} · ${state}</dd><dd class="group-meter">${progress}</dd></div>`
 			}
 			if (group.limit === 'range') {
@@ -1072,7 +1105,9 @@ function renderGroups(report: DashboardReport, page: DashboardPage): string {
 			}
 			return `<div class="status-${tone}"><dt>${label}</dt><dd>${text}${notice}</dd>${meter ? `<dd class="group-meter">${meter}</dd>` : ''}</div>`
 		}
-		const projects = group.projects.length ? escapeHtml(group.projects.join(', ')) : 'No projects assigned yet'
+		const projects = group.projects.length > 1 && bars?.has(group.projects[0]!)
+			? group.projects.map(name => `<span class="project-row"><strong>${escapeHtml(name)}</strong>${bars.get(name)}</span>`).join('')
+			: group.projects.length ? escapeHtml(group.projects.join(', ')) : 'No projects assigned yet'
 		const showRows = group.projects.length > 0 || page === 'schedule' || (page === 'overview' && group.limit)
 		const rows = !showRows ? ''
 			: page === 'history' ? row(`${escapeHtml(group.start_date)}<span class="group-range">to ${escapeHtml(group.end_date)}</span>`, formatMinutes(group.range))

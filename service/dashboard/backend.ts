@@ -246,7 +246,7 @@ export class DashboardBackend {
 		if (!selection) return json({ error: 'invalid_request' }, 400)
 		const report = buildDashboardReport(this.#store, selection, this.#now(), this.#store.groupSettings?.() ?? this.#workProjects, snapshot)
 		this.#links.attach(report, selection)
-		if (navigation === 'mobile') return json({ ...report, read_only: true })
+		if (navigation === 'mobile') return json({ ...report, today_projects: undefined, read_only: true })
 		if (!navigation) return json(report)
 		const nonce = randomBytes(18).toString('base64url')
 		return html(renderDashboardDocument(report, selection, nonce, navigation), 200, [], nonce)

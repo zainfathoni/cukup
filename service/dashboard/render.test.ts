@@ -13,6 +13,44 @@ const activity: DashboardNavigation = { page: 'activity', history: { view: 'cale
 const schedule: DashboardNavigation = { page: 'schedule', history: { view: 'calendar' } }
 
 describe('dashboard rendering', () => {
+	test('the first live Work minimum leads its status section, even on a day off', () => {
+		const report = mobileFixtures()['overlap-all']!
+		if (report.groups?.state !== 'ready') throw new Error('Missing groups')
+		const goal = report.groups.data[0]!
+		const observed_at = report.as_of
+		report.live = [
+			{ project: 'games', state: 'running', observed_at },
+			{ project: 'other', state: 'awaiting-approval', observed_at },
+			{ project: 'studio', state: 'awaiting-approval', observed_at },
+		]
+		const order = () => [...renderDashboardContent(report, selection).matchAll(/<li><strong>(?:<a [^>]+>)?([^<]+)/g)].map(m => m[1])
+		expect(order()).toEqual(['studio', 'other', 'games'])
+		goal.today_limit = 0
+		expect(order()).toEqual(['studio', 'other', 'games'])
+		report.live[2]!.state = 'unconfirmed'
+		expect(order()).toEqual(['studio', 'games', 'other'])
+		report.live[2]!.state = 'stopped'
+		expect(order()).toEqual(['games', 'other'])
+		report.live[2]!.state = 'awaiting-approval'
+		goal.limit = 'hard'
+		expect(order()).toEqual(['games', 'other', 'studio'])
+	})
+
+	test('puts active minimums first and separates project minutes from a shared limit', () => {
+		const report = mobileFixtures()['overlap-all']!
+		if (report.groups?.state !== 'ready') throw new Error('Missing groups')
+		const [goal, limit] = report.groups.data
+		report.groups.data = [{ ...limit!, projects: ['games', 'other'], today: 12 }, goal!]
+		report.live = ['games', 'studio'].map(project => ({ project, state: 'running', observed_at: report.as_of }))
+		const html = renderDashboardContent(report, selection)
+		expect(html.indexOf('>studio</a>')).toBeLessThan(html.indexOf('>games</a>'))
+		expect(html).toContain('href="#live-group-0">studio</a>')
+		expect(html).toContain('games today: 7m / 5m · shared hard limit" value="5" max="5"')
+		expect(html).toContain('other today: 0m / 5m · shared hard limit')
+		goal!.today_limit = 0
+		expect(renderDashboardContent(report, selection)).not.toContain('studio today:')
+	})
+
 	test('warns only for confirmed stops below each active daily minimum', () => {
 		const report = mobileFixtures()['overlap-all']!
 		if (report.groups?.state !== 'ready') throw new Error('Missing groups')

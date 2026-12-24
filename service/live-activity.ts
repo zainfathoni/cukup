@@ -1,6 +1,6 @@
-import { dashboardSnapshotReader, liveProjects } from './dashboard/report-builder.ts'
+import { dashboardSnapshotReader, liveProjects, todayProjectMinutes } from './dashboard/report-builder.ts'
 import type { LiveProject, Track } from './dashboard/report.ts'
-import type { ProjectRules } from './groups.ts'
+import { jakartaDate, policyOn, type ProjectRules } from './groups.ts'
 import type { ServiceStore } from './store.ts'
 import { LIVE_EXPIRY_MS, LIVE_TTL_MS } from './types.ts'
 
@@ -19,7 +19,24 @@ export function parseActivityRequest(value: unknown): ActivityRequest | undefine
 	return { action, activity_id, token, track, environment }
 }
 
-function payload(projects: LiveProject[], now: number, expires: number) {
+function projectProgress(projects: LiveProject[], rules: ProjectRules, minutes: Map<string, number>, now: number) {
+	if (!('groups' in rules)) return []
+	const date = jakartaDate.format(now)
+	return projects.flatMap(({ project, state }) => {
+		if (state !== 'running' && state !== 'awaiting-approval') return []
+		const group = rules.byProject.get(project)
+		const worked = minutes.get(project)
+		if (!group || worked === undefined) return []
+		const policy = policyOn(group, date)
+		if (!policy) return []
+		const target = policy.upper ?? policy.minutes
+		if (!target) return []
+		const kind = policy.limit === 'minimum' ? 'goal' : policy.limit === 'range' ? 'range' : 'limit'
+		return [{ minutes: worked, target, kind, shared: group.projects.length > 1 }]
+	}).sort((a, b) => Number(b.kind === 'goal') - Number(a.kind === 'goal') || b.minutes - a.minutes).slice(0, 2)
+}
+
+function payload(projects: LiveProject[], now: number, expires: number, progress: ReturnType<typeof projectProgress>) {
 	const timestamp = Math.floor(now / 1000)
 	const counts = { running: 0, waiting: 0, unconfirmed: 0, updated: timestamp }
 	let stale = Math.min(now + LIVE_TTL_MS, expires)
@@ -29,7 +46,7 @@ function payload(projects: LiveProject[], now: number, expires: number) {
 		stale = Math.min(stale, Date.parse(observed_at) + (state === 'unconfirmed' ? LIVE_EXPIRY_MS : LIVE_TTL_MS))
 	}
 	const active = counts.running + counts.waiting + counts.unconfirmed > 0
-	const aps = { timestamp, 'content-state': counts }
+	const aps = { timestamp, 'content-state': { ...counts, ...(progress.length && { progress }) } }
 	return active
 		? { aps: { ...aps, event: 'update', 'stale-date': Math.floor(stale / 1000) } }
 		: { aps: { ...aps, event: 'end', 'dismissal-date': timestamp - 1 } }
@@ -46,12 +63,14 @@ export function activityDispatcher(store: ServiceStore, owner: string, rules: Pr
 		for (const key of previous.keys()) if (!keys.includes(key)) previous.delete(key)
 		if (!activities.length) return
 		const groups = store.groupSettings() ?? rules
-		const history = snapshot().presence!
+		const { presence, intervals } = snapshot()
+		const minutes = new Map('groups' in groups ? todayProjectMinutes(intervals, now).map(p => [p.label, p.minutes]) : [])
 		await Promise.all(activities.map(async (activity, index) => {
-			const projects = activity.ended ? [] : liveProjects(history, store, now, activity.track, groups)
-			const body = payload(projects, now, activity.expires_ms)
+			const projects = activity.ended ? [] : liveProjects(presence!, store, now, activity.track, groups)
+			const progress = projectProgress(projects, groups, minutes, now)
+			const body = payload(projects, now, activity.expires_ms, progress)
 			const { running, waiting, unconfirmed } = body.aps['content-state']
-			const counts = `${running}:${waiting}:${unconfirmed}`
+			const counts = `${running}:${waiting}:${unconfirmed}:${JSON.stringify(progress)}`
 			const key = keys[index]!
 			const last = previous.get(key)
 			const stale = 'stale-date' in body.aps ? body.aps['stale-date'] * 1000 : 0
