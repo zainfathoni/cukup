@@ -3,6 +3,16 @@ name: Deploy public demo
 # See "How does the public demo stay separate?" in docs/dashboard-service.md.
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/deploy-demo.yml
+      - scripts/smoke-demo.sh
+      - service/**
+      - package.json
+      - bun.lock
+      - tsconfig.json
 
 permissions:
   contents: read
