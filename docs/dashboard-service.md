@@ -26,7 +26,7 @@ Every response has `X-Robots-Tag: noindex, nofollow`. `robots.txt` blocks GPTBot
 
 Run `bun run build:demo` to generate `dist/demo/`. It contains the public files and `wrangler.json`. To test the build in the local Cloudflare runtime, run `npx wrangler dev --config dist/demo/wrangler.json`. Then run `scripts/smoke-demo.sh http://localhost:8787`.
 
-Run the [demo workflow](../.github/workflows/deploy-demo.yml) manually from `main` to update the demo. A push to `main` does not deploy the demo. The workflow runs the checks, tests the build locally, deploys it with a pinned Wrangler version, and tests the live demo.
+A push to `main` that changes `service/`, `package.json`, the lockfile, `tsconfig.json`, the smoke test, or the workflow runs the [demo workflow](../.github/workflows/deploy-demo.yml). To deploy again without a change, run the workflow manually from `main`. The workflow runs the checks, tests the build locally, deploys it with a pinned Wrangler version, and tests the live demo.
 
 The workflow needs two secrets in the GitHub environment named `demo`. Restrict that environment to the `main` branch.
 
@@ -35,11 +35,7 @@ The workflow needs two secrets in the GitHub environment named `demo`. Restrict 
 
 Do not give the demo environment production service secrets, and do not use the private-service deployment workflow for the demo.
 
-### How does the demo move from Netlify?
-
-The first workflow run moves the live demo. Wrangler makes `demo.cukup.dev` a custom domain of the Worker and replaces the existing DNS record.
-
-To go back, remove the custom domain from the Worker in Cloudflare. Then add the CNAME record `demo` with the target `cukup-demo.netlify.app`. Keep the Netlify site `cukup-demo` until you accept the new demo. Then disable the site, and delete the `NETLIFY_AUTH_TOKEN` secret and the TXT record at `subdomain-owner-verification.cukup.dev`.
+`demo.cukup.dev` is a custom domain of the Worker, and Cloudflare manages its DNS record. If you create a `demo` record yourself, the deploy fails with error `100117`, because Wrangler does not replace it. Delete that record, then run the workflow again. The demo is offline until that run finishes.
 
 For a local preview with the same data and editable sample groups, run `bun run service/dashboard/preview.ts`. The local preview renders reports on a local server. It also serves the signed-out page and explainer assets; the public demo does not.
 
@@ -81,6 +77,28 @@ If the connection request times out, returns `401`, or the app cannot save the t
 Browser sign-out does not disconnect the phone. To stop access, open **Phone access** and select **Disconnect phone** or **Cancel access**. This stops subsequent reads. It cannot erase reports already on the phone. Clear local data on app sign-out.
 
 The [service store](../service/store.ts) keeps one owner-bound credential hash in a separate SQLite table. Service restarts preserve access. A database restore can restore an old grant. Check phone access after a restore and disconnect any previous phone before resuming service.
+
+### How do I enable Live Activity updates?
+
+TestFlight uses production APNs. In [Apple Developer Keys](https://developer.apple.com/account/resources/authkeys/list), select team `4DWX3LN39N`. Use a production Apple Push Notifications service (APNs) key for `dev.cukup.time`. Prefer a topic-specific key. An App Store Connect upload key cannot send pushes.
+
+Save the `.p8` file securely. From its directory on your Mac, run this command with the original filename. It sends `KEYID:base64-of-p8` directly to the GitHub `production` environment secret. Do not paste the key or its encoded value into a message.
+
+```sh
+key=AuthKey_ABCDEFGHIJ.p8  # Replace with the downloaded APNs filename.
+id=${key#AuthKey_}
+test -s "$key" && { printf '%s:' "${id%.p8}"; openssl base64 -A -in "$key"; } |
+  gh secret set CUKUP_APNS_PRODUCTION --repo zainfathoni/cukup --env production
+```
+
+For Debug, use a sandbox key and `CUKUP_APNS_SANDBOX`. The service reads each secret at deployment. Without the corresponding key, registration returns `503`. Phone reports still work. Keep both secrets out of recovery drills. Backups can contain active push tokens.
+
+Use `POST /mobile/live-activity` with the same headers as `/mobile/report`. Both actions return `200` on success. Neither changes time records.
+
+- Register with `{"action":"register","activity_id":"A","token":"abcd","track":"work","environment":"production"}`. Send the complete lowercase hex token. Use `work`, `play`, or `all`. Send new tokens in order with the same ID. Rotation does not extend the eight-hour limit.
+- End locally and send `{"action":"end","activity_id":"A"}`. Use a new ID for the next activity. Disconnecting the phone removes its registrations.
+
+The service sends only `running`, `waiting`, `unconfirmed`, and `updated` (Unix seconds) in `content-state`. It uses the same project states as Live now. After 150 seconds without a signal, the project becomes unconfirmed. After 15 minutes of silence, it stops. When all projects stop, the service sends an `end` event with zero counts.
 
 ## How do I test the Swift report decoder?
 
