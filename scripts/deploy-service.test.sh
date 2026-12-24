@@ -147,6 +147,7 @@ elif [[ "$1" == redeploy || "$1 $2" == 'app boot' ]]; then
 elif [[ "$1" == rollback ]]; then
 	[[ "$VERSION" == "$TEST_PRIOR" && "$2" == "$TEST_PRIOR" ]]
 	printf '%s' "${CUKUP_OIDC_CONTRIBUTORS:-}" > "$TEST_RUNNING_STATE.rollback-ids"
+	printf '%s' "${CUKUP_APNS_PRODUCTION:-}" > "$TEST_RUNNING_STATE.rollback-apns"
 	if [[ -v CUKUP_WORK_PROJECTS ]]; then
 		printf 'CUKUP_WORK_PROJECTS=%s' "$CUKUP_WORK_PROJECTS" > "$TEST_RUNNING_STATE.rollback-env"
 	else
@@ -219,9 +220,10 @@ case "$command" in
 	*"--arg name 'CUKUP_API_HOSTNAME'"*) printf '%s' "${TEST_RUNNING_API_HOST:-api.example.test}" | sha256sum | cut -d' ' -f1 ;;
 	*"--arg name 'CUKUP_DASHBOARD_HOSTNAME'"*) printf '%s' dashboard.example.test | sha256sum | cut -d' ' -f1 ;;
 	*"--arg name 'CUKUP_SIDEVIEW_WEBHOOK'"*) printf '%s\n' "${TEST_PRIOR_WEBHOOK_ENTRY:-}" ;;
-	*"--arg name 'CUKUP_WORK_PROJECTS'"*|*"--arg name 'CUKUP_OIDC_CONTRIBUTORS'"*|*"--arg ignore "*)
+	*"--arg name 'CUKUP_WORK_PROJECTS'"*|*"--arg name 'CUKUP_OIDC_CONTRIBUTORS'"*|*"--arg name 'CUKUP_APNS_"*|*"--arg ignore "*)
 		environment='["KAMAL_VERSION=fixture","PORT=3000"]'
 		if [[ "$state" == candidate ]]; then
+			apns="${TEST_RUNNING_APNS-${CUKUP_APNS_PRODUCTION:-}}"
 			ids="${TEST_RUNNING_IDS-${CUKUP_OIDC_CONTRIBUTORS:-}}"
 			environment="$(jq -c --arg setting "CUKUP_WORK_PROJECTS=${TEST_RUNNING_WORK_PROJECTS-client-portal,docs}" '. + [$setting]' <<< "$environment")"
 			webhook="${TEST_RUNNING_WEBHOOK:-}"
@@ -230,12 +232,15 @@ case "$command" in
 		else
 			setting="${TEST_PRIOR_WORK_PROJECTS_ENTRY:-}"
 			ids="${TEST_PRIOR_IDS:-}"
+			apns="${TEST_PRIOR_APNS:-}"
+			if [[ "$state" == rolled-back ]]; then apns="$(cat "$TEST_RUNNING_STATE.rollback-apns")"; fi
 			if [[ "$state" == rolled-back ]]; then ids="$(cat "$TEST_RUNNING_STATE.rollback-ids")"; fi
 			if [[ "$state" == rolled-back ]]; then setting="$(cat "$TEST_RUNNING_STATE.rollback-env")"; fi
 			if [[ -n "$setting" ]]; then environment="$(jq -c --arg setting "$setting" '. + [$setting]' <<< "$environment")"; fi
 			webhook="${TEST_PRIOR_WEBHOOK_ENTRY:-}"
 			if [[ -n "$webhook" ]]; then environment="$(jq -c --arg webhook "$webhook" '. + [$webhook]' <<< "$environment")"; fi
 		fi
+		if [[ -n "$apns" ]]; then environment="$(jq -c --arg key "CUKUP_APNS_PRODUCTION=$apns" '. + [$key]' <<< "$environment")"; fi
 		if [[ -n "$ids" ]]; then environment="$(jq -c --arg ids "CUKUP_OIDC_CONTRIBUTORS=$ids" '. + [$ids]' <<< "$environment")"; fi
 		jq -nc --argjson env "$environment" '[{Config:{Env:$env},HostConfig:{Binds:[]}}]' |
 			bash -o pipefail -c "${command#* | }"
@@ -417,6 +422,8 @@ run_operator() {
 		GITHUB_TOKEN=test \
 		CUKUP_OIDC_ALLOWED_USER_ID=test \
 		CUKUP_OIDC_CONTRIBUTORS="${TEST_CONFIG_IDS:-}" \
+		CUKUP_APNS_PRODUCTION="${TEST_CONFIG_APNS:-}" \
+		CUKUP_APNS_SANDBOX='' \
 		CUKUP_FLEET_HOSTNAMES=test \
 		CUKUP_GITHUB_OAUTH_CLIENT_ID=test \
 		CUKUP_GITHUB_OAUTH_CLIENT_SECRET=test \
@@ -538,7 +545,7 @@ for control in TEST_BAD_BASELINE_NAME TEST_BAD_BASELINE_IMAGE TEST_BAD_BASELINE_
 	assert_absent 'systemctl start cukup-backup.service' "$root/ssh.log"
 done
 
-for failure in TEST_DEPLOY_FAIL TEST_POST_RUNTIME_FAILURE TEST_RUNNING_WORK_PROJECTS TEST_RUNNING_IDS TEST_POST_ENV_DRIFT; do
+for failure in TEST_DEPLOY_FAIL TEST_POST_RUNTIME_FAILURE TEST_RUNNING_WORK_PROJECTS TEST_RUNNING_IDS TEST_RUNNING_APNS TEST_POST_ENV_DRIFT; do
 	: > "$root/kamal.log"
 	: > "$root/ssh.log"
 	rm -f "$root/running-state" "$root/running-state.recreated"
@@ -560,7 +567,8 @@ done
 for prior_entry in '' 'CUKUP_WORK_PROJECTS=previous-client'; do
 	: > "$root/kamal.log"
 	rm -f "$root/running-state" "$root/running-state.recreated"
-	if TEST_PRIOR_IDS=old_id:studio TEST_CONFIG_IDS=second:studio,third:lab TEST_PRIOR_WORK_PROJECTS_ENTRY="$prior_entry" TEST_POST_RUNTIME_FAILURE=1 \
+	if TEST_PRIOR_APNS='old:fixture==' TEST_CONFIG_APNS='new:fixture==' \
+		TEST_PRIOR_IDS=old_id:studio TEST_CONFIG_IDS=second:studio,third:lab TEST_PRIOR_WORK_PROJECTS_ENTRY="$prior_entry" TEST_POST_RUNTIME_FAILURE=1 \
 		run_operator "$root/normal-recovery-summary" deploy 2> "$root/normal-recovery-stderr"; then
 		printf 'failed deployment unexpectedly returned success\n' >&2
 		exit 1
@@ -569,6 +577,7 @@ for prior_entry in '' 'CUKUP_WORK_PROJECTS=previous-client'; do
 	grep -Fq "rollback verified: restored $prior" "$root/normal-recovery-stderr"
 	test "$(cat "$root/running-state.rollback-env")" = "$prior_entry"
 	test "$(cat "$root/running-state.rollback-ids")" = old_id:studio
+	test "$(cat "$root/running-state.rollback-apns")" = 'old:fixture=='
 done
 
 : > "$root/kamal.log"
@@ -636,7 +645,7 @@ done
 
 : > "$root/kamal.log"
 reset_remote_host
-TEST_CONFIG_IDS=second:studio,third:lab TEST_TRUST_BASELINE=1 TEST_PULL_FAILURES=1 run_operator "$root/deployed-summary" deploy
+TEST_CONFIG_APNS='new:fixture==' TEST_CONFIG_IDS=second:studio,third:lab TEST_TRUST_BASELINE=1 TEST_PULL_FAILURES=1 run_operator "$root/deployed-summary" deploy
 grep -Fq '`deploy` `success`' "$root/deployed-summary"
 test "$(cat "$root/running-state")" = candidate
 test "$(grep -Fc "$candidate build pull" "$root/kamal.log")" = 2

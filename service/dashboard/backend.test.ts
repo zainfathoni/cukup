@@ -59,6 +59,7 @@ function fixture(options: { dashboard?: boolean; trustTlsProxy?: boolean; explai
 		? undefined
 		: new DashboardBackend({
 				config: configuration(),
+				pushEnvironments: new Set(['sandbox']),
 				store: serviceStore,
 				assets: { css: 'body { color: CanvasText; }', javascript: 'export {}' },
 				explainer: options.explainer,
@@ -128,6 +129,43 @@ function phoneClient(app: ReturnType<typeof createApp>, cookie: string) {
 }
 
 describe('host and authentication boundaries', () => {
+	test('only the paired phone can register, rotate and end its Live Activity', async () => {
+		const { app, store, token, logs } = fixture()
+		try {
+			const { issue, connect, post, owner } = phoneClient(app, await dashboardSession(app))
+			const pair = async () => ((await (await connect(await issue())).json()) as { token: string }).token
+			const phone = await pair()
+			const send = (value: unknown, headers = bearer(phone)) => post('/mobile/live-activity', headers, JSON.stringify(value))
+			const register = { action: 'register', activity_id: 'A', token: 'abcd0123', environment: 'sandbox', track: 'work' }
+			const end = { action: 'end', activity_id: 'A' }
+			const active = () => store.activities(configuration().allowedGithubUserId, now)
+			expect((await send(register, bearer(token))).status).toBe(401)
+			expect((await post('/mobile/live-activity', owner, JSON.stringify(register))).status).toBe(401)
+			for (const change of [{ token: 'AB' }, { token: 'aaa' }, { environment: 'test' }, { track: 'home' }, { name: 'extra' }]) {
+				expect((await send({ ...register, ...change })).status).toBe(400)
+			}
+			expect((await send({ ...register, environment: 'production' })).status).toBe(503)
+			expect((await send(register)).status).toBe(200)
+			const old = active()[0]!
+			expect((await send({ ...register, token: 'beef' })).status).toBe(200)
+			store.finishActivity(old, 'invalid')
+			expect(active().map(a => a.token)).toEqual(['beef'])
+			await post('/app/phone/disconnect', owner)
+			expect(active()).toEqual([])
+			const next = bearer(await pair())
+			await send(register, next)
+			expect((await send(end)).status).toBe(401)
+			expect(active()).toHaveLength(1)
+			for (const activity_id of ['A', 'B']) {
+				expect((await send({ ...end, activity_id }, next)).status).toBe(200)
+				await send({ ...register, activity_id }, next)
+				expect(active()).toEqual([])
+			}
+			expect(store.events()).toEqual([])
+			expect(logs.join('')).not.toContain(register.token)
+		} finally { store.close() }
+	})
+
 	test('one owner code connects one read-only phone until the owner disconnects it', async () => {
 		const { app, store, logs, token } = fixture()
 		try {

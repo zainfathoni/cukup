@@ -1,9 +1,18 @@
 name: Deploy public demo
 
-# The first run moves demo.cukup.dev from Netlify to Cloudflare: Wrangler replaces the existing DNS record.
 # See "How does the public demo stay separate?" in docs/dashboard-service.md.
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/deploy-demo.yml
+      - scripts/smoke-demo.sh
+      - service/**
+      - package.json
+      - bun.lock
+      - tsconfig.json
 
 permissions:
   contents: read
