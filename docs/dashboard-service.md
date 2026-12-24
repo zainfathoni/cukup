@@ -26,7 +26,7 @@ Every response has `X-Robots-Tag: noindex, nofollow`. `robots.txt` blocks GPTBot
 
 Run `bun run build:demo` to generate `dist/demo/`. It contains the public files and `wrangler.json`. To test the build in the local Cloudflare runtime, run `npx wrangler dev --config dist/demo/wrangler.json`. Then run `scripts/smoke-demo.sh http://localhost:8787`.
 
-Run the [demo workflow](../.github/workflows/deploy-demo.yml) manually from `main` to update the demo. A push to `main` does not deploy the demo. The workflow runs the checks, tests the build locally, deploys it with a pinned Wrangler version, and tests the live demo.
+A push to `main` that changes `service/`, `package.json`, the lockfile, `tsconfig.json`, the smoke test, or the workflow runs the [demo workflow](../.github/workflows/deploy-demo.yml). To deploy again without a change, run the workflow manually from `main`. The workflow runs the checks, tests the build locally, deploys it with a pinned Wrangler version, and tests the live demo.
 
 The workflow needs two secrets in the GitHub environment named `demo`. Restrict that environment to the `main` branch.
 
