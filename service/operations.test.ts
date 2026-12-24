@@ -73,7 +73,7 @@ test('creates a verified online SQLite snapshot and restores an independently re
 	store.setCountingMode(threadKey, 'excluded')
 	expect(store.linkThreadSessions(principal, [{
 		source_instance_id: event(1).sourceInstance, session_id: event(1).sessionId, thread_key: threadKey,
-	}])).toBeTrue()
+	}])).toEqual({ linked: 1, skipped: 0 })
 
 	const backup = backupDatabase(sourcePath, backupDirectory, {
 		nowMs: now,

@@ -373,7 +373,7 @@ describe('append-only ingestion', () => {
 				workEvent({ eventId: '01990b2e-1c00-7000-8000-000000000002' }),
 				now,
 			),
-		).toEqual({ outcome: 'conflicted', reason: 'source_sequence_conflict' })
+		).toEqual({ outcome: 'conflicted', reason: 'source_sequence_conflict', latestSourceSequence: 1 })
 		expect(store.events()).toEqual([
 			expect.objectContaining({ eventId: original.eventId, sessionId: original.sessionId }),
 		])
@@ -440,7 +440,7 @@ describe('append-only ingestion', () => {
 				},
 				now + 1,
 			),
-		).toEqual({ outcome: 'conflicted', reason: 'source_sequence_conflict' })
+		).toEqual({ outcome: 'conflicted', reason: 'source_sequence_conflict', latestSourceSequence: 2 })
 		expect(reopened.events()).toEqual([
 			expect.objectContaining({ schemaVersion: 1 }),
 			expect.objectContaining({ schemaVersion: 2, projectSlug: 'cukup-service' }),
@@ -518,7 +518,7 @@ describe('append-only ingestion', () => {
 				}),
 				now,
 			),
-		).toEqual({ outcome: 'rejected', reason: 'source_sequence_order' })
+		).toEqual({ outcome: 'rejected', reason: 'source_sequence_order', latestSourceSequence: 3 })
 		expect(store.ingest(principal, later, now + 1).outcome).toBe('duplicate')
 		store.close()
 	})
@@ -689,6 +689,41 @@ describe('authentication and source ownership', () => {
 				now,
 			),
 		).toEqual({ outcome: 'rejected', reason: 'source_not_authorized' })
+		store.close()
+	})
+
+	test('skips links for sessions whose start it does not have, and still rejects conflicting links', () => {
+		const store = new ServiceStore(databasePath())
+		const principal = store.authenticateBearer(store.issueBearer(now).token)!
+		const other = store.authenticateBearer(store.issueBearer(now).token)!
+		const start = workEvent()
+		expect(store.ingest(principal, start, now).outcome).toBe('accepted')
+		const key = 'a'.repeat(64)
+		const known = { source_instance_id: sourceA, session_id: start.sessionId, thread_key: key }
+		const lost = { ...known, session_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
+
+		expect(store.linkThreadSessions(principal, [known, lost])).toEqual({ linked: 2, skipped: 1 })
+		expect(store.linkThreadSessions(principal, [lost])).toEqual({ linked: 1, skipped: 1 })
+		expect(store.linkThreadSessions(other, [known])).toBeUndefined()
+		expect(store.linkThreadSessions(principal, [{ ...known, thread_key: 'b'.repeat(64) }])).toBeUndefined()
+		store.close()
+	})
+
+	test('reports an event as stored only as the principal that sent it', () => {
+		const store = new ServiceStore(databasePath())
+		const alice = { kind: 'oidc' as const, contributor: { alias: 'alice', namespace: 'account-alice' } }
+		const bob = { kind: 'oidc' as const, contributor: { alias: 'alice', namespace: 'account-bob' } }
+		const event = workEvent({ schemaVersion: 2, projectSlug: 'alice' })
+		expect(store.isStored(alice, event)).toBeFalse()
+		expect(store.ingest(alice, event, now).outcome).toBe('accepted')
+		expect(store.isStored(alice, event)).toBeTrue()
+		expect(store.isStored(bob, event)).toBeFalse()
+		expect(store.isStored(alice, { ...event, projectSlug: 'bob' })).toBeFalse()
+		const runner = { kind: 'runner' as const, machine: 'runner-a', contributor: { alias: 'alice', namespace: 'runner-alice' } }
+		const later = workEvent({ schemaVersion: 2, projectSlug: 'alice', eventId: '01990b2e-1c00-7000-8000-000000000009' })
+		expect(store.ingest(runner, later, now).outcome).toBe('accepted')
+		expect(store.isStored(runner, later)).toBeTrue()
+		expect(store.isStored(alice, later)).toBeFalse()
 		store.close()
 	})
 })

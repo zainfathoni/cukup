@@ -439,15 +439,9 @@ export class ServiceStore {
 		)
 	}
 
-	ingest(principal: Principal, event: WorkEvent, receivedAtMs: number): IngestOutcome {
-		if (principal.contributor) {
-			const { alias, namespace } = principal.contributor
-			if (event.schemaVersion !== 2 || event.projectSlug !== alias) {
-				return { outcome: 'rejected', reason: 'source_not_authorized' }
-			}
-			// Scope each random UUID separately so stored events do not share an account identifier.
-			event = { ...event, sourceInstance: scopedId(namespace, event.sourceInstance), eventId: scopedId(namespace, event.eventId) }
-		}
+	ingest(principal: Principal, received: WorkEvent, receivedAtMs: number): IngestOutcome {
+		const event = scopedEvent(principal, received)
+		if (!event) return { outcome: 'rejected', reason: 'source_not_authorized' }
 		const ingest = this.#database.transaction((): IngestOutcome => {
 			const owner = this.#database
 				.query<SourceOwnerRow, [string]>(
@@ -469,7 +463,11 @@ export class ServiceStore {
 			if (bySequence) {
 				return immutableEventEquals(bySequence, event)
 					? { outcome: 'duplicate', receivedAt: bySequence.receivedAt }
-					: { outcome: 'conflicted', reason: 'source_sequence_conflict' }
+					: {
+							outcome: 'conflicted',
+							reason: 'source_sequence_conflict',
+							latestSourceSequence: this.#latestSequence(event.sourceInstance) ?? event.sourceSequence,
+						}
 			}
 			if (event.schemaVersion === 2 && principal.kind === 'bearer') {
 				const profile = this.#database
@@ -499,13 +497,13 @@ export class ServiceStore {
 					return { outcome: 'rejected', reason: 'session_attribution_mismatch' }
 				}
 			}
-			const latestSequence = this.#database
-				.query<{ value: number | null }, [string]>(
-					`SELECT MAX(source_sequence) AS value FROM events WHERE source_instance = ?`,
-				)
-				.get(event.sourceInstance)?.value
-			if (latestSequence !== null && latestSequence !== undefined && event.sourceSequence < latestSequence) {
-				return { outcome: 'rejected', reason: 'source_sequence_order' }
+			const latestSequence = this.#latestSequence(event.sourceInstance)
+			if (latestSequence !== undefined && event.sourceSequence < latestSequence) {
+				return {
+					outcome: 'rejected',
+					reason: 'source_sequence_order',
+					latestSourceSequence: latestSequence,
+				}
 			}
 
 			// Old evidence is valid after an offline period. The plugin samples /v1/time
@@ -666,33 +664,44 @@ export class ServiceStore {
 			ON CONFLICT (thread_key) DO UPDATE SET mode = excluded.mode`).run(threadKey, mode)
 	}
 
-	linkThreadSessions(principal: Principal, sessions: readonly ThreadSession[]): boolean {
+	/**
+	 * Links sessions to thread keys, or returns undefined if any link conflicts. A session whose
+	 * start this service does not have is skipped: after a database restore, a plugin can hold
+	 * sessions whose start it already delivered and deleted, and failing the batch would block
+	 * that plugin's sync on every retry.
+	 */
+	linkThreadSessions(
+		principal: Principal,
+		sessions: readonly ThreadSession[],
+	): { linked: number; skipped: number } | undefined {
 		const link = this.#database.transaction(() => {
+			const linkable: ThreadSession[] = []
 			for (const session of sessions) {
 				const owner = this.#database.query<SourceOwnerRow, [string]>(
 					`SELECT owner_kind AS ownerKind, owner_id AS ownerId FROM source_owners WHERE source_instance = ?`,
 				).get(session.source_instance_id)
-				const start = this.#database.query<{ found: number }, [string, string]>(
-					`SELECT 1 AS found FROM events WHERE source_instance = ? AND session_id = ? AND kind = 'agent.start' LIMIT 1`,
-				).get(session.source_instance_id, session.session_id)
+				if (owner && !principalOwns(owner, principal)) return undefined
 				const existing = this.#database.query<{ threadKey: string }, [string, string]>(
 					'SELECT thread_key AS threadKey FROM session_threads WHERE source_instance = ? AND session_id = ?',
 				).get(session.source_instance_id, session.session_id)
-				if (!owner || !principalOwns(owner, principal) || !start ||
-					(existing && existing.threadKey !== session.thread_key)) return false
+				if (existing && existing.threadKey !== session.thread_key) return undefined
+				const start = this.#database.query<{ found: number }, [string, string]>(
+					`SELECT 1 AS found FROM events WHERE source_instance = ? AND session_id = ? AND kind = 'agent.start' LIMIT 1`,
+				).get(session.source_instance_id, session.session_id)
+				if (owner && start) linkable.push(session)
 			}
 			// Validate the whole batch before writing; a retry cannot reassign accepted links.
 			const proposed = new Map<string, string>()
 			for (const session of sessions) {
 				const key = `${session.source_instance_id}\0${session.session_id}`
-				if (proposed.has(key) && proposed.get(key) !== session.thread_key) return false
+				if (proposed.has(key) && proposed.get(key) !== session.thread_key) return undefined
 				proposed.set(key, session.thread_key)
 			}
-			for (const session of sessions) {
+			for (const session of linkable) {
 				this.#database.query(`INSERT OR IGNORE INTO session_threads (source_instance, session_id, thread_key)
 					VALUES (?, ?, ?)`).run(session.source_instance_id, session.session_id, session.thread_key)
 			}
-			return true
+			return { linked: sessions.length, skipped: sessions.length - linkable.length }
 		})
 		return link.immediate()
 	}
@@ -892,6 +901,24 @@ export class ServiceStore {
 		migrate.immediate()
 	}
 
+	/** Whether this exact event, as this principal sent it, is already stored. Stores nothing. */
+	isStored(principal: Principal, received: WorkEvent): boolean {
+		const event = scopedEvent(principal, received)
+		if (!event) return false
+		const row = this.#eventById(event.eventId)
+		return row !== null && immutableEventEquals(row, event)
+	}
+
+	#latestSequence(sourceInstance: string): number | undefined {
+		return (
+			this.#database
+				.query<{ value: number | null }, [string]>(
+					'SELECT MAX(source_sequence) AS value FROM events WHERE source_instance = ?',
+				)
+				.get(sourceInstance)?.value ?? undefined
+		)
+	}
+
 	#eventById(eventId: string): EventRow | null {
 		return this.#database
 			.query<EventRow, [string]>(
@@ -921,6 +948,18 @@ export class ServiceStore {
 			)
 			.get(sourceInstance, sourceSequence)
 	}
+}
+
+/**
+ * The event as the service stores it for this principal, or undefined if the principal may not
+ * send it. A contributor's random IDs are scoped separately so stored events do not share an
+ * account identifier.
+ */
+function scopedEvent(principal: Principal, event: WorkEvent): WorkEvent | undefined {
+	if (!principal.contributor) return event
+	const { alias, namespace } = principal.contributor
+	if (event.schemaVersion !== 2 || event.projectSlug !== alias) return undefined
+	return { ...event, sourceInstance: scopedId(namespace, event.sourceInstance), eventId: scopedId(namespace, event.eventId) }
 }
 
 function principalOwns(owner: SourceOwnerRow, principal: Principal): boolean {

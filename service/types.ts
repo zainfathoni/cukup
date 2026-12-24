@@ -56,9 +56,16 @@ export type Principal =
 export type IngestOutcome =
 	| { outcome: 'accepted'; receivedAt: string }
 	| { outcome: 'duplicate'; receivedAt: string }
+	| { outcome: 'conflicted'; reason: 'event_id_conflict' }
 	| {
 			outcome: 'conflicted'
-			reason: 'event_id_conflict' | 'source_sequence_conflict'
+			reason: 'source_sequence_conflict'
+			latestSourceSequence: number
+	  }
+	| {
+			outcome: 'rejected'
+			reason: 'source_sequence_order'
+			latestSourceSequence: number
 	  }
 	| {
 			outcome: 'rejected'
@@ -67,7 +74,6 @@ export type IngestOutcome =
 				| 'executor_profile_required'
 				| 'session_attribution_mismatch'
 				| 'source_not_authorized'
-				| 'source_sequence_order'
 	  }
 
 export type ExecutorBindingOutcome =
