@@ -1,4 +1,6 @@
 import { createApp } from './app.ts'
+import { configureApns } from './apns.ts'
+import { activityDispatcher } from './live-activity.ts'
 import { OidcVerifier } from './auth.ts'
 import { runnerAliases } from './runner-binding.ts'
 import {
@@ -44,6 +46,7 @@ const store = new ServiceStore(databasePath, runnerAliases(accounts.contributors
 const workProjects = store.groupSettings() ?? configuredProjectRules(databasePath, process.argv.includes('--groups') ? '/app/groups.json' : undefined)
 if ('groups' in workProjects) store.seedGroups(workProjects)
 const logger = new ServiceLogger()
+const { senders, close: closeApns } = await configureApns(process.env, logger)
 let dashboard: DashboardBackend | undefined
 if (dashboardConfiguration) {
 	try {
@@ -56,6 +59,7 @@ if (dashboardConfiguration) {
 		if (!socialImage) logger.error('social_image_unavailable', { error: 'asset_missing' })
 		dashboard = new DashboardBackend({
 			config: dashboardConfiguration,
+			pushEnvironments: new Set(senders.keys()),
 			store,
 			assets: await loadDashboardAssets(),
 			explainer,
@@ -91,7 +95,22 @@ const server = Bun.serve({
 
 logger.info('service_started', { port: server.port, tls: directTls ? 'direct' : behindTlsProxy ? 'proxy' : 'loopback' })
 
+let timer: ReturnType<typeof setTimeout> | undefined
+if (dashboard && dashboardConfiguration) {
+	const dispatch = activityDispatcher(store, dashboardConfiguration.allowedGithubUserId, workProjects,
+		async (activity, body) => senders.get(activity.environment)?.(activity, body) ?? 'retry')
+	const tick = async () => {
+		try { await dispatch(Date.now()) }
+		catch { logger.error('activity_dispatch_failed', {}) }
+		if (timer) timer = setTimeout(tick, 5000)
+	}
+	timer = setTimeout(tick, 5000)
+}
+
 function shutdown(): void {
+	clearTimeout(timer)
+	timer = undefined
+	closeApns()
 	server.stop()
 	store.close()
 }

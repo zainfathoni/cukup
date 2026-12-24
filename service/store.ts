@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite'
+import type { ActivityRequest, Subscription } from './live-activity.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { jakartaDate, parseGroups, validPlayDefaults, type ProjectGroups } from './groups.ts'
@@ -157,7 +158,16 @@ export class ServiceStore {
 			this.#database.exec(`CREATE TABLE IF NOT EXISTS dashboard_phone (
 				singleton INTEGER PRIMARY KEY CHECK (singleton = 1), owner TEXT NOT NULL,
 				credential_hash TEXT NOT NULL, code_expires_ms INTEGER
-			)`)
+			);
+			CREATE UNIQUE INDEX IF NOT EXISTS phone_identity ON dashboard_phone(credential_hash);
+			CREATE TABLE IF NOT EXISTS live_activities (
+				phone TEXT NOT NULL REFERENCES dashboard_phone(credential_hash) ON DELETE CASCADE,
+				activity_id TEXT NOT NULL, token TEXT, track TEXT, environment TEXT,
+				expires_ms INTEGER NOT NULL, ended INTEGER NOT NULL DEFAULT 0,
+				PRIMARY KEY(phone, activity_id)
+			) STRICT;
+			CREATE TRIGGER IF NOT EXISTS replace_phone BEFORE UPDATE OF credential_hash ON dashboard_phone
+			BEGIN DELETE FROM live_activities WHERE phone = OLD.credential_hash; END;`)
 		} catch (error) {
 			this.#database.close()
 			throw error
@@ -199,6 +209,35 @@ export class ServiceStore {
 
 	disconnectPhone(owner: string): void {
 		this.#database.query('DELETE FROM dashboard_phone WHERE owner = ?').run(owner)
+	}
+
+	changeActivity(owner: string, bearer: string, request: ActivityRequest, now: number): boolean {
+		// Check the pairing in the write. The phone can disconnect while the body arrives.
+		const registration = request.action === 'register' ? request : undefined
+		const result = this.#database.query(`INSERT INTO live_activities
+			SELECT credential_hash, ?, ?, ?, ?, ?, ? FROM dashboard_phone
+			WHERE owner = ? AND credential_hash = ? AND code_expires_ms IS NULL
+			ON CONFLICT(phone, activity_id) DO UPDATE SET
+				token = CASE WHEN excluded.ended THEN NULL WHEN live_activities.ended THEN live_activities.token ELSE excluded.token END,
+				track = CASE WHEN live_activities.ended THEN live_activities.track ELSE excluded.track END,
+				environment = CASE WHEN live_activities.ended THEN live_activities.environment ELSE excluded.environment END,
+				ended = MAX(live_activities.ended, excluded.ended)`)
+			.run(request.activity_id, registration?.token ?? null, registration?.track ?? null,
+				registration?.environment ?? null, now + 8 * 60 * 60_000, registration ? 0 : 1, owner, hashBearerToken(bearer))
+		return result.changes === 1
+	}
+
+	activities(owner: string, now: number): Subscription[] {
+		this.#database.query('DELETE FROM live_activities WHERE expires_ms <= ?').run(now)
+		return this.#database.query<Subscription, [string]>(`SELECT a.* FROM live_activities a
+			JOIN dashboard_phone p ON a.phone = p.credential_hash WHERE p.owner = ? AND a.token IS NOT NULL`).all(owner)
+	}
+
+	finishActivity(activity: Subscription, outcome: 'ending' | 'ended' | 'invalid'): void {
+		this.#database.query(`UPDATE live_activities SET ended = MAX(ended, ?), token = ?
+			WHERE phone = ? AND activity_id = ? AND token = ?`)
+			.run(outcome === 'invalid' ? 0 : 1, outcome === 'ending' ? activity.token : null,
+				activity.phone, activity.activity_id, activity.token)
 	}
 
 	issueRunner(binding: string, machine: string, replace?: string): IssuedToken {

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { DashboardConfiguration } from '../config.ts'
 import type { ProjectRules } from '../groups.ts'
 import { ServiceStore } from '../store.ts'
+import { parseActivityRequest } from '../live-activity.ts'
 import { groupChange, renderGroupEditor } from './group-editor.ts'
 import { DashboardAuth } from './auth.ts'
 import { filterLinks } from './filter-links.ts'
@@ -47,6 +48,7 @@ export class DashboardBackend {
 	readonly #explainer: ExplainerAssets | undefined
 	readonly #socialImage: Blob | undefined
 	readonly #workProjects: ProjectRules | undefined
+	readonly #pushEnvironments: ReadonlySet<string>
 
 	constructor(options: {
 		config: DashboardConfiguration
@@ -59,7 +61,9 @@ export class DashboardBackend {
 		githubFetch?: typeof globalThis.fetch
 		now?: () => number
 		workProjects?: ProjectRules
+		pushEnvironments?: ReadonlySet<string>
 	}) {
+		this.#pushEnvironments = options.pushEnvironments ?? new Set()
 		this.#config = options.config
 		this.#links = filterLinks(options.config.sessionKeys[0]!)
 		this.#store = options.store
@@ -124,8 +128,8 @@ export class DashboardBackend {
 			}
 			return redirect('/', [this.#auth.clearSessionCookie(), this.#auth.clearOAuthCookie()])
 		}
-		if (url.pathname === '/dashboard/report' || url.pathname === '/mobile/report') {
-			return this.#report(request, url.pathname === '/mobile/report')
+		if (['/dashboard/report', '/mobile/report', '/mobile/live-activity'].includes(url.pathname)) {
+			return this.#post(request, url.pathname)
 		}
 		if (url.pathname === '/mobile/connect') {
 			if (request.method !== 'POST') return methodNotAllowed('POST')
@@ -193,10 +197,12 @@ export class DashboardBackend {
 		return json({ error: 'not_found' }, 404)
 	}
 
-	async #report(request: Request, mobile: boolean): Promise<Response> {
+	async #post(request: Request, path: string): Promise<Response> {
 		if (request.method !== 'POST') return methodNotAllowed('POST')
+		const mobile = path.startsWith('/mobile/')
+		let token: string | undefined
 		if (mobile) {
-			const token = /^Bearer (cukup_phone_[A-Za-z0-9_-]{43})$/.exec(request.headers.get('authorization') ?? '')?.[1]
+			token = /^Bearer (cukup_phone_[A-Za-z0-9_-]{43})$/.exec(request.headers.get('authorization') ?? '')?.[1]
 			if (!token || !(this.#store instanceof ServiceStore) || !this.#store.authenticatePhone(this.#config.allowedGithubUserId, token)) {
 				return json({ error: 'unauthorized' }, 401)
 			}
@@ -212,6 +218,15 @@ export class DashboardBackend {
 		const body = await readJson(request)
 		if (body.outcome === 'too_large') return json({ error: 'payload_too_large' }, 413)
 		if (body.outcome === 'invalid') return json({ error: 'invalid_request' }, 400)
+		if (path === '/mobile/live-activity' && token && this.#store instanceof ServiceStore) {
+			const activity = parseActivityRequest(body.value)
+			if (!activity) return json({ error: 'invalid_request' }, 400)
+			if (activity.action === 'register' && !this.#pushEnvironments.has(activity.environment)) {
+				return json({ error: 'push_unavailable' }, 503)
+			}
+			return this.#store.changeActivity(this.#config.allowedGithubUserId, token, activity, this.#now())
+				? json({ ok: true }) : json({ error: 'unauthorized' }, 401)
+		}
 		return this.#renderReport(body.value, mobile ? 'mobile' : undefined)
 	}
 

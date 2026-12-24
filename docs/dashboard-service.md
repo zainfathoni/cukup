@@ -78,6 +78,28 @@ Browser sign-out does not disconnect the phone. To stop access, open **Phone acc
 
 The [service store](../service/store.ts) keeps one owner-bound credential hash in a separate SQLite table. Service restarts preserve access. A database restore can restore an old grant. Check phone access after a restore and disconnect any previous phone before resuming service.
 
+### How do I enable Live Activity updates?
+
+TestFlight uses production APNs. In [Apple Developer Keys](https://developer.apple.com/account/resources/authkeys/list), select team `4DWX3LN39N`. Use a production Apple Push Notifications service (APNs) key for `dev.cukup.time`. Prefer a topic-specific key. An App Store Connect upload key cannot send pushes.
+
+Save the `.p8` file securely. From its directory on your Mac, run this command with the original filename. It sends `KEYID:base64-of-p8` directly to the GitHub `production` environment secret. Do not paste the key or its encoded value into a message.
+
+```sh
+key=AuthKey_ABCDEFGHIJ.p8  # Replace with the downloaded APNs filename.
+id=${key#AuthKey_}
+test -s "$key" && { printf '%s:' "${id%.p8}"; openssl base64 -A -in "$key"; } |
+  gh secret set CUKUP_APNS_PRODUCTION --repo zainfathoni/cukup --env production
+```
+
+For Debug, use a sandbox key and `CUKUP_APNS_SANDBOX`. The service reads each secret at deployment. Without the corresponding key, registration returns `503`. Phone reports still work. Keep both secrets out of recovery drills. Backups can contain active push tokens.
+
+Use `POST /mobile/live-activity` with the same headers as `/mobile/report`. Both actions return `200` on success. Neither changes time records.
+
+- Register with `{"action":"register","activity_id":"A","token":"abcd","track":"work","environment":"production"}`. Send the complete lowercase hex token. Use `work`, `play`, or `all`. Send new tokens in order with the same ID. Rotation does not extend the eight-hour limit.
+- End locally and send `{"action":"end","activity_id":"A"}`. Use a new ID for the next activity. Disconnecting the phone removes its registrations.
+
+The service sends only `running`, `waiting`, `unconfirmed`, and `updated` (Unix seconds) in `content-state`. It uses the same project states as Live now. After 150 seconds without a signal, the project becomes unconfirmed. After 15 minutes of silence, it stops. When all projects stop, the service sends an `end` event with zero counts.
+
 ## How do I test the Swift report decoder?
 
 Run `bun run service/dashboard/mobile-fixtures.ts` from the repository root. Copy the JSON files from `dist/mobile-fixtures/` into the Swift test resources. Each file contains one complete synthetic report. The [generator](../service/dashboard/mobile-fixtures.ts) uses the dashboard report builder without a network connection or a private database.
