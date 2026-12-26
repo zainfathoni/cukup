@@ -91,6 +91,8 @@ if (mode === 'video') {
 			'-f', 'image2pipe', '-framerate', String(video.fps), '-c:v', 'png', '-i', '-',
 			'-i', audio, '-map', '0:v', '-map', '1:a', '-c:a', 'copy',
 			'-c:v', 'libx264', '-preset', 'slow', '-crf', '20', '-tune', 'animation',
+			// Keep fewer full-size frames in memory while Chromium draws the next one.
+			'-rc-lookahead', '12',
 			'-pix_fmt', 'yuv420p', '-r', String(video.fps), '-movflags', '+faststart',
 			'-metadata', 'title=Cukup: enough',
 			'-metadata', 'comment=Synthetic data. Conceptual illustrations are not Cukup features.',
