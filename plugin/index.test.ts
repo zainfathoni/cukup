@@ -14,6 +14,8 @@ import { threadCountingKey } from './store.ts'
 import { jakartaDateString } from './tracker.ts'
 
 const temporaryDirectories: string[] = []
+let previousOwner: string | undefined
+let previousConfigHome: string | undefined
 let previousTokenFile: string | undefined
 let previousServiceURL: string | undefined
 let previousProjectID: string | undefined
@@ -31,12 +33,18 @@ function idleThread() {
 }
 
 beforeEach(() => {
+	previousOwner = process.env.CUKUP_OWNER_USER_ID
+	previousConfigHome = process.env.XDG_CONFIG_HOME
 	previousTokenFile = process.env.CUKUP_TOKEN_FILE
 	previousServiceURL = process.env.CUKUP_SERVICE_URL
 	previousProjectID = process.env.AMP_PROJECT_ID
 	previousExperimentalShadow = process.env.CUKUP_EXPERIMENTAL_AMP_SHADOW
 	previousExperimentalRuntimeState = process.env.CUKUP_EXPERIMENTAL_RUNTIME_STATE_DIR
 	previousExperimentalCollectorState = process.env.CUKUP_EXPERIMENTAL_AMP_SHADOW_STATE_DIR
+	// Owner tracking also checks for contributor files when no owner ID is set.
+	delete process.env.CUKUP_OWNER_USER_ID
+	process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'cukup-config-'))
+	temporaryDirectories.push(process.env.XDG_CONFIG_HOME)
 	process.env.CUKUP_TOKEN_FILE = '/nonexistent/cukup-plugin-test-token'
 	process.env.CUKUP_SERVICE_URL = 'https://api.cukup.dev'
 	process.env.AMP_PROJECT_ID = 'project-test'
@@ -49,6 +57,10 @@ afterEach(() => {
 	for (const directory of temporaryDirectories.splice(0)) {
 		rmSync(directory, { recursive: true, force: true })
 	}
+	if (previousOwner === undefined) delete process.env.CUKUP_OWNER_USER_ID
+	else process.env.CUKUP_OWNER_USER_ID = previousOwner
+	if (previousConfigHome === undefined) delete process.env.XDG_CONFIG_HOME
+	else process.env.XDG_CONFIG_HOME = previousConfigHome
 	if (previousTokenFile === undefined) delete process.env.CUKUP_TOKEN_FILE
 	else process.env.CUKUP_TOKEN_FILE = previousTokenFile
 	if (previousServiceURL === undefined) delete process.env.CUKUP_SERVICE_URL
