@@ -385,6 +385,11 @@ case "$url" in
 esac
 EOF
 
+cat > "$fake_bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$TEST_SLEEP_LOG"
+EOF
+
 chmod +x "$fake_bin"/* "$remote_bin/docker"
 reset_remote_host
 key="$root/key"
@@ -395,6 +400,7 @@ run_operator() {
 	local summary="$1"
 	local revision="${3:-$candidate}"
 	PATH="$fake_bin:$PATH" \
+		TEST_SLEEP_LOG="$root/sleep.log" \
 		TEST_REAL_GIT="$real_git" \
 		TEST_REAL_BUN="$real_bun" \
 		TEST_RUNNING_STATE="$root/running-state" \
@@ -632,9 +638,15 @@ rm -f "$root/running-state" "$root/running-state.recreated"
 : > "$root/kamal.log"
 for control in TEST_PULL_FAILURES=3 TEST_REMOTE_DIGEST_HEX=c; do
 	: > "$root/kamal.log"
+	: > "$root/sleep.log"
 	if (export "$control"; TEST_TRUST_BASELINE=1 run_operator "$root/staging-failure" deploy) > "$root/staging-log" 2>&1; then
 		printf 'deployment with an unavailable or mismatched staged image unexpectedly passed\n' >&2
 		exit 1
+	fi
+	if [[ "$control" == TEST_PULL_FAILURES=3 ]]; then
+		test "$(cat "$root/sleep.log")" = $'2\n4'
+	else
+		test ! -s "$root/sleep.log"
 	fi
 	grep -Fq 'failed-before-deploy' "$root/staging-failure"
 	grep -Fxq 'deployment failed at phase: remote-image-staging' "$root/staging-log"
@@ -644,8 +656,10 @@ for control in TEST_PULL_FAILURES=3 TEST_REMOTE_DIGEST_HEX=c; do
 done
 
 : > "$root/kamal.log"
+: > "$root/sleep.log"
 reset_remote_host
 TEST_CONFIG_APNS='new:fixture==' TEST_CONFIG_IDS=second:studio,third:lab TEST_TRUST_BASELINE=1 TEST_PULL_FAILURES=1 run_operator "$root/deployed-summary" deploy
+test "$(cat "$root/sleep.log")" = 2
 grep -Fq '`deploy` `success`' "$root/deployed-summary"
 test "$(cat "$root/running-state")" = candidate
 test "$(grep -Fc "$candidate build pull" "$root/kamal.log")" = 2
