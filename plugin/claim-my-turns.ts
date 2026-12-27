@@ -15,15 +15,17 @@ type AmpExport = {
 		meta?: { fromUserID?: string; fromExecutorThreadID?: string; fromRequesterUserID?: string;
 			fromToolUseID?: string; threadSend?: unknown; sentAt?: number }
 		content: Array<{ type: string; hidden?: boolean }>
-		state?: { type: string; stopReason: string }
+		state?: { type: string; stopReason?: string }
 	}>
 }
 
-export function myTurns(thread: AmpExport, id: string, user: string, cutoff: number): ClaimedTurn[] {
+export function myTurns(thread: AmpExport, id: string, user: string, cutoff: number) {
 	if (thread.id !== id || !user || !thread.creatorUserID || thread.creatorUserID === user) {
 		throw new Error('Select a shared thread that another account owns.')
 	}
 	const turns: ClaimedTurn[] = []
+	let skipped = 0
+	let pending = 0
 	let idle = true
 	let start: number | undefined
 	let last = 0
@@ -31,30 +33,36 @@ export function myTurns(thread: AmpExport, id: string, user: string, cutoff: num
 		const time = Date.parse(createdAt)
 		if (!Number.isFinite(time) || time < last) throw new Error('Cannot verify the message order.')
 		last = time
+		if (role === 'info') continue
 		if (!idle && role === 'user' && !meta?.fromUserID && !meta?.sentAt && content.length &&
 			content.every(part => part.type === 'tool_result')) continue
-		if (role === 'assistant' && state?.type === 'complete') {
+		if (role === 'assistant' && (state?.type === 'complete' || state?.type === 'cancelled')) {
 			if (state.stopReason === 'tool_use') {
 				idle = false
 				continue
 			}
-			if (state.stopReason === 'end_turn' && start !== undefined && time > start && time <= cutoff) {
+			if (state.type === 'complete' && state.stopReason === 'end_turn' && start !== undefined && time > start && time <= cutoff) {
 				turns.push({ start, end: time, until: Math.min(cutoff, time + IDLE_GRACE_MS) })
+				skipped -= pending
 			}
-			idle = state.stopReason === 'end_turn'
+			idle = true
 			start = undefined
 		} else {
 			const previous = turns.at(-1)
 			if (previous) previous.until = Math.min(previous.until, time)
-			// A second prompt before the stop makes the entire exchange ambiguous.
-			const mine = idle && role === 'user' && meta?.fromUserID === user && meta.sentAt === time &&
-				!meta.fromExecutorThreadID && !meta.fromRequesterUserID && !meta.fromToolUseID && !meta.threadSend &&
-				content.some(part => part.type === 'text' && !part.hidden)
+			const direct = role === 'user' && meta?.fromUserID === user && !meta.fromExecutorThreadID &&
+				!meta.fromRequesterUserID && !meta.fromToolUseID && !meta.threadSend
+			if (direct) skipped++
+			// Keep the first prompt only while every follow-up has the same verified author.
+			if (direct && meta.sentAt === time && content.some(part => part.type === 'text' && !part.hidden) &&
+				(idle || start !== undefined)) {
+				start ??= time
+				pending = idle ? 1 : pending + 1
+			} else start = undefined
 			idle = false
-			start = mine ? time : undefined
 		}
 	}
-	return turns
+	return { turns, skipped }
 }
 
 function ampJSON(...args: string[]) {
@@ -82,7 +90,8 @@ async function main([action, input, project, email, ...extra]: string[]) {
 		const account = matches[0]
 		const cutoff = Date.now()
 		const thread = ampJSON('--runner-account-email', account.email, 'threads', 'export', id)
-		const turns = myTurns(thread, id, account.userID, cutoff)
+		const { turns, skipped } = myTurns(thread, id, account.userID, cutoff)
+		console.log(`Direct prompts skipped: ${skipped}.`)
 		if (!turns.length) throw new Error('No unambiguous completed turns from this account. Nothing changed.')
 		claim = { project, turns, account: createHash('sha256').update(`${key}\0${account.userID}`).digest('hex') }
 	}

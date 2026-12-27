@@ -32,7 +32,9 @@ bun run claim-my-turns undo THREAD
 
 Preview shows Jakarta times and the change to All after overlap. Backfill and undo ask for confirmation after a fresh preview. Backfill is a snapshot. Run it again for later turns or more elapsed grace. Undo removes all claims for this thread, even if you no longer have Amp access. It keeps collected events and thread settings. Undo before you change the account or project.
 
-The [local command](../plugin/claim-my-turns.ts) reads the export in memory. It skips owned threads, relayed messages, ambiguous exchanges and unfinished turns. Export timestamps estimate turn duration. Normal grace stops at the next prompt or the snapshot time, whichever comes first. No grace and Excluded still apply. The service trusts the owner machine to check authorship. It receives hashed thread and account keys, the selected slug and interval times. It does not receive the export. Older service versions ignore the separate claim table on rollback.
+The [local command](../plugin/claim-my-turns.ts) reads the export in memory. It rejects owned threads and ignores relayed messages. Your follow-ups in the same turn keep the first prompt’s start time. If another person joins that turn, the command skips the entire exchange. It reports how many of your direct prompts it skipped. These include image-only prompts, timestamp mismatches, and cancelled, truncated or unfinished turns.
+
+Export timestamps estimate turn duration. Normal grace stops at the next prompt or the snapshot time, whichever comes first. No grace and Excluded still apply. The service trusts the owner machine to check authorship. It receives hashed thread and account keys, the selected slug and interval times. It does not receive the export. Older service versions ignore the separate claim table on rollback.
 
 ### Use more than one Amp account for the same owner
 
