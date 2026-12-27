@@ -111,7 +111,7 @@ jobs:
       - name: Prepare protected deployment files
         shell: bash
         env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_DEPLOY_KEY: ${{ secrets.SSH_DEPLOY_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
@@ -122,7 +122,7 @@ jobs:
             CUKUP_OIDC_ALLOWED_USER_ID CUKUP_FLEET_HOSTNAMES
             CUKUP_GITHUB_OAUTH_CLIENT_ID CUKUP_GITHUB_OAUTH_CLIENT_SECRET
             CUKUP_GITHUB_ALLOWED_USER_ID CUKUP_DASHBOARD_SESSION_KEYS
-            SSH_PRIVATE_KEY SSH_KNOWN_HOSTS
+            SSH_DEPLOY_KEY SSH_KNOWN_HOSTS
           )
           for name in "${required[@]}"; do
             [[ -n "${!name:-}" ]] || {
@@ -132,7 +132,7 @@ jobs:
           done
 
           install -d -m 0700 "$HOME/.ssh" release/.kamal
-          printf '%s\n' "$SSH_PRIVATE_KEY" > "$RUNNER_TEMP/cukup-deploy-key"
+          printf '%s\n' "$SSH_DEPLOY_KEY" > "$RUNNER_TEMP/cukup-deploy-key"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 0600 "$RUNNER_TEMP/cukup-deploy-key" "$HOME/.ssh/known_hosts"
           printf 'CUKUP_SSH_KEY=%s\n' "$RUNNER_TEMP/cukup-deploy-key" >> "$GITHUB_ENV"
