@@ -148,7 +148,7 @@ test('contributors can only upload their alias and cannot collide with other acc
 		for (const [method, path] of [['GET', 'summary'], ['GET', 'work-plan'], ['GET', 'groups'], ['PUT', 'groups'],
 			['POST', 'groups/days-off'], ['PUT', 'groups/days-off'],
 			['PUT', 'executor-profile'], ['DELETE', 'target-overrides/2026-08-31'], ['POST', 'thread-sessions:batch'],
-			['PUT', `thread-counting/${'a'.repeat(64)}`], ['GET', 'future-route']]) {
+			['PUT', `thread-counting/${'a'.repeat(64)}`], ['POST', 'turn-claims'], ['GET', 'future-route']]) {
 			expect((await app.fetch(request(`/v1/${path}`, { method, token: 'lab' }))).status).toBe(403)
 			expect((await app.fetch(request(`/v1/${path}`, { method, token: runner.token }))).status).toBe(403)
 		}
@@ -183,6 +183,48 @@ test('contributors can only upload their alias and cannot collide with other acc
 		expect(await time(other.token)).toBe(401)
 		const report = await app.fetch(request('/v1/summary', { token: 'owner' }))
 		expect(await report.json()).toMatchObject({ daily: { worked_minutes: 10 } })
+	} finally { store.close() }
+})
+
+test('owner previews, backfills and removes only the claimed time, including overlap and counting changes', async () => {
+	const { app, store, token, logs } = fixture()
+	const key = 'a'.repeat(64)
+	const turn = { start: now - 15 * 60_000, end: now - 13 * 60_000, until: now - 8 * 60_000 }
+	const claim = { project: 'studio', account: 'b'.repeat(64), turns: [turn] }
+	const post = (data: unknown, credential = token, path = 'turn-claims') => app.fetch(request(`/v1/${path}`, {
+		token: credential, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
+	}))
+	const summary = async () => (await (await app.fetch(request('/v1/summary', { token }))).json()).daily.worked_minutes
+	try {
+		expect((await post({ key, claim }, workloadToken())).status).toBe(403)
+		for (const invalid of [{ ...claim, title: 'private' }, { ...claim, turns: [turn, turn] },
+			{ ...claim, turns: [{ ...turn, until: now + 1 }] }, { ...claim, turns: [{ ...turn, text: 'private' }] }]) {
+			expect((await post({ key, claim: invalid })).status).toBe(400)
+		}
+		await post({ events: [wireEvent(1), wireEvent(2, 'agent.end')] }, token, 'events:batch')
+		const original = store.events()
+		const preview = await (await post({ key, claim })).json()
+		expect(preview).toMatchObject({ previous: 0, delta: 300_000, mode: 'normal' })
+		expect(await summary()).toBe(10)
+		expect((await post({ key, claim, revision: preview.revision })).status).toBe(200)
+		expect(await summary()).toBe(15)
+		expect(store.attributedEvents().filter(e => e.projectSlug === 'studio')).toHaveLength(2)
+		const repeat = await (await post({ key, claim })).json()
+		expect(repeat).toMatchObject({ previous: 1, delta: 0 })
+		await post({ key, claim, revision: repeat.revision })
+		expect(store.events()).toHaveLength(4)
+		const undo = await (await post({ key, claim: null })).json()
+		expect(undo.delta).toBe(-300_000)
+		store.setCountingMode(key, 'excluded')
+		expect(await summary()).toBe(10)
+		expect((await post({ key, claim: null, revision: undo.revision })).status).toBe(409)
+		store.setCountingMode(key, 'no-grace')
+		expect(await summary()).toBe(12)
+		const removal = await (await post({ key, claim: null })).json()
+		expect((await post({ key, claim: null, revision: removal.revision })).status).toBe(200)
+		expect(store.events()).toEqual(original)
+		expect(store.countingMode(key)).toBe('no-grace')
+		expect(logs.join('')).not.toContain(key)
 	} finally { store.close() }
 })
 

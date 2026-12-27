@@ -37,6 +37,7 @@ export type StoredWorkEvent = WorkEvent & {
 	receivedAt: string
 	receivedAtMs: number
 	countingMode?: CountingMode
+	graceUntilMs?: number
 }
 
 export type ExecutorLabel = string | 'amp-orb' | 'unassigned-executor'

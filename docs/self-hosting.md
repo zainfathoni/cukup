@@ -20,6 +20,20 @@ amp orb id-token --audience https://cukup.dev | python3 -c 'import base64,json,s
 
 Keep `https://cukup.dev` as the Amp token **audience**. The plugin and service use this same audience for all installations. It does not select an installation or set the plugin's network destination.
 
+### Claim my turns in a shared thread
+
+Use the owner’s private machine and a service that supports claims. Set `CUKUP_SERVICE_URL` and use the [owner token file](../plugin/AUTH.md). Check your workspace policy before you export a thread. Run these commands from the repository. Replace `THREAD` with the thread ID or URL and `studio` with the project slug or contributor alias. Append the saved Amp account email to preview or backfill if the active account is incorrect.
+
+```sh
+bun run claim-my-turns preview THREAD studio
+bun run claim-my-turns backfill THREAD studio
+bun run claim-my-turns undo THREAD
+```
+
+Preview shows Jakarta times and the change to All after overlap. Backfill and undo ask for confirmation after a fresh preview. Backfill is a snapshot. Run it again for later turns or more elapsed grace. Undo removes all claims for this thread, even if you no longer have Amp access. It keeps collected events and thread settings. Undo before you change the account or project.
+
+The [local command](../plugin/claim-my-turns.ts) reads the export in memory. It skips owned threads, relayed messages, ambiguous exchanges and unfinished turns. Export timestamps estimate turn duration. Normal grace stops at the next prompt or the snapshot time, whichever comes first. No grace and Excluded still apply. The service trusts the owner machine to check authorship. It receives hashed thread and account keys, the selected slug and interval times. It does not receive the export. Older service versions ignore the separate claim table on rollback.
+
 ### Use more than one Amp account for the same owner
 
 Keep the original ID in `CUKUP_OIDC_ALLOWED_USER_ID`. The owner keeps the full plugin and GitHub dashboard login. Use the upload-only contributor plugin for other accounts. It supports orbs and [private runners](#private-runners). You can also get account IDs without an orb: `amp account list --json | jq '.accounts[] | {email, userID}'`. Keep this output private.
