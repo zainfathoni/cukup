@@ -20,7 +20,10 @@ test('preview exports and counts only the requested saved account, even when ano
 	const thread = { id, creatorUserID: 'other', messages: [prompt(1, 'first'), reply(2), prompt(4, 'second'), reply(9)] }
 	const received: unknown[] = []
 	const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+		// The client clock is ahead. Grace must stop at the service snapshot.
+		if (new URL(request.url).pathname === '/v1/time') return Response.json({ server_time: at(12) })
 		const { claim } = await request.json()
+		if (claim.turns.at(-1).until > 12) return Response.json({ error: 'invalid_request' }, { status: 400 })
 		received.push(claim.turns)
 		return Response.json({ revision: 'a'.repeat(64), turns: claim.turns, project: claim.project,
 			configured: true, track: 'work', mode: 'normal', projectDelta: 0, workDelta: 0, playDelta: 0, delta: 0, previous: 0 })
@@ -37,7 +40,7 @@ esac\n`, { mode: 0o700 })
 			env: { PATH: dir, CUKUP_SERVICE_URL: server.url.origin, CUKUP_TOKEN_FILE: join(dir, 'token') },
 		})
 		expect(await child.exited).toBe(0)
-		expect(received).toEqual([[{ start: 4, end: 9, until: 900009 }]])
+		expect(received).toEqual([[{ start: 4, end: 9, until: 12 }]])
 	} finally {
 		server.stop(true)
 		rmSync(dir, { recursive: true, force: true })

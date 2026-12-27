@@ -5,7 +5,7 @@ import { IDLE_GRACE_MS, SERVICE_TIMEZONE } from '../service/config.ts'
 import type { Claim, ClaimedTurn, claimPreview } from '../service/claims.ts'
 import { createFileTokenProvider } from './auth.ts'
 import { isProjectSlug } from './project.ts'
-import { validateServiceURL, REQUEST_TIMEOUT_MS } from './protocol.ts'
+import { CukupServiceClient, validateServiceURL, REQUEST_TIMEOUT_MS } from './protocol.ts'
 import { countingThreadId, threadCountingKey } from './store.ts'
 
 type AmpExport = {
@@ -88,7 +88,9 @@ async function main([action, input, project, email, ...extra]: string[]) {
 		const matches = accounts.filter(a => email ? a.email === email : a.active)
 		if (matches.length !== 1 || !matches[0].userID || !matches[0].email) throw new Error('Select one saved Amp account.')
 		const account = matches[0]
-		const cutoff = Date.now()
+		const { serverTimeMs: cutoff } = await new CukupServiceClient(url.origin).sampleTime(token).catch(() => {
+			throw new Error('Cannot verify the Cukup service time. Check service access and try again.')
+		})
 		const thread = ampJSON('--runner-account-email', account.email, 'threads', 'export', id)
 		const { turns, skipped } = myTurns(thread, id, account.userID, cutoff)
 		console.log(`Direct prompts skipped: ${skipped}.`)

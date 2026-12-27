@@ -189,6 +189,7 @@ describe('CukupServiceClient', () => {
 			() => times.shift() ?? 1_100,
 		)
 		expect(await client.sampleTime(token)).toEqual({
+			serverTimeMs: 2_050,
 			offsetMs: 1_000,
 			roundTripMs: 100,
 			sampledAtMs: 1_100,
