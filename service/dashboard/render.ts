@@ -1,3 +1,4 @@
+import { CLAIMED_TURNS_LABEL } from '../types.ts'
 import type {
 	ActivityPeriod,
 	DashboardReport,
@@ -967,7 +968,7 @@ function renderTrend(
 function executorCard(executor: ExecutorSummary, timezone: string): string {
 	const state =
 		executor.credential_state === 'not-applicable'
-			? 'Managed workload identity'
+			? executor.label === CLAIMED_TURNS_LABEL ? 'Imported history' : 'Managed workload identity'
 			: `Credential ${executor.credential_state}`
 	return `<article class="executor-card"><h3>${escapeHtml(executor.label)}</h3><dl><div><dt>Last activity</dt><dd>${formatTimestamp(executor.last_activity_at, timezone)}</dd></div><div><dt>Last synchronized</dt><dd>${formatTimestamp(executor.last_synchronized_at, timezone)}</dd></div><div><dt>Access</dt><dd><span class="credential credential-${executor.credential_state}">${escapeHtml(state)}</span></dd></div></dl></article>`
 }

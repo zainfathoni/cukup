@@ -15,7 +15,7 @@ import { SERVICE_TIMEZONE } from '../config.ts'
 import { defaultGroupColor } from '../group-colors.ts'
 import { defaultPlayMinutes, policyOn, projectTrack, scheduleOn, type ProjectGroup, type ProjectGroups, type ProjectRules } from '../groups.ts'
 import { allocateDays } from './allocation.ts'
-import { LIVE_EXPIRY_MS, LIVE_TTL_MS, type AttributedStoredWorkEvent, type LiveSignal, type StoredWorkEvent } from '../types.ts'
+import { CLAIMED_TURNS_LABEL, LIVE_EXPIRY_MS, LIVE_TTL_MS, type AttributedStoredWorkEvent, type LiveSignal, type StoredWorkEvent } from '../types.ts'
 import { liveStates, type LiveProject, maxFilterValues, withPlayAllowance } from './report.ts'
 import type {
 	ActivityInterval,
@@ -964,7 +964,7 @@ function buildExecutors(
 			last_activity_at: times ? new Date(times.activity).toISOString() : null,
 			last_synchronized_at: times ? new Date(times.sync).toISOString() : null,
 			credential_state:
-				label === 'amp-orb'
+				label === 'amp-orb' || label === CLAIMED_TURNS_LABEL
 					? 'not-applicable'
 					: matchingCredentials.some((credential) => credential.revokedAt === null)
 						? 'active'

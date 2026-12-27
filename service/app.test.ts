@@ -218,6 +218,11 @@ test('owner previews, backfills and removes only the claimed time, including ove
 		expect((await post({ key, claim, revision: preview.revision })).status).toBe(200)
 		expect(await summary()).toBe(15)
 		expect(store.attributedEvents().filter(e => e.projectSlug === 'studio')).toHaveLength(2)
+		const report = () => buildDashboardReport(store, { projects: [], executors: [], range: { preset: 7 } }, now)
+		const executors = report().executors
+		if (executors.state !== 'ready') throw new Error('Missing executor details')
+		expect(executors.data.find(e => e.label === 'Claimed turns')).toMatchObject({ credential_state: 'not-applicable' })
+		expect(executors.data.find(e => e.label === 'unassigned-executor')).toMatchObject({ credential_state: 'active' })
 		const repeat = await (await post({ key, claim })).json()
 		expect(repeat).toMatchObject({ previous: 1, delta: 0 })
 		await post({ key, claim, revision: repeat.revision })
@@ -232,6 +237,7 @@ test('owner previews, backfills and removes only the claimed time, including ove
 		const removal = await (await post({ key, claim: null })).json()
 		expect((await post({ key, claim: null, revision: removal.revision })).status).toBe(200)
 		expect(store.events()).toEqual(original)
+		expect(report().available_executors).not.toContain('Claimed turns')
 		expect(store.countingMode(key)).toBe('no-grace')
 		expect(logs.join('')).not.toContain(key)
 	} finally { store.close() }

@@ -3,7 +3,7 @@ import { buildSessionIntervals, unionIntervals, type Interval } from './aggregat
 import { IDLE_GRACE_MS, isCanonicalProjectSlug } from './config.ts'
 import { projectTrack, type ProjectRules } from './groups.ts'
 import { isThreadKey } from './protocol.ts'
-import type { AttributedStoredWorkEvent, CountingMode, StoredWorkEvent } from './types.ts'
+import { CLAIMED_TURNS_LABEL, type AttributedStoredWorkEvent, type CountingMode, type StoredWorkEvent } from './types.ts'
 
 export type ClaimedTurn = { start: number; end: number; until: number }
 export type Claim = { project: string; account: string; turns: ClaimedTurn[] }
@@ -30,7 +30,7 @@ export function claimEvents(key: string, claim: Claim, mode: CountingMode, recei
 	return claim.turns.flatMap(({ start, end, until }, index) => {
 		const sessionId = `${key}:${start}`
 		return ([start, end] as const).map((time, i) => ({
-			schemaVersion: 2, projectSlug: claim.project, executorLabel: 'unassigned-executor',
+			schemaVersion: 2, projectSlug: claim.project, executorLabel: CLAIMED_TURNS_LABEL,
 			sourceInstance: 'claimed-turns', sessionId, sourceSequence: index * 2 + i + 1,
 			eventId: `${sessionId}:${i}`, kind: i ? 'agent.end' : 'agent.start',
 			occurredAtMs: time, occurredAt: new Date(time).toISOString(),
