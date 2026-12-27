@@ -1,4 +1,5 @@
 import { summarizeWork } from './aggregation.ts'
+import { parseClaim } from './claims.ts'
 import { isBearerToken, type OidcVerifier } from './auth.ts'
 import { SERVICE_TIMEZONE } from './config.ts'
 import { policyOn, type ProjectRules } from './groups.ts'
@@ -222,6 +223,24 @@ async function authenticatedResponse(
 			as_of: new Date(now()).toISOString(),
 			...plan,
 		})
+	}
+	if (url.pathname === '/v1/turn-claims') {
+		if (principal.kind !== 'bearer') return json({ error: 'forbidden' }, 403)
+		if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { allow: 'POST' })
+		if (!isJsonRequest(request)) return json({ error: 'unsupported_media_type' }, 415)
+		const body = await requestBody(request)
+		if (body.outcome === 'too_large') return json({ error: 'payload_too_large' }, 413)
+		const value = body.outcome === 'valid' ? body.value : null
+		if (url.search || !value || typeof value !== 'object' || !('key' in value) || !isThreadKey(value.key) ||
+			!('claim' in value) || Object.keys(value).some(k => !['key', 'claim', 'revision'].includes(k))) {
+			return json({ error: 'invalid_request' }, 400)
+		}
+		const time = now()
+		const claim = value.claim === null ? null : parseClaim(value.claim, time)
+		const revision = 'revision' in value ? value.revision : undefined
+		if (claim === undefined || (revision !== undefined && !isThreadKey(revision))) return json({ error: 'invalid_request' }, 400)
+		const result = store.claimTurns(value.key, claim, time, revision, workProjects)
+		return result ? json(result) : json({ error: 'claim_conflict' }, 409)
 	}
 	if (url.pathname.startsWith('/v1/thread-counting/')) {
 		const key = url.pathname.slice('/v1/thread-counting/'.length)
