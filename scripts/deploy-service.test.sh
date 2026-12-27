@@ -173,7 +173,8 @@ cat > "$fake_bin/ssh" <<'EOF'
 set -euo pipefail
 command="${*: -1}"
 printf '%s\n' "$command" >> "$TEST_SSH_LOG"
-state="$(cat "$TEST_RUNNING_STATE" 2>/dev/null || printf prior)"
+state=prior
+if [[ -f "$TEST_RUNNING_STATE" ]]; then state="$(<"$TEST_RUNNING_STATE")"; fi
 if [[ -n "${TEST_SQLITE_DIRECTORY:-}" && "$command" == *'sqlite3 -readonly'* ]]; then
 	live=pre
 	if [[ "$state" == candidate ]]; then live=candidate; fi
@@ -221,28 +222,30 @@ case "$command" in
 	*"--arg name 'CUKUP_DASHBOARD_HOSTNAME'"*) printf '%s' dashboard.example.test | sha256sum | cut -d' ' -f1 ;;
 	*"--arg name 'CUKUP_SIDEVIEW_WEBHOOK'"*) printf '%s\n' "${TEST_PRIOR_WEBHOOK_ENTRY:-}" ;;
 	*"--arg name 'CUKUP_WORK_PROJECTS'"*|*"--arg name 'CUKUP_OIDC_CONTRIBUTORS'"*|*"--arg name 'CUKUP_APNS_"*|*"--arg ignore "*)
-		environment='["KAMAL_VERSION=fixture","PORT=3000"]'
+		environment=(KAMAL_VERSION=fixture PORT=3000)
 		if [[ "$state" == candidate ]]; then
 			apns="${TEST_RUNNING_APNS-${CUKUP_APNS_PRODUCTION:-}}"
 			ids="${TEST_RUNNING_IDS-${CUKUP_OIDC_CONTRIBUTORS:-}}"
-			environment="$(jq -c --arg setting "CUKUP_WORK_PROJECTS=${TEST_RUNNING_WORK_PROJECTS-client-portal,docs}" '. + [$setting]' <<< "$environment")"
+			environment+=("CUKUP_WORK_PROJECTS=${TEST_RUNNING_WORK_PROJECTS-client-portal,docs}")
 			webhook="${TEST_RUNNING_WEBHOOK:-}"
-			if [[ -n "$webhook" ]]; then environment="$(jq -c --arg webhook "CUKUP_SIDEVIEW_WEBHOOK=$webhook" '. + [$webhook]' <<< "$environment")"; fi
-			if [[ "${TEST_POST_ENV_DRIFT:-0}" == 1 ]]; then environment="$(jq -c '. + ["OTHER_SETTING=changed"]' <<< "$environment")"; fi
+			if [[ -n "$webhook" ]]; then environment+=("CUKUP_SIDEVIEW_WEBHOOK=$webhook"); fi
+			if [[ "${TEST_POST_ENV_DRIFT:-0}" == 1 ]]; then environment+=(OTHER_SETTING=changed); fi
 		else
 			setting="${TEST_PRIOR_WORK_PROJECTS_ENTRY:-}"
 			ids="${TEST_PRIOR_IDS:-}"
 			apns="${TEST_PRIOR_APNS:-}"
-			if [[ "$state" == rolled-back ]]; then apns="$(cat "$TEST_RUNNING_STATE.rollback-apns")"; fi
-			if [[ "$state" == rolled-back ]]; then ids="$(cat "$TEST_RUNNING_STATE.rollback-ids")"; fi
-			if [[ "$state" == rolled-back ]]; then setting="$(cat "$TEST_RUNNING_STATE.rollback-env")"; fi
-			if [[ -n "$setting" ]]; then environment="$(jq -c --arg setting "$setting" '. + [$setting]' <<< "$environment")"; fi
+			if [[ "$state" == rolled-back ]]; then
+				apns="$(<"$TEST_RUNNING_STATE.rollback-apns")"
+				ids="$(<"$TEST_RUNNING_STATE.rollback-ids")"
+				setting="$(<"$TEST_RUNNING_STATE.rollback-env")"
+			fi
+			if [[ -n "$setting" ]]; then environment+=("$setting"); fi
 			webhook="${TEST_PRIOR_WEBHOOK_ENTRY:-}"
-			if [[ -n "$webhook" ]]; then environment="$(jq -c --arg webhook "$webhook" '. + [$webhook]' <<< "$environment")"; fi
+			if [[ -n "$webhook" ]]; then environment+=("$webhook"); fi
 		fi
-		if [[ -n "$apns" ]]; then environment="$(jq -c --arg key "CUKUP_APNS_PRODUCTION=$apns" '. + [$key]' <<< "$environment")"; fi
-		if [[ -n "$ids" ]]; then environment="$(jq -c --arg ids "CUKUP_OIDC_CONTRIBUTORS=$ids" '. + [$ids]' <<< "$environment")"; fi
-		jq -nc --argjson env "$environment" '[{Config:{Env:$env},HostConfig:{Binds:[]}}]' |
+		if [[ -n "$apns" ]]; then environment+=("CUKUP_APNS_PRODUCTION=$apns"); fi
+		if [[ -n "$ids" ]]; then environment+=("CUKUP_OIDC_CONTRIBUTORS=$ids"); fi
+		jq -nc --args '[{Config:{Env:$ARGS.positional},HostConfig:{Binds:[]}}]' "${environment[@]}" |
 			bash -o pipefail -c "${command#* | }"
 		;;
 	*"--arg name 'CUKUP_"*) printf '%s' "${TEST_RUNTIME_SECRET_VALUE:-test}" | sha256sum | cut -d' ' -f1 ;;
@@ -385,6 +388,11 @@ case "$url" in
 esac
 EOF
 
+cat > "$fake_bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$TEST_SLEEP_LOG"
+EOF
+
 chmod +x "$fake_bin"/* "$remote_bin/docker"
 reset_remote_host
 key="$root/key"
@@ -395,6 +403,7 @@ run_operator() {
 	local summary="$1"
 	local revision="${3:-$candidate}"
 	PATH="$fake_bin:$PATH" \
+		TEST_SLEEP_LOG="$root/sleep.log" \
 		TEST_REAL_GIT="$real_git" \
 		TEST_REAL_BUN="$real_bun" \
 		TEST_RUNNING_STATE="$root/running-state" \
@@ -632,9 +641,15 @@ rm -f "$root/running-state" "$root/running-state.recreated"
 : > "$root/kamal.log"
 for control in TEST_PULL_FAILURES=3 TEST_REMOTE_DIGEST_HEX=c; do
 	: > "$root/kamal.log"
+	: > "$root/sleep.log"
 	if (export "$control"; TEST_TRUST_BASELINE=1 run_operator "$root/staging-failure" deploy) > "$root/staging-log" 2>&1; then
 		printf 'deployment with an unavailable or mismatched staged image unexpectedly passed\n' >&2
 		exit 1
+	fi
+	if [[ "$control" == TEST_PULL_FAILURES=3 ]]; then
+		test "$(cat "$root/sleep.log")" = $'2\n4'
+	else
+		test ! -s "$root/sleep.log"
 	fi
 	grep -Fq 'failed-before-deploy' "$root/staging-failure"
 	grep -Fxq 'deployment failed at phase: remote-image-staging' "$root/staging-log"
@@ -644,8 +659,10 @@ for control in TEST_PULL_FAILURES=3 TEST_REMOTE_DIGEST_HEX=c; do
 done
 
 : > "$root/kamal.log"
+: > "$root/sleep.log"
 reset_remote_host
 TEST_CONFIG_APNS='new:fixture==' TEST_CONFIG_IDS=second:studio,third:lab TEST_TRUST_BASELINE=1 TEST_PULL_FAILURES=1 run_operator "$root/deployed-summary" deploy
+test "$(cat "$root/sleep.log")" = 2
 grep -Fq '`deploy` `success`' "$root/deployed-summary"
 test "$(cat "$root/running-state")" = candidate
 test "$(grep -Fc "$candidate build pull" "$root/kamal.log")" = 2
