@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { myTurns } from './claim-my-turns.ts'
 
 const at = (ms: number) => new Date(ms).toISOString()
@@ -6,6 +9,40 @@ const prompt = (ms: number, user?: string) => ({ role: 'user', createdAt: at(ms)
 	meta: { fromUserID: user, sentAt: ms }, content: [{ type: 'text' }] })
 const reply = (ms: number, stopReason = 'end_turn') => ({ role: 'assistant', createdAt: at(ms),
 	state: { type: 'complete', stopReason }, content: [] })
+
+test('preview exports and counts only the requested saved account, even when another is active', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'cukup-claim-'))
+	const id = 'T-00000000-0000-0000-0000-000000000001'
+	const accounts = [
+		{ active: true, email: 'first@example.test', userID: 'first' },
+		{ active: false, email: 'second@example.test', userID: 'second' },
+	]
+	const thread = { id, creatorUserID: 'other', messages: [prompt(1, 'first'), reply(2), prompt(4, 'second'), reply(9)] }
+	const received: unknown[] = []
+	const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+		const { claim } = await request.json()
+		received.push(claim.turns)
+		return Response.json({ revision: 'a'.repeat(64), turns: claim.turns, project: claim.project,
+			configured: true, track: 'work', mode: 'normal', projectDelta: 0, workDelta: 0, playDelta: 0, delta: 0, previous: 0 })
+	} })
+	try {
+		writeFileSync(join(dir, 'token'), 'x'.repeat(40), { mode: 0o600 })
+		writeFileSync(join(dir, 'amp'), `#!/bin/sh
+case "$*" in
+  'account list --json') echo '${JSON.stringify({ accounts })}' ;;
+  '--runner-account-email second@example.test threads export ${id}') echo '${JSON.stringify(thread)}' ;;
+  *) exit 1 ;;
+esac\n`, { mode: 0o700 })
+		const child = Bun.spawn([process.execPath, join(import.meta.dir, 'claim-my-turns.ts'), 'preview', id, 'studio', 'second@example.test'], {
+			env: { PATH: dir, CUKUP_SERVICE_URL: server.url.origin, CUKUP_TOKEN_FILE: join(dir, 'token') },
+		})
+		expect(await child.exited).toBe(0)
+		expect(received).toEqual([[{ start: 4, end: 9, until: 900009 }]])
+	} finally {
+		server.stop(true)
+		rmSync(dir, { recursive: true, force: true })
+	}
+})
 
 test('only direct completed turns qualify, with grace bounded by the next prompt and snapshot', () => {
 	const thread = { id: 'shared', creatorUserID: 'other', messages: [
