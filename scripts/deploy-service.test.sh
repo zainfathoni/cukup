@@ -173,7 +173,8 @@ cat > "$fake_bin/ssh" <<'EOF'
 set -euo pipefail
 command="${*: -1}"
 printf '%s\n' "$command" >> "$TEST_SSH_LOG"
-state="$(cat "$TEST_RUNNING_STATE" 2>/dev/null || printf prior)"
+state=prior
+if [[ -f "$TEST_RUNNING_STATE" ]]; then state="$(<"$TEST_RUNNING_STATE")"; fi
 if [[ -n "${TEST_SQLITE_DIRECTORY:-}" && "$command" == *'sqlite3 -readonly'* ]]; then
 	live=pre
 	if [[ "$state" == candidate ]]; then live=candidate; fi
@@ -221,28 +222,30 @@ case "$command" in
 	*"--arg name 'CUKUP_DASHBOARD_HOSTNAME'"*) printf '%s' dashboard.example.test | sha256sum | cut -d' ' -f1 ;;
 	*"--arg name 'CUKUP_SIDEVIEW_WEBHOOK'"*) printf '%s\n' "${TEST_PRIOR_WEBHOOK_ENTRY:-}" ;;
 	*"--arg name 'CUKUP_WORK_PROJECTS'"*|*"--arg name 'CUKUP_OIDC_CONTRIBUTORS'"*|*"--arg name 'CUKUP_APNS_"*|*"--arg ignore "*)
-		environment='["KAMAL_VERSION=fixture","PORT=3000"]'
+		environment=(KAMAL_VERSION=fixture PORT=3000)
 		if [[ "$state" == candidate ]]; then
 			apns="${TEST_RUNNING_APNS-${CUKUP_APNS_PRODUCTION:-}}"
 			ids="${TEST_RUNNING_IDS-${CUKUP_OIDC_CONTRIBUTORS:-}}"
-			environment="$(jq -c --arg setting "CUKUP_WORK_PROJECTS=${TEST_RUNNING_WORK_PROJECTS-client-portal,docs}" '. + [$setting]' <<< "$environment")"
+			environment+=("CUKUP_WORK_PROJECTS=${TEST_RUNNING_WORK_PROJECTS-client-portal,docs}")
 			webhook="${TEST_RUNNING_WEBHOOK:-}"
-			if [[ -n "$webhook" ]]; then environment="$(jq -c --arg webhook "CUKUP_SIDEVIEW_WEBHOOK=$webhook" '. + [$webhook]' <<< "$environment")"; fi
-			if [[ "${TEST_POST_ENV_DRIFT:-0}" == 1 ]]; then environment="$(jq -c '. + ["OTHER_SETTING=changed"]' <<< "$environment")"; fi
+			if [[ -n "$webhook" ]]; then environment+=("CUKUP_SIDEVIEW_WEBHOOK=$webhook"); fi
+			if [[ "${TEST_POST_ENV_DRIFT:-0}" == 1 ]]; then environment+=(OTHER_SETTING=changed); fi
 		else
 			setting="${TEST_PRIOR_WORK_PROJECTS_ENTRY:-}"
 			ids="${TEST_PRIOR_IDS:-}"
 			apns="${TEST_PRIOR_APNS:-}"
-			if [[ "$state" == rolled-back ]]; then apns="$(cat "$TEST_RUNNING_STATE.rollback-apns")"; fi
-			if [[ "$state" == rolled-back ]]; then ids="$(cat "$TEST_RUNNING_STATE.rollback-ids")"; fi
-			if [[ "$state" == rolled-back ]]; then setting="$(cat "$TEST_RUNNING_STATE.rollback-env")"; fi
-			if [[ -n "$setting" ]]; then environment="$(jq -c --arg setting "$setting" '. + [$setting]' <<< "$environment")"; fi
+			if [[ "$state" == rolled-back ]]; then
+				apns="$(<"$TEST_RUNNING_STATE.rollback-apns")"
+				ids="$(<"$TEST_RUNNING_STATE.rollback-ids")"
+				setting="$(<"$TEST_RUNNING_STATE.rollback-env")"
+			fi
+			if [[ -n "$setting" ]]; then environment+=("$setting"); fi
 			webhook="${TEST_PRIOR_WEBHOOK_ENTRY:-}"
-			if [[ -n "$webhook" ]]; then environment="$(jq -c --arg webhook "$webhook" '. + [$webhook]' <<< "$environment")"; fi
+			if [[ -n "$webhook" ]]; then environment+=("$webhook"); fi
 		fi
-		if [[ -n "$apns" ]]; then environment="$(jq -c --arg key "CUKUP_APNS_PRODUCTION=$apns" '. + [$key]' <<< "$environment")"; fi
-		if [[ -n "$ids" ]]; then environment="$(jq -c --arg ids "CUKUP_OIDC_CONTRIBUTORS=$ids" '. + [$ids]' <<< "$environment")"; fi
-		jq -nc --argjson env "$environment" '[{Config:{Env:$env},HostConfig:{Binds:[]}}]' |
+		if [[ -n "$apns" ]]; then environment+=("CUKUP_APNS_PRODUCTION=$apns"); fi
+		if [[ -n "$ids" ]]; then environment+=("CUKUP_OIDC_CONTRIBUTORS=$ids"); fi
+		jq -nc --args '[{Config:{Env:$ARGS.positional},HostConfig:{Binds:[]}}]' "${environment[@]}" |
 			bash -o pipefail -c "${command#* | }"
 		;;
 	*"--arg name 'CUKUP_"*) printf '%s' "${TEST_RUNTIME_SECRET_VALUE:-test}" | sha256sum | cut -d' ' -f1 ;;
