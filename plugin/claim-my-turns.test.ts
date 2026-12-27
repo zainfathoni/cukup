@@ -76,10 +76,12 @@ test('follow-ups keep the original start, and cancelled or truncated turns do no
 
 test('a cancelled or interrupted exchange cannot extend a later claim', () => {
 	const tool = reply(2, 'tool_use')
+	const cancelled = { ...tool, state: { type: 'cancelled', stopReason: 'tool_use' } }
 	const limit = 2 + 15 * 60_000
 	const later = 8 * 60 * 60_000
 	for (const { between, next, start } of [
-		{ between: [{ ...tool, state: { type: 'cancelled', stopReason: 'tool_use' } }], next: 3, start: 3 },
+		{ between: [cancelled], next: 3, start: 3 },
+		{ between: [cancelled, { role: 'user', createdAt: at(3), content: [{ type: 'tool_result' }] }], next: 4, start: 4 },
 		{ between: [tool], next: limit, start: 1 },
 		{ between: [tool, { role: 'info', createdAt: at(limit), content: [] }], next: limit + 1, start: limit + 1 },
 		{ between: [tool, { role: 'user', createdAt: at(later - 1), content: [{ type: 'tool_result' }] }], next: later, start: later },

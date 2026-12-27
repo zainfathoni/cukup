@@ -37,7 +37,7 @@ export function myTurns(thread: AmpExport, id: string, user: string, cutoff: num
 		if (role === 'info') continue
 		// A late tool result must not reconnect a later prompt to an interrupted turn.
 		if (time <= followUpUntil) followUpUntil = time + IDLE_GRACE_MS
-		if (!idle && role === 'user' && !meta?.fromUserID && !meta?.sentAt && content.length &&
+		if (role === 'user' && !meta?.fromUserID && !meta?.sentAt && content.length &&
 			content.every(part => part.type === 'tool_result')) continue
 		if (role === 'assistant' && (state?.type === 'complete' || state?.type === 'cancelled')) {
 			if (state.type === 'complete' && state.stopReason === 'tool_use') {
