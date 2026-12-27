@@ -34,7 +34,11 @@ Preview shows Jakarta times and the changes to the project, Work, Play and All a
 
 Backfill and undo ask for confirmation after a fresh preview. Backfill is a snapshot. Run it again for later turns or more elapsed grace. Undo removes all claims for this thread, even if you no longer have Amp access. It keeps collected events and thread settings. Undo before you change the account or project.
 
-The [local command](../plugin/claim-my-turns.ts) reads the export in memory. It rejects owned threads and ignores relayed messages. Your follow-ups in the same turn keep the first prompt’s start time. If another person joins that turn, the command skips the entire exchange. It reports how many of your direct prompts it skipped. These include image-only prompts, timestamp mismatches, and cancelled, truncated or unfinished turns.
+During a service deployment, use preview only. Wait until the deployment finishes before you backfill or undo a claim. If an existing claim changes after the backup, the data check can fail during deployment and again during rollback.
+
+The [local command](../plugin/claim-my-turns.ts) reads the export in memory. It rejects owned threads and ignores relayed messages. If another person joins your turn, the command skips the entire exchange. It reports how many of your direct prompts it skipped. These include image-only prompts, timestamp mismatches, and cancelled, truncated or unfinished turns.
+
+Your follow-ups keep the first prompt’s start time unless you cancel the turn or activity stops for more than 15 minutes. In those cases, the command skips the unfinished prompts and starts at your next prompt. This can omit time from a long tool call.
 
 Export timestamps estimate turn duration. Normal grace stops at the next prompt or the snapshot time, whichever comes first. No grace and Excluded still apply. The service trusts the owner machine to check authorship. It receives hashed thread and account keys, the selected slug and interval times. It does not receive the export. Older service versions ignore the separate claim table on rollback.
 

@@ -28,16 +28,19 @@ export function myTurns(thread: AmpExport, id: string, user: string, cutoff: num
 	let pending = 0
 	let idle = true
 	let start: number | undefined
+	let followUpUntil = 0
 	let last = 0
 	for (const { role, createdAt, meta, content, state } of thread.messages) {
 		const time = Date.parse(createdAt)
 		if (!Number.isFinite(time) || time < last) throw new Error('Cannot verify the message order.')
 		last = time
 		if (role === 'info') continue
+		// A late tool result must not reconnect a later prompt to an interrupted turn.
+		if (time <= followUpUntil) followUpUntil = time + IDLE_GRACE_MS
 		if (!idle && role === 'user' && !meta?.fromUserID && !meta?.sentAt && content.length &&
 			content.every(part => part.type === 'tool_result')) continue
 		if (role === 'assistant' && (state?.type === 'complete' || state?.type === 'cancelled')) {
-			if (state.stopReason === 'tool_use') {
+			if (state.type === 'complete' && state.stopReason === 'tool_use') {
 				idle = false
 				continue
 			}
@@ -56,8 +59,12 @@ export function myTurns(thread: AmpExport, id: string, user: string, cutoff: num
 			// Keep the first prompt only while every follow-up has the same verified author.
 			if (direct && meta.sentAt === time && content.some(part => part.type === 'text' && !part.hidden) &&
 				(idle || start !== undefined)) {
-				start ??= time
-				pending = idle ? 1 : pending + 1
+				if (idle || time > followUpUntil) {
+					start = time
+					pending = 0
+				}
+				followUpUntil = time + IDLE_GRACE_MS
+				pending++
 			} else start = undefined
 			idle = false
 		}
