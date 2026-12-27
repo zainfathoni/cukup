@@ -239,7 +239,7 @@ async function authenticatedResponse(
 		const claim = value.claim === null ? null : parseClaim(value.claim, time)
 		const revision = 'revision' in value ? value.revision : undefined
 		if (claim === undefined || (revision !== undefined && !isThreadKey(revision))) return json({ error: 'invalid_request' }, 400)
-		const result = store.claimTurns(value.key, claim, time, revision)
+		const result = store.claimTurns(value.key, claim, time, revision, workProjects)
 		return result ? json(result) : json({ error: 'claim_conflict' }, 409)
 	}
 	if (url.pathname.startsWith('/v1/thread-counting/')) {

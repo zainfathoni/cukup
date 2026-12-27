@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from './app.ts'
+import { parseGroups } from './groups.ts'
 import { buildDashboardReport, dashboardSnapshotReader } from './dashboard/report-builder.ts'
 import { runnerBinding } from './runner-binding.ts'
 import { MAX_CLOCK_SKEW_MS } from './config.ts'
@@ -203,8 +204,16 @@ test('owner previews, backfills and removes only the claimed time, including ove
 		}
 		await post({ events: [wireEvent(1), wireEvent(2, 'agent.end')] }, token, 'events:batch')
 		const original = store.events()
+		const unlisted = await (await post({ key, claim })).json()
+		expect(unlisted).toMatchObject({ configured: false, track: 'play', playDelta: 300_000, workDelta: 0 })
+		store.seedGroups(parseGroups([{ name: 'Studio', projects: ['studio'], track: 'work' }]))
+		expect((await post({ key, claim, revision: unlisted.revision })).status).toBe(409)
+		const overlap = { ...claim, turns: [{ start: now - 120_000, end: now - 60_000, until: now }] }
+		expect(await (await post({ key, claim: overlap })).json()).toMatchObject({
+			delta: 0, projectDelta: 120_000, workDelta: 120_000, playDelta: 0, track: 'work', configured: true,
+		})
 		const preview = await (await post({ key, claim })).json()
-		expect(preview).toMatchObject({ previous: 0, delta: 300_000, mode: 'normal' })
+		expect(preview).toMatchObject({ previous: 0, delta: 300_000, mode: 'normal', workDelta: 420_000 })
 		expect(await summary()).toBe(10)
 		expect((await post({ key, claim, revision: preview.revision })).status).toBe(200)
 		expect(await summary()).toBe(15)
@@ -214,7 +223,7 @@ test('owner previews, backfills and removes only the claimed time, including ove
 		await post({ key, claim, revision: repeat.revision })
 		expect(store.events()).toHaveLength(4)
 		const undo = await (await post({ key, claim: null })).json()
-		expect(undo.delta).toBe(-300_000)
+		expect(undo).toMatchObject({ delta: -300_000, projectDelta: -420_000, workDelta: -420_000, playDelta: 0 })
 		store.setCountingMode(key, 'excluded')
 		expect(await summary()).toBe(10)
 		expect((await post({ key, claim: null, revision: undo.revision })).status).toBe(409)

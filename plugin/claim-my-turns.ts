@@ -104,16 +104,19 @@ async function main([action, input, project, email, ...extra]: string[]) {
 		return await response.json() as ReturnType<typeof claimPreview>
 	}
 	const preview = await send()
-	if (!/^[a-f0-9]{64}$/.test(preview.revision)) throw new Error('Invalid claim preview.')
+	if (!/^[a-f0-9]{64}$/.test(preview.revision) || ![preview.projectDelta, preview.workDelta, preview.playDelta, preview.delta].every(Number.isSafeInteger)) {
+		throw new Error('Invalid claim preview. Check the service version.')
+	}
 	if (!preview.turns.length) return console.log('No claim to undo.')
 	const clock = new Intl.DateTimeFormat('sv-SE', { timeZone: SERVICE_TIMEZONE, dateStyle: 'short', timeStyle: 'medium' })
-	console.log(`${id} • ${preview.project} • ${preview.mode} • ${SERVICE_TIMEZONE}`)
+	console.log(`${id} • ${preview.project} (${preview.track}) • ${preview.mode} • ${SERVICE_TIMEZONE}`)
+	if (!preview.configured) console.warn('Unlisted project. Check the spelling. Cukup counts it as Play.')
 	console.log(`Previously claimed: ${preview.previous}. Turns to ${action === 'undo' ? 'remove' : 'backfill'}: ${preview.turns.length}.`)
 	for (const { start, end, until } of preview.turns) {
 		const grace = preview.mode === 'normal' ? until - end : 0
 		console.log(`${clock.format(start)} to ${clock.format(end)}: ${(end - start) / 1000}s + ${grace / 1000}s grace`)
 	}
-	console.log(`Net change across all projects after overlap: ${preview.delta / 1000}s`)
+	console.log(`Net change after overlap: ${preview.project} ${preview.projectDelta / 1000}s • Work ${preview.workDelta / 1000}s • Play ${preview.playDelta / 1000}s • All ${preview.delta / 1000}s`)
 	if (action === 'preview') return
 	if (!process.stdin.isTTY || prompt(`Type ${action} to confirm`) !== action) return console.log('Nothing changed.')
 	await send(preview.revision)

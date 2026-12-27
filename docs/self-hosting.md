@@ -30,7 +30,9 @@ bun run claim-my-turns backfill THREAD studio
 bun run claim-my-turns undo THREAD
 ```
 
-Preview shows Jakarta times and the change to All after overlap. Backfill and undo ask for confirmation after a fresh preview. Backfill is a snapshot. Run it again for later turns or more elapsed grace. Undo removes all claims for this thread, even if you no longer have Amp access. It keeps collected events and thread settings. Undo before you change the account or project.
+Preview shows Jakarta times and the changes to the project, Work, Play and All after overlap. A Work claim that overlaps Play can increase Work while All stays the same. Check the spelling if the command warns that a project is unlisted. Cukup counts unlisted projects as Play.
+
+Backfill and undo ask for confirmation after a fresh preview. Backfill is a snapshot. Run it again for later turns or more elapsed grace. Undo removes all claims for this thread, even if you no longer have Amp access. It keeps collected events and thread settings. Undo before you change the account or project.
 
 The [local command](../plugin/claim-my-turns.ts) reads the export in memory. It rejects owned threads and ignores relayed messages. Your follow-ups in the same turn keep the first prompt’s start time. If another person joins that turn, the command skips the entire exchange. It reports how many of your direct prompts it skipped. These include image-only prompts, timestamp mismatches, and cancelled, truncated or unfinished turns.
 

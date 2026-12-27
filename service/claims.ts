@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { buildGlobalIntervals } from './aggregation.ts'
+import { buildSessionIntervals, unionIntervals, type Interval } from './aggregation.ts'
 import { IDLE_GRACE_MS, isCanonicalProjectSlug } from './config.ts'
+import { projectTrack, type ProjectRules } from './groups.ts'
 import { isThreadKey } from './protocol.ts'
 import type { AttributedStoredWorkEvent, CountingMode, StoredWorkEvent } from './types.ts'
 
@@ -40,12 +41,22 @@ export function claimEvents(key: string, claim: Claim, mode: CountingMode, recei
 }
 
 export function claimPreview(key: string, current: Claim | null, next: Claim | null, mode: CountingMode,
-	events: StoredWorkEvent[], now: number) {
-	const base = events.filter(e => e.sourceInstance !== 'claimed-turns' || !e.sessionId.startsWith(`${key}:`))
-	const total = (claim: Claim | null) => buildGlobalIntervals(claim ? base.concat(claimEvents(key, claim, mode, now)) : base, now)
+	events: StoredWorkEvent[], now: number, rules?: ProjectRules) {
+	const project = next?.project ?? current?.project
+	const track = projectTrack(project, rules)
+	const configured = !!(project && rules && ('byProject' in rules ? rules.byProject : rules).has(project))
+	const base = buildSessionIntervals(events.filter(e =>
+		e.sourceInstance !== 'claimed-turns' || !e.sessionId.startsWith(`${key}:`)), now)
+	const before = current ? buildSessionIntervals(claimEvents(key, current, mode, now), now) : []
+	const after = next ? buildSessionIntervals(claimEvents(key, next, mode, now), now) : []
+	const total = (intervals: Interval[]) => unionIntervals(intervals)
 		.reduce((sum, interval) => sum + interval.endMs - interval.startMs, 0)
-	const delta = total(next) - total(current)
-	const revision = createHash('sha256').update(JSON.stringify([key, current, next, mode, delta])).digest('hex')
-	return { revision, mode, delta, previous: current?.turns.length ?? 0,
-		project: next?.project ?? current?.project, turns: next?.turns ?? current?.turns ?? [] }
+	const change = (existing: Interval[]) => total(existing.concat(after)) - total(existing.concat(before))
+	// Reports filter by project or track before combining overlapping windows.
+	const trackDelta = change(base.filter(({ start }) => projectTrack(start.projectSlug, rules) === track))
+	const totals = { track, configured, delta: change(base),
+		projectDelta: change(base.filter(({ start }) => start.projectSlug === project)),
+		workDelta: track === 'work' ? trackDelta : 0, playDelta: track === 'play' ? trackDelta : 0 }
+	const revision = createHash('sha256').update(JSON.stringify([key, current, next, mode, totals])).digest('hex')
+	return { revision, mode, ...totals, previous: current?.turns.length ?? 0, project, turns: next?.turns ?? current?.turns ?? [] }
 }

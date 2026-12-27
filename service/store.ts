@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import type { ActivityRequest, Subscription } from './live-activity.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { jakartaDate, parseGroups, validPlayDefaults, type ProjectGroups } from './groups.ts'
+import { jakartaDate, parseGroups, validPlayDefaults, type ProjectGroups, type ProjectRules } from './groups.ts'
 import { planDaysOff } from './days-off.ts'
 import { claimEvents, claimPreview, type Claim } from './claims.ts'
 import { chmodSync, mkdirSync } from 'node:fs'
@@ -713,7 +713,7 @@ export class ServiceStore {
 		})
 	}
 
-	claimTurns(key: string, next: Claim | null, now: number, revision?: string) {
+	claimTurns(key: string, next: Claim | null, now: number, revision?: string, workProjects?: ProjectRules) {
 		const change = this.#database.transaction(() => {
 			const row = this.#database.query<{ body: string }, [string]>(
 				'SELECT body FROM turn_claims WHERE thread_key = ?',
@@ -722,7 +722,8 @@ export class ServiceStore {
 			// Do not silently replace another account or drop history after compaction.
 			if (current && next && (current.account !== next.account || current.project !== next.project ||
 				current.turns.some(({ start, end }, i) => next.turns[i]?.start !== start || next.turns[i]?.end !== end))) return
-			const preview = claimPreview(key, current, next, this.countingMode(key), this.events(), now)
+			const preview = claimPreview(key, current, next, this.countingMode(key), this.events(), now,
+				this.groupSettings() ?? workProjects)
 			if (revision === undefined) return preview
 			if (revision !== preview.revision) return
 			if (!next) this.#database.query('DELETE FROM turn_claims WHERE thread_key = ?').run(key)
