@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from '../service/app.ts'
+import { parseGroups } from '../service/groups.ts'
 import { runnerBinding } from '../service/runner-binding.ts'
 import { ServiceLogger } from '../service/logger.ts'
 import { ServiceStore } from '../service/store.ts'
@@ -91,6 +92,7 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 	const root = mkdtempSync(join(tmpdir(), 'cukup-contributor-'))
 	const store = new ServiceStore(join(root, 'service', 'state.sqlite'))
 	const token = 'synthetic-contributor-token'.repeat(2)
+	store.seedGroups(parseGroups([{ name: 'Studio', projects: ['studio'], track: 'work' }]))
 	const app = createApp({ store, apiHostname: 'api.example.test', dashboardHostname: 'example.test',
 		logger: new ServiceLogger(() => {}), oidcVerifier: { verify: async value => value === token &&
 			{ kind: 'oidc', contributor: { namespace: 'account', alias: 'studio' } } } })
@@ -138,7 +140,7 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 		for (const alias of ['wrong', 'studio']) {
 			process.env.CUKUP_PROJECT_ALIAS = alias
 			const hooks = new Map<string, (event: unknown, ctx: unknown) => Promise<void>>()
-			const tools = new Map<string, () => Promise<string>>()
+			const tools = new Map<string, (input?: Record<string, string>) => Promise<string>>()
 			let failSubscription = false
 			let updateState: (value: string) => void = () => {}
 			let dispose = async () => {}
@@ -175,7 +177,17 @@ test('only the matching orb uploads, without project lookups, thread links or pe
 				expect(requests.filter(r => r.includes('/v1/live '))).toHaveLength(1)
 			}
 			await hooks.get('agent.end')!(event, ctx)
-			expect([...tools.keys()]).toEqual(['work_hours_sync_status'])
+			expect([...tools.keys()]).toEqual(['work_hours_sync_status', 'work_hours_group_plan'])
+			const plan = tools.get('work_hours_group_plan')!
+			const weekStart = '2026-12-28'
+			await expect(plan({ weekStart, group: 'Another' })).rejects.toThrow('only weekStart')
+			if (alias === 'wrong') await expect(plan({ weekStart })).rejects.toThrow('alias mismatch')
+			else {
+				await expect(plan({ weekStart: '2026-12-29' })).rejects.toThrow('Monday')
+				const result = JSON.parse(await plan({ weekStart }))
+				expect(result.group).toBe('Studio')
+				expect(result.days[6]).toEqual({ date: '2027-01-03', targetMinutes: null, policyType: null, dayOff: null, restDay: null })
+			}
 			const status = tools.get('work_hours_sync_status')!
 			const expected = alias === 'wrong' ? '2 pending' : '0 pending'
 			const ready = alias === 'wrong' ? 'Upload issue' : 'Tracking active'
