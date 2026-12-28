@@ -130,6 +130,52 @@ test('another machine cannot confirm an owner turn even with the correct start I
 	} finally { store.close() }
 })
 
+test('group plans expose only the authenticated Work group and its Jakarta total today', async () => {
+	const now = Date.parse('2026-08-30T17:07:00Z') // Monday 00:07 WIB
+	const binding = runnerBinding('second', 'https://api.cukup.dev', 'lab')
+	const store = new ServiceStore(databasePath(), new Map([[binding, 'lab']]))
+	const runner = store.issueRunner(binding, 'desk')
+	const app = createApp({ store, apiHostname: 'api.cukup.dev', dashboardHostname: 'cukup.dev',
+		now: () => now, logger: new ServiceLogger(() => {}),
+		oidcVerifier: { verify: async id => id === 'owner' ? { kind: 'oidc' } :
+			{ kind: 'oidc', contributor: { alias: id, namespace: `account-${id}` } } } })
+	const path = '/v1/group-plan?weekStart=2026-12-28'
+	const read = (token: string, url = path) => app.fetch(request(url, { token }))
+	try {
+		expect((await read('studio')).status).toBe(403)
+		store.seedGroups(parseGroups([
+			{ name: 'Studio', track: 'work', projects: ['studio', 'private'], limit: 'hard',
+				minutes: [60, 90, 120, 150, 180, 0, 0], dates: { '2027-01-01': 0 } },
+			{ name: 'Research', track: 'work', projects: ['lab'], periods: [
+				{ start: '2027-01-01', limit: 'range', minutes: Array(7).fill(30), upper: Array(7).fill(50) }] },
+			{ name: 'Games', track: 'play', projects: ['games'] },
+			{ name: 'Old', track: 'work', projects: ['old'], archived: true },
+		]))
+		const fields = { schema_version: 2, project_slug: 'studio' }
+		// The turn starts before midnight. Its grace period extends to the read time.
+		await app.fetch(request('/v1/events:batch', { token: 'studio', method: 'POST', headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ events: [wireEvent(1, 'agent.start', { ...fields, occurred_at: '2026-08-30T16:59:00.000Z' }),
+				wireEvent(2, 'agent.end', { ...fields, occurred_at: '2026-08-30T17:04:00.000Z' })] }) }))
+		const dates = ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03']
+		expect(await (await read('studio')).json()).toEqual({ group: 'Studio', timeZone: 'Asia/Jakarta', weekStart: dates[0],
+			days: dates.map((date, i) => ({ date, targetMinutes: [60, 90, 120, 150, 0, 0, 0][i], policyType: 'hard', dayOff: i === 4, restDay: i >= 5 })),
+			today: { date: '2026-08-31', recordedMinutes: 7 }, asOf: new Date(now).toISOString() })
+		for (const token of ['lab', runner.token]) {
+			expect(await (await read(token)).json()).toEqual({ group: 'Research', timeZone: 'Asia/Jakarta', weekStart: dates[0],
+				days: dates.map((date, i) => i < 4 ? { date, targetMinutes: null, policyType: null, dayOff: null, restDay: null }
+					: { date, targetMinutes: 30, policyType: 'range', dayOff: false, restDay: false }),
+				today: { date: '2026-08-31', recordedMinutes: null }, asOf: new Date(now).toISOString() })
+		}
+		for (const token of ['other', 'games', 'old', 'owner']) expect((await read(token)).status).toBe(403)
+		expect((await app.fetch(request(path))).status).toBe(401)
+		for (const query of ['', '?weekStart=2026-12-29', '?weekStart=2026-02-30', '?weekStart=2026-12-28&group=Research',
+			'?weekStart=2026-12-28&weekStart=2027-01-04', '?weekStart=2026-12-28&alias=lab']) {
+			expect((await read('studio', `/v1/group-plan${query}`)).status).toBe(400)
+		}
+		for (const method of ['POST', 'PUT', 'DELETE']) expect((await app.fetch(request(path, { token: 'studio', method }))).status).toBe(403)
+	} finally { store.close() }
+})
+
 test('contributors can only upload their alias and cannot collide with other accounts', async () => {
 	const binding = runnerBinding('second', 'https://api.cukup.dev', 'lab')
 	const aliases = new Map([[binding, 'lab']])
