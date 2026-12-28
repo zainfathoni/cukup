@@ -2,8 +2,9 @@ import { Database } from 'bun:sqlite'
 import type { ActivityRequest, Subscription } from './live-activity.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { jakartaDate, parseGroups, validPlayDefaults, type ProjectGroups } from './groups.ts'
+import { jakartaDate, parseGroups, validPlayDefaults, type ProjectGroups, type ProjectRules } from './groups.ts'
 import { planDaysOff } from './days-off.ts'
+import { claimEvents, claimPreview, type Claim } from './claims.ts'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { generateBearerToken, hashBearerToken, type IssuedToken } from './auth.ts'
@@ -140,6 +141,9 @@ export class ServiceStore {
 		try {
 			this.#migrate()
 			this.#migrateThreadCounting()
+			this.#database.exec(`CREATE TABLE IF NOT EXISTS turn_claims (
+				thread_key TEXT PRIMARY KEY, body TEXT NOT NULL, received_ms INTEGER NOT NULL
+			) STRICT`)
 			// An older service must never find a runner token in the owner credential table.
 			this.#database.exec(`CREATE TABLE IF NOT EXISTS runner_credentials (
 				token_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, binding TEXT NOT NULL,
@@ -718,6 +722,37 @@ export class ServiceStore {
 		})
 	}
 
+	claimTurns(key: string, next: Claim | null, now: number, revision?: string, workProjects?: ProjectRules) {
+		const change = this.#database.transaction(() => {
+			const row = this.#database.query<{ body: string }, [string]>(
+				'SELECT body FROM turn_claims WHERE thread_key = ?',
+			).get(key)
+			const current: Claim | null = row ? JSON.parse(row.body) : null
+			// Do not silently replace another account or drop history after compaction.
+			if (current && next && (current.account !== next.account || current.project !== next.project ||
+				current.turns.some(({ start, end }, i) => next.turns[i]?.start !== start || next.turns[i]?.end !== end))) return
+			const preview = claimPreview(key, current, next, this.countingMode(key), this.events(), now,
+				this.groupSettings() ?? workProjects)
+			if (revision === undefined) return preview
+			if (revision !== preview.revision) return
+			if (!next) this.#database.query('DELETE FROM turn_claims WHERE thread_key = ?').run(key)
+			else if (!isDeepStrictEqual(current, next)) {
+				this.#database.query(`INSERT INTO turn_claims VALUES (?, ?, ?)
+					ON CONFLICT(thread_key) DO UPDATE SET body = excluded.body, received_ms = excluded.received_ms`)
+					.run(key, JSON.stringify(next), now)
+			}
+			return preview
+		})
+		return revision === undefined ? change.deferred() : change.immediate()
+	}
+
+	#claimedEvents() {
+		return this.#database.query<{ thread_key: string; body: string; received_ms: number; mode: CountingMode }, []>(
+			`SELECT thread_key, body, received_ms, COALESCE(mode, 'normal') AS mode
+			 FROM turn_claims LEFT JOIN thread_counting USING (thread_key)`,
+		).all().flatMap(row => claimEvents(row.thread_key, JSON.parse(row.body), row.mode, row.received_ms))
+	}
+
 	events(): StoredWorkEvent[] {
 		return this.#withCountingModes(this.#database
 			.query<EventRow, []>(
@@ -731,7 +766,7 @@ export class ServiceStore {
 				 FROM events ORDER BY source_instance, source_sequence`,
 			)
 			.all()
-			.map(storedEvent))
+			.map(storedEvent)).concat(this.#claimedEvents())
 	}
 
 	dashboardRevision(): string {
@@ -764,6 +799,7 @@ export class ServiceStore {
 			)
 			.all()
 			.map((row) => ({ ...storedEvent(row), executorLabel: row.executorLabel, ...(row.threadKey && { threadKey: row.threadKey }) })))
+			.concat(this.#claimedEvents())
 	}
 
 	integrityCheck(): string {

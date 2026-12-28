@@ -37,8 +37,11 @@ export type StoredWorkEvent = WorkEvent & {
 	receivedAt: string
 	receivedAtMs: number
 	countingMode?: CountingMode
+	graceUntilMs?: number
 }
 
+// The space prevents a collision with a machine hostname.
+export const CLAIMED_TURNS_LABEL = 'Claimed turns'
 export type ExecutorLabel = string | 'amp-orb' | 'unassigned-executor'
 
 export type AttributedStoredWorkEvent = StoredWorkEvent & {

@@ -890,6 +890,14 @@ function turnKey(event: WorkEvent): string {
 	return `${event.threadId}\u0000${event.messageId}`
 }
 
+export function countingThreadId(input: unknown, current: string): string {
+	if (input === undefined) return current
+	if (typeof input !== 'string') throw new Error('Supply an Amp thread ID or URL.')
+	const match = /^(?:https:\/\/ampcode\.com\/threads\/)?(T-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(input.trim())
+	if (!match) throw new Error('Supply an Amp thread ID or https://ampcode.com/threads/ URL.')
+	return `T-${match[1]!.slice(2).toLowerCase()}`
+}
+
 export function threadCountingKey(threadId: string): string {
 	return createHash('sha256').update(`cukup-thread\0${threadId.toLowerCase()}`).digest('hex')
 }

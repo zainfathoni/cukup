@@ -175,7 +175,7 @@ export class CukupServiceClient {
 		this.#now = now
 	}
 
-	async sampleTime(token: string): Promise<ClockSample> {
+	async sampleTime(token: string): Promise<ClockSample & { serverTimeMs: number }> {
 		const startedAtMs = this.#now()
 		const response = await this.#request('/v1/time', token, { method: 'GET' })
 		const finishedAtMs = this.#now()
@@ -185,6 +185,7 @@ export class CukupServiceClient {
 		}
 		const serverTimeMs = parseTimestamp(body.server_time)
 		return {
+			serverTimeMs,
 			offsetMs: serverTimeMs - (startedAtMs + finishedAtMs) / 2,
 			roundTripMs: Math.max(0, finishedAtMs - startedAtMs),
 			sampledAtMs: finishedAtMs,
