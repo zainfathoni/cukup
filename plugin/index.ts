@@ -24,7 +24,7 @@ import {
 import { createLegacyAmpAdapter } from './legacy-amp-adapter.ts'
 import { CukupServiceClient, isTargetOverrideDate, ServiceRequestError, type CountingMode } from './protocol.ts'
 import { formatStatusDisplay, readWorkHoursStatus, readWorkPlan } from './status.ts'
-import { WorkHoursStore, threadCountingKey } from './store.ts'
+import { WorkHoursStore, countingThreadId, threadCountingKey } from './store.ts'
 import { REMOTE_EXECUTOR_LABEL, SyncEngine, type ExecutorProfile } from './sync.ts'
 import {
 	classifyWork,
@@ -615,12 +615,4 @@ async function calculateLocalFallback(
 			targetMinutes,
 		),
 	)
-}
-
-function countingThreadId(input: unknown, current: string): string {
-	if (input === undefined) return current
-	if (typeof input !== 'string') throw new Error('Supply an Amp thread ID or URL.')
-	const match = /^(?:https:\/\/ampcode\.com\/threads\/)?(T-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(input.trim())
-	if (!match) throw new Error('Supply an Amp thread ID or https://ampcode.com/threads/ URL.')
-	return `T-${match[1]!.slice(2).toLowerCase()}`
 }

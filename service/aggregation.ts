@@ -73,7 +73,7 @@ export function buildSessionIntervals<T extends StoredWorkEvent>(
 			completedAtMs === undefined
 				? start.occurredAtMs + config.crashCapMs
 				: completedAtMs + (start.countingMode === 'no-grace' ? 0 : IDLE_GRACE_MS)
-		const clippedEndMs = Math.min(inferredEndMs, nowMs)
+		const clippedEndMs = Math.min(inferredEndMs, start.graceUntilMs ?? Infinity, nowMs)
 		if (clippedEndMs > start.occurredAtMs) {
 			intervals.push({
 				startMs: start.occurredAtMs,
