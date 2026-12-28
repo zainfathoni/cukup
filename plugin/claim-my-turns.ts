@@ -14,7 +14,7 @@ type AmpExport = {
 		role: string; createdAt: string
 		meta?: { fromUserID?: string; fromExecutorThreadID?: string; fromRequesterUserID?: string;
 			fromToolUseID?: string; threadSend?: unknown; sentAt?: number }
-		content: Array<{ type: string; hidden?: boolean }>
+		content: Array<{ type: string; hidden?: boolean; id?: string; toolUseID?: string; run?: { status?: string } }>
 		state?: { type: string; stopReason?: string }
 	}>
 }
@@ -29,18 +29,31 @@ export function myTurns(thread: AmpExport, id: string, user: string, cutoff: num
 	let idle = true
 	let start: number | undefined
 	let followUpUntil = 0
+	const outstanding = new Set<string>()
 	let last = 0
 	for (const { role, createdAt, meta, content, state } of thread.messages) {
 		const time = Date.parse(createdAt)
 		if (!Number.isFinite(time) || time < last) throw new Error('Cannot verify the message order.')
 		last = time
 		if (role === 'info') continue
-		// A late tool result must not reconnect a later prompt to an interrupted turn.
-		if (time <= followUpUntil) followUpUntil = time + IDLE_GRACE_MS
 		if (role === 'user' && !meta?.fromUserID && !meta?.sentAt && content.length &&
-			content.every(part => part.type === 'tool_result')) continue
+			content.every(part => part.type === 'tool_result')) {
+			// Consume every result in a batch, even after the first match.
+			for (const { toolUseID, run } of content) {
+				if (toolUseID && outstanding.delete(toolUseID) && run?.status === 'done' && time <= followUpUntil) {
+					followUpUntil = time + IDLE_GRACE_MS
+				}
+			}
+			continue
+		}
 		if (role === 'assistant' && (state?.type === 'complete' || state?.type === 'cancelled')) {
 			if (state.type === 'complete' && state.stopReason === 'tool_use') {
+				if (start !== undefined && time <= followUpUntil) {
+					followUpUntil = time + IDLE_GRACE_MS
+					for (const part of content) {
+						if (part.type === 'tool_use' && typeof part.id === 'string' && part.id) outstanding.add(part.id)
+					}
+				}
 				idle = false
 				continue
 			}
@@ -60,6 +73,7 @@ export function myTurns(thread: AmpExport, id: string, user: string, cutoff: num
 			if (direct && meta.sentAt === time && content.some(part => part.type === 'text' && !part.hidden) &&
 				(idle || start !== undefined)) {
 				if (idle || time > followUpUntil) {
+					outstanding.clear()
 					start = time
 					pending = 0
 				}

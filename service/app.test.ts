@@ -187,6 +187,35 @@ test('contributors can only upload their alias and cannot collide with other acc
 	} finally { store.close() }
 })
 
+test('old claim confirmations stay invalid after undo, restart and intentional reclaim', async () => {
+	const path = databasePath()
+	let client = fixture(path)
+	const key = 'a'.repeat(64)
+	const claim = { project: 'studio', account: 'b'.repeat(64), turns: [{ start: now - 2000, end: now - 1000, until: now }] }
+	const post = (value: typeof claim | null, revision?: string) => client.app.fetch(request('/v1/turn-claims', {
+		token: client.token, method: 'POST', headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ key, claim: value, revision }),
+	}))
+	const confirm = async (value: typeof claim | null) => {
+		const { revision } = await (await post(value)).json()
+		expect((await post(value, revision)).status).toBe(200)
+		return revision
+	}
+	try {
+		const first = await confirm(claim)
+		const undo = await confirm(null)
+		client.store.close()
+		client = fixture(path)
+		expect((await post(claim, first)).status).toBe(409)
+		expect(client.store.events()).toHaveLength(0)
+		await confirm(claim)
+		expect((await post(null, undo)).status).toBe(409)
+		expect(client.store.events()).toHaveLength(2)
+		await confirm(null)
+		expect(client.store.events()).toHaveLength(0)
+	} finally { client.store.close() }
+})
+
 test('owner previews, backfills and removes only the claimed time, including overlap and counting changes', async () => {
 	const { app, store, token, logs } = fixture()
 	const key = 'a'.repeat(64)
