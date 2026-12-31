@@ -143,7 +143,18 @@ export class ServiceStore {
 			this.#migrateThreadCounting()
 			this.#database.exec(`CREATE TABLE IF NOT EXISTS turn_claims (
 				thread_key TEXT PRIMARY KEY, body TEXT NOT NULL, received_ms INTEGER NOT NULL
-			) STRICT`)
+			) STRICT;
+			CREATE TABLE IF NOT EXISTS turn_claim_generation (
+				singleton INTEGER PRIMARY KEY CHECK (singleton = 1), value INTEGER NOT NULL CHECK (value >= 0)
+			) STRICT;
+			INSERT OR IGNORE INTO turn_claim_generation VALUES (1, 0)`)
+			// Undo deletes the claim. Keep the counter independent, including writes by a rolled-back service.
+			for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
+				this.#database.exec(`CREATE TRIGGER IF NOT EXISTS turn_claims_after_${operation}
+					AFTER ${operation} ON turn_claims BEGIN
+						UPDATE turn_claim_generation SET value = value + 1;
+					END`)
+			}
 			// An older service must never find a runner token in the owner credential table.
 			this.#database.exec(`CREATE TABLE IF NOT EXISTS runner_credentials (
 				token_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, binding TEXT NOT NULL,
@@ -722,7 +733,10 @@ export class ServiceStore {
 			// Do not silently replace another account or drop history after compaction.
 			if (current && next && (current.account !== next.account || current.project !== next.project ||
 				current.turns.some(({ start, end }, i) => next.turns[i]?.start !== start || next.turns[i]?.end !== end))) return
-			const preview = claimPreview(key, current, next, this.countingMode(key), this.events(), now,
+			const { generation } = this.#database.query<{ generation: number }, []>(
+				'SELECT value AS generation FROM turn_claim_generation WHERE singleton = 1',
+			).get()!
+			const preview = claimPreview(key, current, next, this.countingMode(key), this.events(), now, generation,
 				this.groupSettings() ?? workProjects)
 			if (revision === undefined) return preview
 			if (revision !== preview.revision) return

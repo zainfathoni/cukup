@@ -41,7 +41,7 @@ export function claimEvents(key: string, claim: Claim, mode: CountingMode, recei
 }
 
 export function claimPreview(key: string, current: Claim | null, next: Claim | null, mode: CountingMode,
-	events: StoredWorkEvent[], now: number, rules?: ProjectRules) {
+	events: StoredWorkEvent[], now: number, generation: number, rules?: ProjectRules) {
 	const project = next?.project ?? current?.project
 	const track = projectTrack(project, rules)
 	const configured = !!(project && rules && ('byProject' in rules ? rules.byProject : rules).has(project))
@@ -57,6 +57,6 @@ export function claimPreview(key: string, current: Claim | null, next: Claim | n
 	const totals = { track, configured, delta: change(base),
 		projectDelta: change(base.filter(({ start }) => start.projectSlug === project)),
 		workDelta: track === 'work' ? trackDelta : 0, playDelta: track === 'play' ? trackDelta : 0 }
-	const revision = createHash('sha256').update(JSON.stringify([key, current, next, mode, totals])).digest('hex')
+	const revision = createHash('sha256').update(JSON.stringify([key, current, next, mode, totals, generation])).digest('hex')
 	return { revision, mode, ...totals, previous: current?.turns.length ?? 0, project, turns: next?.turns ?? current?.turns ?? [] }
 }

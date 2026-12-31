@@ -280,6 +280,34 @@ describe('SQLite schema migration', () => {
 	})
 })
 
+test('claim writes by a rolled-back service invalidate previews after upgrade', () => {
+	const path = databasePath()
+	const key = 'a'.repeat(64)
+	const other = 'b'.repeat(64)
+	const claim = { project: 'studio', account: 'c'.repeat(64), turns: [{ start: now - 2000, end: now - 1000, until: now }] }
+	// Keep the other thread outside the preview interval so its writes cannot change the deltas.
+	let store = new ServiceStore(path)
+	try {
+		for (const until of [now - 5000, now - 4000, null]) {
+			const preview = store.claimTurns(key, claim, now)!
+			store.close()
+			// The previous service writes only turn_claims, without a revision counter.
+			const old = new Database(path)
+			try {
+				if (until === null) old.query('DELETE FROM turn_claims WHERE thread_key = ?').run(other)
+				else old.query(`INSERT INTO turn_claims VALUES (?, ?, ?)
+					ON CONFLICT(thread_key) DO UPDATE SET body = excluded.body, received_ms = excluded.received_ms`)
+					.run(other, JSON.stringify({ ...claim, turns: [{ start: now - 7000, end: now - 6000, until }] }), now)
+			} finally { old.close() }
+			store = new ServiceStore(path)
+			expect(store.claimTurns(key, claim, now, preview.revision)).toBeUndefined()
+		}
+		expect(store.events()).toHaveLength(0)
+		const fresh = store.claimTurns(key, claim, now)!
+		expect(store.claimTurns(key, claim, now, fresh.revision)).toEqual(fresh)
+	} finally { store.close() }
+})
+
 describe('target overrides', () => {
 	test('updates between full and half days while exact retries preserve audit timestamps', () => {
 		const path = databasePath()

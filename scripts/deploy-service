@@ -287,10 +287,17 @@ verify_preservation() {
 	[[ "$backup_base" =~ ^[0-9A-Za-z-]+$ ]] || return 1
 	# Older v4 backups have no extensions. Discover tables before preparing
 	# SQL: SQLite resolves even an unselected CASE branch's table references.
-	tables="$(remote "sudo -n sqlite3 -readonly '$CUKUP_BACKUP_DIRECTORY/$backup_base.sqlite' \"SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_counting_schema', 'thread_counting', 'session_threads', 'turn_claims', 'project_groups', 'play_defaults', 'runner_credentials', 'runner_sources') ORDER BY name;\"" 2>/dev/null)" || return 1
+	tables="$(remote "sudo -n sqlite3 -readonly '$CUKUP_BACKUP_DIRECTORY/$backup_base.sqlite' \"SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_counting_schema', 'thread_counting', 'session_threads', 'turn_claims', 'turn_claim_generation', 'project_groups', 'play_defaults', 'runner_credentials', 'runner_sources') ORDER BY name;\"" 2>/dev/null)" || return 1
 	while IFS= read -r table; do
 		case "$table" in
 			'') continue ;;
+			turn_claim_generation)
+				# New claims can advance the counter, but an older value can revive a stale confirmation.
+				extension_checks+="SELECT NOT EXISTS(SELECT 1 FROM pre.turn_claim_generation p
+					JOIN main.turn_claim_generation g USING (singleton)
+					WHERE p.singleton = 1 AND g.value >= p.value);"
+				expected+=$'\n0'
+				continue ;;
 			play_defaults)
 				# Each revision can change a group or Play defaults, never both.
 				extension_checks+="SELECT EXISTS(SELECT 1 FROM pre.project_groups p

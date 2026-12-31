@@ -119,6 +119,8 @@ Do not count a push from the VPS as independent recovery. A missed pull can degr
 
 Perform clean restore drills at the approved interval. Also perform one before a recovery-path change.
 
+Before you put a restored database into service, cancel all pending [claim confirmations](self-hosting.md#claim-my-turns-in-a-shared-thread). Restoring the counter can make an old confirmation valid again.
+
 1. Retrieve one backup pair into a new protected directory.
 2. Verify the pair before you touch any service database.
 3. Restore to a new path.

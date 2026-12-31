@@ -703,6 +703,10 @@ for (const table of ["auth_tokens", "source_owners", "events", "target_overrides
   db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY); INSERT INTO ${table} VALUES ("preserved")`);
 }
 db.exec("PRAGMA user_version = 4");
+if (process.argv[2] === "populated") db.exec(`
+  CREATE TABLE turn_claim_generation (singleton INTEGER PRIMARY KEY, value INTEGER NOT NULL) STRICT;
+  INSERT INTO turn_claim_generation VALUES (1, 3);
+`);
 if (["populated", "groups-only", "empty-defaults"].includes(process.argv[2])) {
   db.exec("CREATE TABLE project_groups (singleton INTEGER PRIMARY KEY, revision INTEGER, body TEXT)");
   db.query("INSERT INTO project_groups VALUES (1, 3, ?)").run(JSON.stringify([{ name: "Edited", track: "work", projects: [] }]));
@@ -771,6 +775,7 @@ grep -Fq 'failed-and-rolled-back' "$root/groups-command"
 
 # New rows are allowed; existing settings, links, and the marker must survive.
 reset_counting_fixture populated
+mutate_counting_fixture candidate 'UPDATE turn_claim_generation SET value = 4'
 mutate_counting_fixture candidate "UPDATE project_groups SET revision = 4, body = json_set(body, '\$[0].name', 'Renamed')"
 mutate_counting_fixture candidate 'INSERT INTO thread_counting VALUES ("new-thread", "normal"); INSERT INTO session_threads VALUES ("new-source", "new-session", "new-thread")'
 TEST_SQLITE_DIRECTORY="$root/sqlite" run_operator "$root/counting-added-summary" deploy
@@ -795,6 +800,8 @@ for mutation in \
 	'UPDATE runner_sources SET machine = "other"' \
 	'DELETE FROM thread_counting' \
 	'DELETE FROM turn_claims' \
+	'DELETE FROM turn_claim_generation' \
+	'UPDATE turn_claim_generation SET value = 2' \
 	'DROP TABLE play_defaults' \
 	'DELETE FROM play_defaults' \
 	'UPDATE project_groups SET revision = 4; DELETE FROM play_defaults' \

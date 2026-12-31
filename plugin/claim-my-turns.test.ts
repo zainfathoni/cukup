@@ -74,6 +74,29 @@ test('follow-ups keep the original start, and cancelled or truncated turns do no
 	] })
 })
 
+test('only a completed result for an outstanding tool in this exchange extends the follow-up window', () => {
+	const minute = 60_000
+	const call = (time: number, id: string) => ({ ...reply(time, 'tool_use'), content: [{ type: 'tool_use', id }] })
+	const result = (time: number, toolUseID?: string, status = 'done') => ({ role: 'user', createdAt: at(time),
+		content: [{ type: 'tool_result', toolUseID, run: { status } }] })
+	const cancelled = { ...reply(3), state: { type: 'cancelled', stopReason: 'tool_use' } }
+	for (const { results, start } of [
+		{ results: [result(10 * minute, 'current')], start: 4 },
+		{ results: [result(10 * minute, 'old')], start: 20 * minute },
+		{ results: [result(10 * minute)], start: 20 * minute },
+		{ results: [result(10 * minute, 'current', 'cancelled')], start: 20 * minute },
+		{ results: [result(10 * minute, 'current', 'error')], start: 20 * minute },
+		{ results: [result(minute, 'current', 'error'), result(10 * minute, 'current')], start: 20 * minute },
+		{ results: [result(minute, 'current'), result(10 * minute, 'current')], start: 20 * minute },
+	]) {
+		const messages = [prompt(1, 'me'), call(2, 'old'), cancelled, prompt(4, 'me'), call(5, 'current'),
+			...results, prompt(20 * minute, 'me'), reply(21 * minute)]
+		expect(myTurns({ id: 'shared', creatorUserID: 'other', messages }, 'shared', 'me', 21 * minute)).toEqual({
+			skipped: start === 4 ? 1 : 2, turns: [{ start, end: 21 * minute, until: 21 * minute }],
+		})
+	}
+})
+
 test('a cancelled or interrupted exchange cannot extend a later claim', () => {
 	const tool = reply(2, 'tool_use')
 	const cancelled = { ...tool, state: { type: 'cancelled', stopReason: 'tool_use' } }
