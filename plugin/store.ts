@@ -283,8 +283,13 @@ export class WorkHoursStore {
 
 	applyDeliveryResults(results: readonly DeliveryResult[]): void {
 		const apply = this.#database.transaction(() => {
+			const resequence: Extract<DeliveryResult, { status: 'resequence' }>[] = []
 			let confirmed = false
 			for (const result of results) {
+				if (result.status === 'resequence') {
+					resequence.push(result)
+					continue
+				}
 				if (result.status === 'accepted' || result.status === 'duplicate') {
 					const removed = this.#database.query('DELETE FROM outbox WHERE event_id = ?').run(result.event_id)
 					if (removed.changes) confirmed = true
@@ -298,6 +303,7 @@ export class WorkHoursStore {
 					)
 					.run(result.status, result.event_id)
 			}
+			this.#resequence(resequence)
 			if (confirmed) this.#setSetting(lastUploadSetting, new Date().toISOString())
 		})
 		apply.immediate()
@@ -305,6 +311,50 @@ export class WorkHoursStore {
 
 	lastConfirmedUpload(): string | undefined {
 		return this.#setting(lastUploadSetting)
+	}
+
+	/**
+	 * Renumbers pending events after the service reports that their sequence numbers are taken,
+	 * which happens when this database was restored from an older copy. The service stored none of
+	 * the reported events, nor any later pending event, because uploads go in sequence order and
+	 * the service stops storing a source's events at the first sequence failure in a batch. So the
+	 * reported events and every later pending event move, in order, past the service's latest
+	 * sequence. A result for an event that has moved since it was sent is ignored.
+	 */
+	#resequence(results: readonly Extract<DeliveryResult, { status: 'resequence' }>[]): void {
+		let fromSequence: number | undefined
+		let floor = 0
+		for (const result of results) {
+			const current = this.#database
+				.query<{ sequence: number }, [string, string]>(
+					`SELECT source_sequence AS sequence FROM outbox
+					 WHERE event_id = ? AND delivery_state = 'pending' AND source_instance_id = ?`,
+				)
+				.get(result.event_id, this.#sourceInstanceID)
+			if (current?.sequence !== result.source_sequence) continue
+			fromSequence = Math.min(fromSequence ?? result.source_sequence, result.source_sequence)
+			floor = Math.max(floor, result.next_source_sequence)
+		}
+		if (fromSequence === undefined) return
+
+		const moving = this.#database
+			.query<{ eventId: string }, [string, number]>(
+				`SELECT event_id AS eventId FROM outbox
+				 WHERE delivery_state = 'pending' AND source_instance_id = ? AND source_sequence >= ?
+				 ORDER BY source_sequence`,
+			)
+			.all(this.#sourceInstanceID, fromSequence)
+		let sequence = Math.max(this.#nextSequence(), this.#maximumSequence() + 1, floor)
+		for (const { eventId } of moving) {
+			this.#database
+				.query('UPDATE outbox SET source_sequence = ? WHERE event_id = ?')
+				.run(sequence, eventId)
+			this.#database
+				.query('UPDATE legacy_migrations SET source_sequence = ? WHERE event_id = ?')
+				.run(sequence, eventId)
+			sequence += 1
+		}
+		this.#setSetting(nextSequenceSetting, String(sequence))
 	}
 
 	outboxCounts(): OutboxCounts {

@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import {
+	batchResults,
 	parseBatch,
 	parseExecutorProfile,
 	parseTargetOverride,
 	parseTargetOverrideDate,
 } from './protocol.ts'
+import type { IngestOutcome, WorkEvent } from './types.ts'
 
 const baseEvent = {
 	schema_version: 1,
@@ -169,5 +171,38 @@ describe('event protocol validation', () => {
 		]) {
 			expect(parseTargetOverride(body)).toBeUndefined()
 		}
+	})
+
+	test('with sequence recovery, stops storing a source at its first sequence failure', () => {
+		const entries = parseBatch({
+			events: [1, 2, 3, 4].map((sequence) => ({
+				...baseEvent,
+				event_id: `01990b2e-1c00-7000-8000-00000000000${sequence}`,
+				source_sequence: sequence,
+			})),
+		})!
+		const ingested: number[] = []
+		const outcomes = new Map<number, IngestOutcome>([
+			[1, { outcome: 'accepted', receivedAt: baseEvent.occurred_at }],
+			[2, { outcome: 'conflicted', reason: 'source_sequence_conflict', latestSourceSequence: 7 }],
+		])
+		const ingest = (event: WorkEvent): IngestOutcome => {
+			ingested.push(event.sourceSequence)
+			return outcomes.get(event.sourceSequence) ?? { outcome: 'accepted', receivedAt: baseEvent.occurred_at }
+		}
+		const isStored = (event: WorkEvent) => event.sourceSequence === 4
+
+		expect(batchResults(entries, ingest, isStored, true).map((result) => result.status)).toEqual([
+			'accepted', 'resequence', 'resequence', 'duplicate',
+		])
+		expect(batchResults(entries, ingest, isStored, true)[2]).toMatchObject({ next_source_sequence: 8 })
+		expect(ingested).toEqual([1, 2, 1, 2])
+
+		// Without the header the service answers as before, so older plugins see no new status.
+		ingested.length = 0
+		expect(batchResults(entries, ingest, isStored, false).map((result) => result.status)).toEqual([
+			'accepted', 'conflict', 'accepted', 'accepted',
+		])
+		expect(ingested).toEqual([1, 2, 3, 4])
 	})
 })
