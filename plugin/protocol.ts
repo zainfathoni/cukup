@@ -347,6 +347,30 @@ export class CukupServiceClient {
 		}
 	}
 
+	async fetchGroupPlan(token: string, weekStart: string) {
+		const start = Date.parse(weekStart)
+		if (!isTargetOverrideDate(weekStart) || new Date(start).getUTCDay() !== 1) {
+			throw new Error('Supply a Monday in Asia/Jakarta as YYYY-MM-DD.')
+		}
+		const body = await responseJSON(await this.#request(`/v1/group-plan?weekStart=${weekStart}`, token, { method: 'GET' }))
+		if (!isRecord(body) || typeof body.group !== 'string' || !body.group.trim() || body.timeZone !== 'Asia/Jakarta' ||
+			body.weekStart !== weekStart || !Array.isArray(body.days) || body.days.length !== 7 ||
+			typeof body.asOf !== 'string' || !isRecord(body.today) ||
+			body.today.date !== new Intl.DateTimeFormat('sv-SE', { timeZone: body.timeZone }).format(parseTimestamp(body.asOf)) ||
+			(body.today.recordedMinutes !== null && !isMinutes(body.today.recordedMinutes))) throw new ServiceRequestError('protocol', false)
+		const days = body.days.map((day, i) => {
+			if (!isRecord(day) || day.date !== new Date(start + i * 86_400_000).toISOString().slice(0, 10) ||
+				(day.targetMinutes !== null && !isMinutes(day.targetMinutes)) || (day.policyType !== null && !isPolicy(day.policyType)) ||
+				(day.dayOff !== null && typeof day.dayOff !== 'boolean') || (day.restDay !== null && typeof day.restDay !== 'boolean')) {
+				throw new ServiceRequestError('protocol', false)
+			}
+			const { date, targetMinutes, policyType, dayOff, restDay } = day
+			return { date, targetMinutes, policyType, dayOff, restDay }
+		})
+		return { group: body.group, timeZone: body.timeZone, weekStart, days,
+			today: { date: body.today.date, recordedMinutes: body.today.recordedMinutes }, asOf: body.asOf }
+	}
+
 	/** Reads Work targets for the Monday–Sunday week containing `date`. Undefined means the service lacks this route. */
 	async fetchWorkPlan(token: string, date: string): Promise<WorkPlan | undefined> {
 		if (!isTargetOverrideDate(date)) throw new ServiceRequestError('protocol', false)
