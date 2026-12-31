@@ -10,7 +10,7 @@ import { trackingGapReasonLabel } from './status.ts'
 import { defaultDatabasePath, WorkHoursStore } from './store.ts'
 import { SyncEngine } from './sync.ts'
 
-export const description = 'Upload Amp orb and runner activity under one project alias. Check sync health without reading personal reports.'
+export const description = 'Upload Amp activity under one project alias. Check sync health and read the assigned Work group plan and today’s minutes.'
 
 function runnerProfile(user: string) {
 	const path = join(contributorDirectory(), `${createHash('sha256').update(user).digest('hex')}.json`)
@@ -112,6 +112,18 @@ export default function contributor(amp: PluginAPI) {
 		description: 'Check local Cukup upload status for this executor only.',
 		inputSchema: { type: 'object', properties: {}, additionalProperties: false },
 		execute: async () => status(),
+	})
+	amp.registerTool({
+		name: 'work_hours_group_plan',
+		description: 'Read the assigned Work group’s Monday–Sunday plan and today’s recorded group minutes in Asia/Jakarta as JSON. Null means unknown.',
+		inputSchema: { type: 'object', properties: { weekStart: { type: 'string', description: 'Monday in WIB, YYYY-MM-DD.' } },
+			required: ['weekStart'], additionalProperties: false },
+		execute: async input => {
+			if (typeof input.weekStart !== 'string' || Object.keys(input).length !== 1) throw new Error('Supply only weekStart.')
+			const token = await tokenProvider.getToken()
+			if ((await client.fetchCapabilities(token))?.contributorAlias !== alias) throw new Error('Contributor alias mismatch.')
+			return JSON.stringify(await client.fetchGroupPlan(token, input.weekStart))
+		},
 	})
 	sync.start()
 	amp.onDispose(async () => {

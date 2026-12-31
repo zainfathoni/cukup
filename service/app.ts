@@ -2,7 +2,7 @@ import { summarizeWork } from './aggregation.ts'
 import { parseClaim } from './claims.ts'
 import { isBearerToken, type OidcVerifier } from './auth.ts'
 import { SERVICE_TIMEZONE } from './config.ts'
-import { policyOn, type ProjectRules } from './groups.ts'
+import { jakartaDate, policyOn, type ProjectRules } from './groups.ts'
 import type { DashboardBackend } from './dashboard/backend.ts'
 import { EXPLAINER_ROUTES } from './dashboard/explainer.ts'
 import { buildTrackSummary, buildWorkPlan } from './dashboard/report-builder.ts'
@@ -129,6 +129,29 @@ async function authenticatedResponse(
 	workProjects: ProjectRules | undefined,
 ): Promise<Response> {
 	const { contributor } = principal
+	if (url.pathname === '/v1/group-plan' && request.method === 'GET') {
+		if (!contributor) return json({ error: 'forbidden' }, 403)
+		const settings = store.groupSettings()
+		const group = settings?.byProject.get(contributor.alias)
+		if (!group || group.track !== 'work' || group.archived) return json({ error: 'forbidden' }, 403)
+		const weekStart = url.searchParams.get('weekStart')
+		const plan = weekStart && url.searchParams.size === 1 && buildWorkPlan(weekStart, new Map())
+		if (!plan || plan.start_date !== weekStart || !parseTargetOverrideDate(plan.end_date)) {
+			return json({ error: 'invalid_request' }, 400)
+		}
+		const nowMs = now()
+		const usage = buildTrackSummary(store, 'work', nowMs, settings).groups?.find(g => g.name === group.name)
+		return json({
+			group: group.name, timeZone: SERVICE_TIMEZONE, weekStart,
+			days: plan.days.map(({ date }) => {
+				const policy = policyOn(group, date)
+				return { date, targetMinutes: policy?.minutes ?? null, policyType: policy?.limit ?? null,
+					dayOff: policy ? policy.state === 'Day off' : null, restDay: policy ? policy.state === 'Rest day' : null }
+			}),
+			today: { date: jakartaDate.format(nowMs), recordedMinutes: usage?.today ?? null },
+			asOf: new Date(nowMs).toISOString(),
+		})
+	}
 	if (contributor && !(request.method === 'GET' && ['/v1/time', '/v1/capabilities'].includes(url.pathname)) &&
 		!(request.method === 'POST' && ['/v1/events:batch', '/v1/live'].includes(url.pathname))) {
 		return json({ error: 'forbidden' }, 403)
@@ -386,6 +409,7 @@ function logPath(pathname: string): string {
 		pathname === '/v1/events:batch' ||
 		pathname === '/v1/thread-sessions:batch' ||
 		pathname === '/v1/summary' ||
+		pathname === '/v1/group-plan' ||
 		pathname === '/v1/work-plan' ||
 		pathname === '/' ||
 		pathname === '/auth/github' ||

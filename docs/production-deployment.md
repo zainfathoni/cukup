@@ -45,7 +45,7 @@ Kamal starts the service with `--groups`. On first use, the service requires the
 
 The workflows derive the source repository and GHCR image from the GitHub repository. Kamal uses its owner as the registry username. Keep the existing credentials. Do not rotate runtime secrets or change owner IDs as part of this migration: preflight checks the two hostnames, the database bind mount, and the runtime secrets against the running container before any deploy.
 
-Keep the original Amp ID pinned. To allow [upload-only contributors](self-hosting.md#use-more-than-one-amp-account-for-the-same-owner), set the optional `production` secret `CUKUP_OIDC_CONTRIBUTORS` to comma-separated `ID:alias` pairs without spaces. Remove the secret to return to owner-only orb access.
+Keep the original Amp ID pinned. To allow [contributors](self-hosting.md#use-more-than-one-amp-account-for-the-same-owner), set the optional `production` secret `CUKUP_OIDC_CONTRIBUTORS` to comma-separated `ID:alias` pairs without spaces. Check each alias before deployment. Contributors can read their assigned Work group’s plan and today’s group total. Remove the secret to return to owner-only orb access.
 
 The deploy check verifies the Work list and extra Amp IDs on the candidate container. The prior container can have different lists or no lists. Changes require a new release. A repeat deployment of the current SHA rejects changes. Rollback restores the previous lists and checks the full prior runtime hash. If a release removes an account and rolls back, that account has access again.
 

@@ -44,9 +44,13 @@ Export timestamps estimate turn duration. Normal grace stops at the next prompt 
 
 ### Use more than one Amp account for the same owner
 
-Keep the original ID in `CUKUP_OIDC_ALLOWED_USER_ID`. The owner keeps the full plugin and GitHub dashboard login. Use the upload-only contributor plugin for other accounts. It supports orbs and [private runners](#private-runners). You can also get account IDs without an orb: `amp account list --json | jq '.accounts[] | {email, userID}'`. Keep this output private.
+Keep the original ID in `CUKUP_OIDC_ALLOWED_USER_ID`. The owner keeps the full plugin and GitHub dashboard login. Use the contributor plugin for other accounts. It supports orbs and [private runners](#private-runners). You can also get account IDs without an orb: `amp account list --json | jq '.accounts[] | {email, userID}'`. Keep this output private.
 
 Check workspace rules before you start. All turns in orbs the contributor owns share one alias. This includes turns that teammates start in the contributor's multiplayer threads. The plugin skips project lookup and thread links. The events contain timing, event type, opaque IDs, sequence numbers and the alias. Contributors cannot read personal reports or change settings.
+
+The service uses the authenticated alias to select one active Work group. **Assigning an alias gives that contributor access to the group plan and today’s total across all projects in that group.** Unlisted, Play and archived aliases cannot read plans. The same rule applies to runner tokens. Check the assignments before you upgrade the service.
+
+`work_hours_group_plan({weekStart: '2026-12-28'})` calls `GET /v1/group-plan?weekStart=2026-12-28`. Supply a Monday in Asia/Jakarta. The JSON result contains `group`, `timeZone`, `weekStart`, seven `days`, `today` and an ISO `asOf` timestamp. Each day has `date`, `targetMinutes`, `policyType` (`hard`, `soft`, `minimum` or `range`), `dayOff` (explicit zero) and `restDay` (regular rest). A range uses its lower bound. `today.date` and `today.recordedMinutes` always refer to the current Jakarta day. Unknown values are `null`. A failed request gives no estimate.
 
 Each orb API request also sends a temporary [Amp identity token](https://ampcode.com/docs/orbs/handling-secrets#oidc) to the service. It can include the email address, user, workspace, project and thread IDs, visibility and multiplayer status. Cukup verifies the token but does not store the token or its raw claims. Multiplayer participants can access files and settings in the orb.
 
