@@ -85,6 +85,8 @@ test('only a completed result for an outstanding tool in this exchange extends t
 		{ results: [result(10 * minute, 'old')], start: 20 * minute },
 		{ results: [result(10 * minute)], start: 20 * minute },
 		{ results: [result(10 * minute, 'current', 'cancelled')], start: 20 * minute },
+		{ results: [result(10 * minute, 'current', 'error')], start: 20 * minute },
+		{ results: [result(minute, 'current', 'error'), result(10 * minute, 'current')], start: 20 * minute },
 		{ results: [result(minute, 'current'), result(10 * minute, 'current')], start: 20 * minute },
 	]) {
 		const messages = [prompt(1, 'me'), call(2, 'old'), cancelled, prompt(4, 'me'), call(5, 'current'),

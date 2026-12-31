@@ -42,7 +42,11 @@ The [local command](../plugin/claim-my-turns.ts) reads the export in memory. It 
 
 Your follow-ups keep the first prompt’s start time unless you cancel the turn or activity stops for more than 15 minutes. Only a successful result that matches an outstanding tool call in the same exchange can extend this window. A result cannot reopen an expired window. After cancellation or a longer gap, the command skips the unfinished prompts and starts at your next prompt. This can omit time from a long tool call.
 
-Export timestamps estimate turn duration. Normal grace stops at the next prompt or the snapshot time, whichever comes first. No grace and Excluded still apply. The service trusts the owner machine to check authorship. It receives hashed thread and account keys, the selected slug and interval times. It does not receive the export. Older service versions ignore the separate claim table on rollback.
+Export timestamps estimate turn duration. Normal grace stops at the next prompt or the snapshot time, whichever comes first. No grace and Excluded still apply. The service trusts the owner machine to check authorship. It receives hashed thread and account keys, the selected slug and interval times. It does not receive the export.
+
+If you roll back only the service, the same SQLite database keeps its claim counter. Versions without claim support ignore the claims. If an older version changes a claim, SQLite advances the counter. When you upgrade again, the service rejects previews from before that change.
+
+Before you start the restored service, cancel all pending claim confirmations. Restoring a SQLite backup also restores the claim counter, so an old confirmation can become valid again. Claims added after the backup are lost. Claims undone after the backup return. After restart, run a fresh preview before you repeat any backfill or undo.
 
 ### Use more than one Amp account for the same owner
 
