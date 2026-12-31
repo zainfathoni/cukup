@@ -24,6 +24,8 @@
 !/docs/**/*.png
 !/experimental/**/*.json
 !/experimental/**/*.ts
+!/formal/**/*.md
+!/formal/**/*.qnt
 !/plugin/**/*.md
 !/plugin/**/*.ts
 !/scripts/*.sh
